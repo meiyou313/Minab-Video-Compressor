@@ -38,10 +38,11 @@
 
 ## Download | دانلود نسخه قابل نصب (`v0.0.1`)
 
-Visit **[GitHub Releases](../../releases/tag/v0.0.1)** and install the APK matching your phone:
-* **`PocketBrake-v0.0.1-arm64-v8a.apk`** — Recommended for almost all Android phones (last 7+ years, smallest download).
-* **`PocketBrake-v0.0.1-armeabi-v7a.apk`** — Older 32-bit Android devices.
-* **`PocketBrake-v0.0.1-universal.apk`** — All-in-one APK for any device.
+Visit **[GitHub Releases](../../releases/tag/v0.0.1)** and install the APK matching your device:
+* **`PocketBrake-v0.0.1-arm64-v8a.apk`** (~51 MB) — **Recommended** for 64-bit Android 7.0+ phones (includes full `libffmpegkit` + `libx264`/`libx265` engine).
+* **`PocketBrake-v0.0.1-universal.apk`** (~93 MB) — Includes both `arm64-v8a` and `x86_64` binaries (phones, tablets, Chromebooks, emulators).
+
+> **Note:** 16 KB page-size compliant `FFmpegKit 8.1.9` ships 64-bit (`arm64-v8a`, `x86_64`) native binaries.
 
 ---
 

@@ -1,6 +1,5 @@
 package com.pocketbrake.app.engine
 
-import android.net.Uri
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
@@ -18,7 +17,7 @@ import org.junit.Test
 class HandBrakeCommandBuilderTest {
 
     private fun sample4k() = VideoInfo(
-        uri = Uri.EMPTY,
+        uri = null,
         displayName = "Vacation_4K.mp4",
         sizeBytes = 485L * 1024L * 1024L,
         durationMs = 138_000L,
@@ -30,7 +29,7 @@ class HandBrakeCommandBuilderTest {
     )
 
     private fun samplePortrait() = VideoInfo(
-        uri = Uri.EMPTY,
+        uri = null,
         displayName = "Reel_Portrait.mp4",
         sizeBytes = 90L * 1024L * 1024L,
         durationMs = 45_000L,

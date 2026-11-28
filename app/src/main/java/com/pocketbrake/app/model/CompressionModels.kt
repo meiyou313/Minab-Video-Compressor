@@ -83,7 +83,7 @@ enum class AppLanguage(val code: String) {
 }
 
 data class VideoInfo(
-    val uri: Uri,
+    val uri: Uri? = null,
     val displayName: String,
     val sizeBytes: Long,
     val durationMs: Long,

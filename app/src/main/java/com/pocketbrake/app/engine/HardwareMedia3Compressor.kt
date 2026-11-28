@@ -58,7 +58,8 @@ class HardwareMedia3Compressor(private val context: Context) {
             VideoCodec.AV1 -> MimeTypes.VIDEO_AV1
         }
 
-        val mediaItemBuilder = MediaItem.Builder().setUri(video.uri)
+        val sourceUri = requireNotNull(video.uri) { "Missing video Uri" }
+        val mediaItemBuilder = MediaItem.Builder().setUri(sourceUri)
         val totalMs = video.durationMs.coerceAtLeast(1000L)
         if (preview5s) {
             val startMs = (totalMs * 0.35f).toLong().coerceAtLeast(0L)

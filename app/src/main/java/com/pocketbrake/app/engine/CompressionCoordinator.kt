@@ -129,7 +129,7 @@ object CompressionCoordinator {
                     val record = CompressionRecord(
                         id = UUID.randomUUID().toString(),
                         fileName = video.displayName,
-                        sourceUriString = video.uri.toString(),
+                        sourceUriString = video.uri?.toString().orEmpty(),
                         outputUriString = galleryUri.toString(),
                         originalBytes = video.sizeBytes,
                         compressedBytes = compressedBytes,

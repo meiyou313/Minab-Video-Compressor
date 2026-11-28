@@ -40,7 +40,7 @@ class SoftwareFfmpegCompressor(private val context: Context) {
         onUpdate: (EncodeUpdate) -> Unit
     ): File = withContext(Dispatchers.IO) {
         var tempCopy: File? = null
-        val inputParam = resolveInputParam(video.uri) { tempCopy = it }
+        val inputParam = resolveInputParam(requireNotNull(video.uri)) { tempCopy = it }
 
         try {
             val useAom = if (config.codec == VideoCodec.AV1) detectShouldUseAom() else false
@@ -104,14 +104,14 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     },
                     { stats ->
                         if (stats != null) {
-                            val timeMs = stats.time.toDouble().toFloat().coerceAtLeast(0f)
+                            val timeMs = stats.time.toFloat().coerceAtLeast(0f)
                             val frac = (timeMs / targetDurationMs).coerceIn(0f, 0.99f)
                             val written = maxOf(stats.size, if (outputFile.exists()) outputFile.length() else 0L)
                             onUpdate(
                                 EncodeUpdate(
                                     progress = frac,
                                     writtenBytes = written,
-                                    fps = stats.videoFps.toFloat().coerceAtLeast(0f),
+                                    fps = stats.videoFps.coerceAtLeast(0f),
                                     speed = stats.speed.toFloat().coerceAtLeast(0f)
                                 )
                             )

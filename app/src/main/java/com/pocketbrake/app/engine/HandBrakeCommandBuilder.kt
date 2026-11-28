@@ -231,7 +231,7 @@ object HandBrakeCommandBuilder {
                 args.add(formatSecArg(config.trimStartMs / 1000f))
             }
             if (hasEndTrim) {
-                val endMs = config.trimEndMs!!
+                val endMs = config.trimEndMs
                 args.add("-to")
                 args.add(formatSecArg(endMs / 1000f))
             }
