@@ -1,7 +1,7 @@
 package com.pocketbrake.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateFloatAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
