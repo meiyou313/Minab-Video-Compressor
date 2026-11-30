@@ -1,16 +1,10 @@
 package com.pocketbrake.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -41,7 +35,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -55,7 +48,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -64,12 +56,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -83,93 +72,29 @@ import com.pocketbrake.app.model.AppThemePalette
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalPocketColors
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.random.Random
 
+/**
+ * Minimal shared components (direction A / VYDO pattern).
+ *
+ * The public composable names and signatures are unchanged so existing
+ * screens keep compiling, but the rendering is flat: solid single-accent
+ * fills, 1dp neutral borders, 16dp corners, no gradients, no glass
+ * translucency, no animated background orbs, no confetti.
+ */
 @Composable
 fun AuroraMeshBackground(
     isHardwareMode: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
+    // Minimal: a flat background. The animated aurora orbs are gone;
+    // isHardwareMode is kept only so the call site is unchanged.
     val colors = LocalPocketColors.current
-    val inf = rememberInfiniteTransition(label = "aurora_mesh")
-    val drift1 by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(9000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "drift1"
-    )
-    val drift2 by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(12000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "drift2"
-    )
-
-    val activeOrb1 by animateColorAsState(
-        targetValue = if (isHardwareMode) colors.hardwareStart else colors.orbPrimary,
-        animationSpec = tween(550),
-        label = "orb1_mode"
-    )
-    val activeOrb2 by animateColorAsState(
-        targetValue = if (isHardwareMode) colors.hardwareEnd else colors.orbSecondary,
-        animationSpec = tween(550),
-        label = "orb2_mode"
-    )
-
-    val orbAlpha = if (colors.isDark) 0.24f else 0.16f
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBase)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-
-            val c1 = Offset(w * (0.18f + 0.18f * drift1), h * (0.12f + 0.08f * drift2))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(activeOrb1.copy(alpha = orbAlpha), Color.Transparent),
-                    center = c1,
-                    radius = w * 0.72f
-                ),
-                radius = w * 0.72f,
-                center = c1
-            )
-
-            val c2 = Offset(w * (0.85f - 0.16f * drift2), h * (0.36f + 0.12f * drift1))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(activeOrb2.copy(alpha = orbAlpha * 0.9f), Color.Transparent),
-                    center = c2,
-                    radius = w * 0.65f
-                ),
-                radius = w * 0.65f,
-                center = c2
-            )
-
-            val c3 = Offset(w * (0.35f + 0.25f * drift2), h * (0.86f - 0.08f * drift1))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(colors.orbTertiary.copy(alpha = orbAlpha * 0.75f), Color.Transparent),
-                    center = c3,
-                    radius = w * 0.68f
-                ),
-                radius = w * 0.68f,
-                center = c3
-            )
-        }
         content()
     }
 }
@@ -183,40 +108,27 @@ fun GlassStudioCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = LocalPocketColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.975f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "card_scale"
-    )
-
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(16.dp)
     val border = if (highlightBorder) {
-        BorderStroke(1.3.dp, colors.borderBrush)
+        BorderStroke(1.dp, colors.gradientStart.copy(alpha = 0.6f))
     } else {
-        BorderStroke(1.dp, colors.glassBorder.copy(alpha = 0.65f))
+        BorderStroke(1.dp, colors.glassBorder)
     }
 
     Surface(
         modifier = modifier
-            .scale(scale)
             .clip(shape)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = onClick
-                    )
+                    Modifier.clickable(onClick = onClick)
                 } else {
                     Modifier
                 }
             ),
         shape = shape,
-        color = colors.glassCard.copy(alpha = if (colors.isDark) 0.88f else 0.96f),
+        color = colors.glassCard,
         border = border,
-        tonalElevation = 2.dp
+        tonalElevation = 0.dp
     ) {
         Column(modifier = Modifier.padding(contentPadding), content = content)
     }
@@ -232,29 +144,26 @@ fun GradientPillButton(
     modifier: Modifier = Modifier,
     height: Dp = 54.dp
 ) {
+    // Name kept for compatibility; the fill is now a solid single accent,
+    // not a gradient. isHardwareAccent no longer changes the colour.
     val colors = LocalPocketColors.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.96f else 1f,
+        targetValue = if (pressed && enabled) 0.97f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "btn_scale"
     )
 
-    val brush = if (isHardwareAccent) colors.hardwareBrush else colors.primaryBrush
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(16.dp)
 
     Box(
         modifier = modifier
             .scale(scale)
             .height(height)
             .clip(shape)
-            .background(
-                brush = if (enabled) brush else Brush.linearGradient(
-                    listOf(colors.glassCardAlt, colors.glassCardAlt)
-                )
-            )
+            .background(if (enabled) colors.gradientStart else colors.glassCardAlt)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -303,19 +212,16 @@ fun MorphingEngineToggle(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .height(52.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.glassCardAlt)
-            .border(1.dp, colors.glassBorder, RoundedCornerShape(18.dp))
+            .border(1.dp, colors.glassBorder, RoundedCornerShape(14.dp))
             .padding(4.dp)
     ) {
         val halfWidth = maxWidth / 2
         val thumbOffset by animateDpAsState(
             targetValue = if (isSw) 0.dp else halfWidth,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            ),
+            animationSpec = tween(200, easing = FastOutSlowInEasing),
             label = "engine_thumb"
         )
 
@@ -324,8 +230,8 @@ fun MorphingEngineToggle(
                 .offset(x = thumbOffset)
                 .width(halfWidth)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (isSw) colors.primaryBrush else colors.hardwareBrush)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.gradientStart)
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -333,7 +239,7 @@ fun MorphingEngineToggle(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -368,7 +274,7 @@ fun MorphingEngineToggle(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -409,6 +315,9 @@ fun LiquidProgressRing(
     modifier: Modifier = Modifier,
     ringSize: Dp = 220.dp
 ) {
+    // Minimal: a thin single-accent arc (6dp) with a plain % in the
+    // middle. The liquid wave, glow and equalizer bars are gone.
+    // isHardware is kept only so the call site is unchanged.
     val colors = LocalPocketColors.current
     val smoothProgress by animateFloatAsState(
         targetValue = progressFraction.coerceIn(0f, 1f),
@@ -416,163 +325,49 @@ fun LiquidProgressRing(
         label = "ring_progress"
     )
 
-    val inf = rememberInfiniteTransition(label = "liquid_wave")
-    val wavePhase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wave_phase"
-    )
-    val glowPulse by inf.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1300, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow_pulse"
-    )
-
-    val arcColors = if (isHardware) {
-        listOf(colors.hardwareStart, colors.hardwareEnd, colors.gradientEnd, colors.hardwareStart)
-    } else {
-        listOf(colors.gradientStart, colors.gradientMid, colors.gradientEnd, colors.gradientStart)
-    }
-
     Box(
         modifier = modifier.size(ringSize),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 13.dp.toPx()
-            val inset = strokePx + 6.dp.toPx()
-            val arcRectSize = Size(size.width - inset * 2, size.height - inset * 2)
+            val strokePx = 6.dp.toPx()
+            val inset = strokePx / 2f + 2.dp.toPx()
+            val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
             val topLeft = Offset(inset, inset)
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val innerRadius = (size.minDimension / 2f) - inset - strokePx * 0.75f
 
-            // Inner glass circle + rising dual sine-wave liquid
-            val circlePath = Path().apply {
-                addOval(
-                    androidx.compose.ui.geometry.Rect(
-                        center.x - innerRadius,
-                        center.y - innerRadius,
-                        center.x + innerRadius,
-                        center.y + innerRadius
-                    )
-                )
-            }
-            drawCircle(
-                color = colors.glassCardAlt.copy(alpha = 0.75f),
-                radius = innerRadius,
-                center = center
-            )
-
-            clipPath(circlePath) {
-                val fillY = (center.y + innerRadius) - (innerRadius * 2f * smoothProgress)
-                val waveAmp = (6.dp.toPx()) * (1f - smoothProgress * 0.5f)
-
-                val wavePath = Path().apply {
-                    moveTo(center.x - innerRadius, center.y + innerRadius)
-                    var x = center.x - innerRadius
-                    val endX = center.x + innerRadius
-                    while (x <= endX) {
-                        val normX = (x - (center.x - innerRadius)) / (innerRadius * 2f)
-                        val y = fillY + sin(normX * 2f * PI + wavePhase).toFloat() * waveAmp
-                        lineTo(x, y)
-                        x += 4f
-                    }
-                    lineTo(endX, center.y + innerRadius)
-                    close()
-                }
-                drawPath(
-                    path = wavePath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            arcColors[0].copy(alpha = 0.36f),
-                            arcColors[1].copy(alpha = 0.52f)
-                        ),
-                        startY = fillY,
-                        endY = center.y + innerRadius
-                    )
-                )
-            }
-
-            // Track ring
             drawArc(
-                color = colors.glassBorder.copy(alpha = 0.45f),
+                color = colors.glassBorder,
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
                 topLeft = topLeft,
-                size = arcRectSize,
+                size = arcSize,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
 
-            // Active glowing gradient arc
-            val sweep = (smoothProgress * 360f).coerceAtLeast(if (smoothProgress > 0f) 6f else 0f)
+            val sweep = (smoothProgress * 360f).coerceAtLeast(if (smoothProgress > 0f) 4f else 0f)
             if (sweep > 0f) {
                 drawArc(
-                    brush = Brush.sweepGradient(colors = arcColors, center = center),
+                    color = colors.gradientStart,
                     startAngle = -90f,
                     sweepAngle = sweep,
                     useCenter = false,
                     topLeft = topLeft,
-                    size = arcRectSize,
-                    alpha = glowPulse,
+                    size = arcSize,
                     style = Stroke(width = strokePx, cap = StrokeCap.Round)
                 )
             }
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            val pct = (smoothProgress * 100f).toInt().coerceIn(0, 100)
-            AnimatedRollingText(
-                text = "$pct%",
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 38.sp
-                ),
-                color = colors.textPrimary
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            EqualizerBars(isHardware = isHardware)
-        }
-    }
-}
-
-@Composable
-private fun EqualizerBars(isHardware: Boolean) {
-    val colors = LocalPocketColors.current
-    val inf = rememberInfiniteTransition(label = "eq_bars")
-    val barColor = if (isHardware) colors.hardwareStart else colors.gradientEnd
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.Bottom,
-        modifier = Modifier.height(16.dp)
-    ) {
-        val phases = listOf(0, 180, 360, 120, 280)
-        phases.forEachIndexed { idx, delay ->
-            val h by inf.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 1.0f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(520 + idx * 70, delayMillis = delay, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "eq_$idx"
-            )
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(14.dp * h)
-                    .clip(CircleShape)
-                    .background(barColor)
-            )
-        }
+        val pct = (smoothProgress * 100f).toInt().coerceIn(0, 100)
+        Text(
+            text = "$pct%",
+            style = MaterialTheme.typography.displaySmall.copy(
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 34.sp
+            ),
+            color = colors.textPrimary
+        )
     }
 }
 
@@ -598,48 +393,8 @@ fun AnimatedRollingText(
 
 @Composable
 fun CelebrationBurstOverlay(modifier: Modifier = Modifier) {
-    val colors = LocalPocketColors.current
-    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        progress.animateTo(1f, animationSpec = tween(1600, easing = FastOutSlowInEasing))
-    }
-
-    val particles = remember {
-        val rng = Random(42)
-        List(28) { idx ->
-            val angle = (idx / 28f) * 2f * PI.toFloat() + rng.nextFloat() * 0.2f
-            val dist = 0.22f + rng.nextFloat() * 0.32f
-            val size = 5f + rng.nextFloat() * 7f
-            Triple(angle, dist, size)
-        }
-    }
-
-    val palette = listOf(
-        colors.gradientStart,
-        colors.gradientMid,
-        colors.gradientEnd,
-        colors.success,
-        colors.hardwareStart
-    )
-
-    val t = progress.value
-    if (t < 0.99f) {
-        Canvas(modifier = modifier.fillMaxSize()) {
-            val origin = Offset(size.width / 2f, size.height * 0.20f)
-            val maxR = size.minDimension
-            particles.forEachIndexed { i, (angle, dist, pSize) ->
-                val r = maxR * dist * t
-                val x = origin.x + cos(angle) * r
-                val y = origin.y + sin(angle) * r + (t * t * 90f)
-                drawCircle(
-                    color = palette[i % palette.size].copy(alpha = (1f - t).coerceIn(0f, 1f)),
-                    radius = pSize * (1f - t * 0.4f),
-                    center = Offset(x, y)
-                )
-            }
-        }
-    }
+    // Minimal design: no confetti burst. Kept (no-op) so the call site
+    // signature stays valid; ResultScreen no longer calls it.
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -651,6 +406,10 @@ fun ThemePickerSheet(
     onSelectAppearance: (AppAppearance) -> Unit,
     onDismiss: () -> Unit
 ) {
+    // Minimal: appearance only (Light / Dark / AMOLED). The colour is
+    // fixed to the single brand violet now, so the palette section is
+    // gone; currentPalette / onSelectPalette are kept only so the call
+    // site is unchanged.
     val colors = LocalPocketColors.current
     val strings = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -692,84 +451,39 @@ fun ThemePickerSheet(
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable { onSelectAppearance(mode) },
                             shape = RoundedCornerShape(14.dp),
-                            color = if (selected) colors.gradientStart.copy(alpha = 0.22f) else colors.glassCardAlt,
+                            color = if (selected) colors.gradientStart.copy(alpha = 0.12f) else colors.glassCardAlt,
                             border = BorderStroke(
-                                1.2.dp,
+                                1.dp,
                                 if (selected) colors.gradientStart else colors.glassBorder
                             )
                         ) {
-                            Text(
-                                text = strings.appearanceNames[mode] ?: mode.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) colors.gradientStart else colors.textPrimary,
-                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 8.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 8.dp)
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = colors.gradientStart,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = strings.appearanceNames[mode] ?: mode.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) colors.gradientStart else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = strings.paletteTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textSecondary
-                )
-                AppThemePalette.entries.forEach { pal ->
-                    val selected = currentPalette == pal
-                    val swatchColors = when (pal) {
-                        AppThemePalette.AURORA -> listOf(Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF06B6D4))
-                        AppThemePalette.SUNSET -> listOf(Color(0xFFFF5E62), Color(0xFFFF9966), Color(0xFFA855F7))
-                        AppThemePalette.EMERALD -> listOf(Color(0xFF10B981), Color(0xFF14B8A6), Color(0xFF84CC16))
-                        AppThemePalette.DYNAMIC -> listOf(colors.gradientStart, colors.gradientMid, colors.gradientEnd)
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectPalette(pal) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (selected) colors.gradientStart.copy(alpha = 0.16f) else colors.glassCardAlt,
-                        border = BorderStroke(
-                            1.2.dp,
-                            if (selected) colors.gradientStart else colors.glassBorder
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Brush.linearGradient(swatchColors))
-                                )
-                                Text(
-                                    text = strings.paletteNames[pal] ?: pal.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary
-                                )
-                            }
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = colors.gradientStart,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }

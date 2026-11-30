@@ -20,6 +20,17 @@ import androidx.compose.ui.platform.LocalContext
 import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AppThemePalette
 
+/**
+ * Minimal theme (direction A / VYDO pattern): one single brand accent
+ * (#8B5CF6 violet) on flat neutral surfaces. No multi-colour gradients,
+ * no glass translucency. Light / dark / AMOLED variants differ only in
+ * surface luminance, never in hue.
+ *
+ * The [PocketExpressiveColors] fields are kept with their old names so
+ * existing call sites keep compiling; the gradient / hardware / orb
+ * colours now all resolve to the single accent, so [primaryBrush],
+ * [hardwareBrush] and [borderBrush] render as a solid accent.
+ */
 @Immutable
 data class PocketExpressiveColors(
     val isDark: Boolean,
@@ -60,6 +71,55 @@ val LocalPocketColors = staticCompositionLocalOf {
     buildPaletteSpec(AppThemePalette.AURORA, AppAppearance.DARK, null)
 }
 
+/** The single brand accent for every palette and mode. */
+private val BrandAccent = Color(0xFF8B5CF6)
+
+private fun minimalScheme(isDark: Boolean, isAmoled: Boolean): PocketExpressiveColors {
+    return if (isDark) {
+        PocketExpressiveColors(
+            isDark = true,
+            backgroundBase = if (isAmoled) Color(0xFF000000) else Color(0xFF0E0F13),
+            glassCard = if (isAmoled) Color(0xFF0D0E12) else Color(0xFF17181D),
+            glassCardAlt = if (isAmoled) Color(0xFF17181D) else Color(0xFF20222A),
+            glassBorder = if (isAmoled) Color(0xFF23242B) else Color(0xFF2B2D36),
+            orbPrimary = BrandAccent,
+            orbSecondary = BrandAccent,
+            orbTertiary = BrandAccent,
+            gradientStart = BrandAccent,
+            gradientMid = BrandAccent,
+            gradientEnd = BrandAccent,
+            hardwareStart = BrandAccent,
+            hardwareEnd = BrandAccent,
+            success = Color(0xFF34D399),
+            warning = Color(0xFFFBBF24),
+            error = Color(0xFFFB7185),
+            textPrimary = Color(0xFFF5F5F7),
+            textSecondary = Color(0xFF9C9CA8)
+        )
+    } else {
+        PocketExpressiveColors(
+            isDark = false,
+            backgroundBase = Color(0xFFF7F7F8),
+            glassCard = Color(0xFFFFFFFF),
+            glassCardAlt = Color(0xFFEFEFF1),
+            glassBorder = Color(0xFFE3E3E8),
+            orbPrimary = BrandAccent,
+            orbSecondary = BrandAccent,
+            orbTertiary = BrandAccent,
+            gradientStart = BrandAccent,
+            gradientMid = BrandAccent,
+            gradientEnd = BrandAccent,
+            hardwareStart = BrandAccent,
+            hardwareEnd = BrandAccent,
+            success = Color(0xFF059669),
+            warning = Color(0xFFD97706),
+            error = Color(0xFFDC2626),
+            textPrimary = Color(0xFF101014),
+            textSecondary = Color(0xFF5F5F6B)
+        )
+    }
+}
+
 private fun buildPaletteSpec(
     palette: AppThemePalette,
     appearance: AppAppearance,
@@ -68,10 +128,11 @@ private fun buildPaletteSpec(
     val isDark = appearance != AppAppearance.LIGHT
     val isAmoled = appearance == AppAppearance.AMOLED
 
+    // Dynamic (Material You): still a single accent — the system primary —
+    // on flat neutral surfaces derived from the dynamic scheme.
     if (palette == AppThemePalette.DYNAMIC && dynamicScheme != null) {
         val bg = when {
             isAmoled -> Color(0xFF000000)
-            isDark -> dynamicScheme.background
             else -> dynamicScheme.background
         }
         return PocketExpressiveColors(
@@ -81,13 +142,13 @@ private fun buildPaletteSpec(
             glassCardAlt = if (isAmoled) Color(0xFF141824) else dynamicScheme.surfaceContainer,
             glassBorder = dynamicScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.7f),
             orbPrimary = dynamicScheme.primary,
-            orbSecondary = dynamicScheme.tertiary,
-            orbTertiary = dynamicScheme.secondary,
+            orbSecondary = dynamicScheme.primary,
+            orbTertiary = dynamicScheme.primary,
             gradientStart = dynamicScheme.primary,
-            gradientMid = dynamicScheme.tertiary,
-            gradientEnd = dynamicScheme.secondary,
-            hardwareStart = Color(0xFFF59E0B),
-            hardwareEnd = Color(0xFFFB7185),
+            gradientMid = dynamicScheme.primary,
+            gradientEnd = dynamicScheme.primary,
+            hardwareStart = dynamicScheme.primary,
+            hardwareEnd = dynamicScheme.primary,
             success = Color(0xFF10B981),
             warning = Color(0xFFF59E0B),
             error = Color(0xFFF43F5E),
@@ -96,139 +157,10 @@ private fun buildPaletteSpec(
         )
     }
 
-    return when (palette) {
-        AppThemePalette.SUNSET -> if (isDark) {
-            PocketExpressiveColors(
-                isDark = true,
-                backgroundBase = if (isAmoled) Color(0xFF000000) else Color(0xFF120B18),
-                glassCard = if (isAmoled) Color(0xFF110C16) else Color(0xFF1E1329),
-                glassCardAlt = if (isAmoled) Color(0xFF1A1221) else Color(0xFF281A36),
-                glassBorder = Color(0xFF472B60),
-                orbPrimary = Color(0xFFFF5E62),
-                orbSecondary = Color(0xFFA855F7),
-                orbTertiary = Color(0xFFFF9966),
-                gradientStart = Color(0xFFFF5E62),
-                gradientMid = Color(0xFFEC4899),
-                gradientEnd = Color(0xFFA855F7),
-                hardwareStart = Color(0xFFFF9966),
-                hardwareEnd = Color(0xFFFACC15),
-                success = Color(0xFF34D399),
-                warning = Color(0xFFFBBF24),
-                error = Color(0xFFFB7185),
-                textPrimary = Color(0xFFFAF5FF),
-                textSecondary = Color(0xFFC4B5D4)
-            )
-        } else {
-            PocketExpressiveColors(
-                isDark = false,
-                backgroundBase = Color(0xFFFFF7F5),
-                glassCard = Color(0xFFFFFFFF),
-                glassCardAlt = Color(0xFFFFEDE8),
-                glassBorder = Color(0xFFF6C7BA),
-                orbPrimary = Color(0xFFFF6B6B),
-                orbSecondary = Color(0xFFA855F7),
-                orbTertiary = Color(0xFFFF9F43),
-                gradientStart = Color(0xFFE11D48),
-                gradientMid = Color(0xFFF97316),
-                gradientEnd = Color(0xFF9333EA),
-                hardwareStart = Color(0xFFEA580C),
-                hardwareEnd = Color(0xFFF59E0B),
-                success = Color(0xFF059669),
-                warning = Color(0xFFD97706),
-                error = Color(0xFFDC2626),
-                textPrimary = Color(0xFF231123),
-                textSecondary = Color(0xFF6B4C69)
-            )
-        }
-
-        AppThemePalette.EMERALD -> if (isDark) {
-            PocketExpressiveColors(
-                isDark = true,
-                backgroundBase = if (isAmoled) Color(0xFF000000) else Color(0xFF071512),
-                glassCard = if (isAmoled) Color(0xFF0B1412) else Color(0xFF0F2420),
-                glassCardAlt = if (isAmoled) Color(0xFF111E1A) else Color(0xFF15312B),
-                glassBorder = Color(0xFF224D43),
-                orbPrimary = Color(0xFF10B981),
-                orbSecondary = Color(0xFF06B6D4),
-                orbTertiary = Color(0xFF84CC16),
-                gradientStart = Color(0xFF10B981),
-                gradientMid = Color(0xFF14B8A6),
-                gradientEnd = Color(0xFF0EA5E9),
-                hardwareStart = Color(0xFF84CC16),
-                hardwareEnd = Color(0xFF06B6D4),
-                success = Color(0xFF34D399),
-                warning = Color(0xFFFBBF24),
-                error = Color(0xFFFB7185),
-                textPrimary = Color(0xFFECFDF5),
-                textSecondary = Color(0xFF99C7B9)
-            )
-        } else {
-            PocketExpressiveColors(
-                isDark = false,
-                backgroundBase = Color(0xFFF1FBF7),
-                glassCard = Color(0xFFFFFFFF),
-                glassCardAlt = Color(0xFFE2F7EE),
-                glassBorder = Color(0xFFB3E6D3),
-                orbPrimary = Color(0xFF10B981),
-                orbSecondary = Color(0xFF0EA5E9),
-                orbTertiary = Color(0xFF84CC16),
-                gradientStart = Color(0xFF059669),
-                gradientMid = Color(0xFF0D9488),
-                gradientEnd = Color(0xFF0284C7),
-                hardwareStart = Color(0xFF65A30D),
-                hardwareEnd = Color(0xFF0891B2),
-                success = Color(0xFF059669),
-                warning = Color(0xFFD97706),
-                error = Color(0xFFE11D48),
-                textPrimary = Color(0xFF06281E),
-                textSecondary = Color(0xFF3D6B5D)
-            )
-        }
-
-        AppThemePalette.AURORA, AppThemePalette.DYNAMIC -> if (isDark) {
-            PocketExpressiveColors(
-                isDark = true,
-                backgroundBase = if (isAmoled) Color(0xFF000000) else Color(0xFF0B0E1A),
-                glassCard = if (isAmoled) Color(0xFF0D101B) else Color(0xFF151B30),
-                glassCardAlt = if (isAmoled) Color(0xFF14192A) else Color(0xFF1D2542),
-                glassBorder = Color(0xFF2D3861),
-                orbPrimary = Color(0xFF8B5CF6),
-                orbSecondary = Color(0xFF06B6D4),
-                orbTertiary = Color(0xFFEC4899),
-                gradientStart = Color(0xFF8B5CF6),
-                gradientMid = Color(0xFFEC4899),
-                gradientEnd = Color(0xFF06B6D4),
-                hardwareStart = Color(0xFFF59E0B),
-                hardwareEnd = Color(0xFFFB7185),
-                success = Color(0xFF10B981),
-                warning = Color(0xFFF59E0B),
-                error = Color(0xFFF43F5E),
-                textPrimary = Color(0xFFF8FAFC),
-                textSecondary = Color(0xFFA7B3D1)
-            )
-        } else {
-            PocketExpressiveColors(
-                isDark = false,
-                backgroundBase = Color(0xFFF5F6FF),
-                glassCard = Color(0xFFFFFFFF),
-                glassCardAlt = Color(0xFFEBEEFF),
-                glassBorder = Color(0xFFD1D6FA),
-                orbPrimary = Color(0xFF7C3AED),
-                orbSecondary = Color(0xFF06B6D4),
-                orbTertiary = Color(0xFFEC4899),
-                gradientStart = Color(0xFF6D28D9),
-                gradientMid = Color(0xFFDB2777),
-                gradientEnd = Color(0xFF0891B2),
-                hardwareStart = Color(0xFFD97706),
-                hardwareEnd = Color(0xFFE11D48),
-                success = Color(0xFF059669),
-                warning = Color(0xFFD97706),
-                error = Color(0xFFE11D48),
-                textPrimary = Color(0xFF111428),
-                textSecondary = Color(0xFF535B80)
-            )
-        }
-    }
+    // Aurora / Sunset / Emerald all resolve to the same minimal violet
+    // scheme now: the palette picker no longer changes the hue, only
+    // light / dark / AMOLED (appearance) changes the surfaces.
+    return minimalScheme(isDark, isAmoled)
 }
 
 @Composable
@@ -292,9 +224,9 @@ fun PocketBrakeTheme(
         darkColorScheme(
             primary = gradStart,
             onPrimary = Color.White,
-            secondary = gradEnd,
+            secondary = gradStart,
             onSecondary = Color.White,
-            tertiary = gradMid,
+            tertiary = gradStart,
             background = bgBase,
             onBackground = animatedPocketColors.textPrimary,
             surface = glassCard,
@@ -308,9 +240,9 @@ fun PocketBrakeTheme(
         lightColorScheme(
             primary = gradStart,
             onPrimary = Color.White,
-            secondary = gradEnd,
+            secondary = gradStart,
             onSecondary = Color.White,
-            tertiary = gradMid,
+            tertiary = gradStart,
             background = bgBase,
             onBackground = animatedPocketColors.textPrimary,
             surface = glassCard,

@@ -3,7 +3,6 @@ package com.pocketbrake.app.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,32 +14,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LibraryAdd
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Savings
-import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,21 +46,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.model.AppLanguage
-import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
-import com.pocketbrake.app.ui.components.GlassStudioCard
 import com.pocketbrake.app.ui.components.GradientPillButton
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalPocketColors
 import java.util.Locale
 
+/**
+ * Minimal home (direction A / VYDO pattern): slim top bar with an
+ * overflow menu, one large primary action, total saved as a single
+ * caption line, and a clean divider-separated recent list. The six
+ * stacked sections of the old screen are gone; every action
+ * (language, theme, about, single/batch pick, resume, open record)
+ * is still reachable through the same callbacks.
+ *
+ * Note: on this branch (main) there is no Logs navigation in
+ * HomeScreen — the Logs screen lives on feature/app-logs — so the
+ * overflow menu holds language / theme / about only.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -82,153 +86,127 @@ fun HomeScreen(
     val colors = LocalPocketColors.current
     val strings = LocalAppStrings.current
     var showAbout by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Header Bar
+        // Slim top bar: title + overflow menu
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(colors.primaryBrush),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VideoLibrary,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = strings.appName,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = colors.textPrimary
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = colors.success.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = strings.versionBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.success,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = strings.tagline,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.appName,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = strings.tagline,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.glassCard,
-                        border = BorderStroke(1.dp, colors.glassBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onToggleLanguage)
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = null,
+                            tint = colors.textPrimary
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                        containerColor = colors.glassCard
                     ) {
-                        Text(
-                            text = if (language == AppLanguage.FA) "EN" else "فا",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.gradientEnd,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (language == AppLanguage.FA) "Switch to English" else "تغییر به فارسی"
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onToggleLanguage()
+                            }
                         )
-                    }
-                    IconButton(onClick = onOpenThemePicker) {
-                        Icon(
-                            imageVector = Icons.Rounded.Palette,
-                            contentDescription = strings.themeSheetTitle,
-                            tint = colors.gradientMid
+                        DropdownMenuItem(
+                            text = { Text(strings.themeSheetTitle) },
+                            onClick = {
+                                showMenu = false
+                                onOpenThemePicker()
+                            }
                         )
-                    }
-                    IconButton(onClick = { showAbout = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = strings.aboutTitle,
-                            tint = colors.textSecondary
+                        DropdownMenuItem(
+                            text = { Text(strings.aboutTitle) },
+                            onClick = {
+                                showMenu = false
+                                showAbout = true
+                            }
                         )
                     }
                 }
             }
         }
 
-        // Live Background Compression Banner
+        // Total saved — one small caption line, not a metric card
+        item {
+            Text(
+                text = "${strings.totalSavedLabel}: ${formatBytesReadable(totalBytesSaved)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary
+            )
+        }
+
+        // Live background compression — one slim line, only when running
         item {
             AnimatedVisibility(
                 visible = activeProgress.state == CompressionState.RUNNING ||
                     activeProgress.state == CompressionState.PROBING,
                 enter = fadeIn() + slideInVertically()
             ) {
-                GlassStudioCard(
-                    highlightBorder = true,
-                    onClick = onResumeProcessingView,
-                    contentPadding = PaddingValues(14.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onResumeProcessingView),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.bgRunningBanner,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "${activeProgress.currentFileName} • ${strings.bgTapReturn}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.gradientEnd,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "${strings.bgRunningBanner} • ${activeProgress.currentFileName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         Text(
                             text = "${(activeProgress.progressFraction * 100).toInt()}%",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             color = colors.gradientStart
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = { activeProgress.progressFraction.coerceIn(0f, 1f) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
+                            .height(4.dp)
                             .clip(CircleShape),
                         color = colors.gradientStart,
                         trackColor = colors.glassCardAlt
@@ -237,12 +215,9 @@ fun HomeScreen(
             }
         }
 
-        // Expressive Hero Pick Video Card
+        // Primary action
         item {
-            GlassStudioCard(
-                highlightBorder = true,
-                contentPadding = PaddingValues(18.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 GradientPillButton(
                     text = strings.pickSingle,
                     icon = Icons.Rounded.Add,
@@ -250,227 +225,98 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     height = 56.dp
                 )
-                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = strings.pickSingleSub,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(onClick = onPickBatchVideos),
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.glassCardAlt,
-                    border = BorderStroke(1.dp, colors.glassBorder)
+                TextButton(
+                    onClick = onPickBatchVideos,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LibraryAdd,
-                            contentDescription = null,
-                            tint = colors.gradientEnd,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(
-                            text = strings.pickBatch,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.textPrimary
-                        )
-                    }
+                    Text(text = strings.pickBatch, color = colors.gradientStart)
                 }
             }
         }
 
-        // Total Space Saved Metric Strip
+        // Recent list header
         item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = colors.success.copy(alpha = 0.13f),
-                border = BorderStroke(1.dp, colors.success.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(colors.success.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Savings,
-                                contentDescription = null,
-                                tint = colors.success,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Text(
-                            text = strings.totalSavedLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary
-                        )
-                    }
-                    Text(
-                        text = formatBytesReadable(totalBytesSaved),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = colors.success
-                    )
-                }
-            }
-        }
-
-        // Recent Compressions Header
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = strings.recentTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary
-                )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = colors.gradientStart.copy(alpha = 0.15f)
-                ) {
-                    Text(
-                        text = strings.gplBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.gradientStart,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
+            Text(
+                text = strings.recentTitle,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary
+            )
         }
 
         if (recentRecords.isEmpty()) {
             item {
-                GlassStudioCard(contentPadding = PaddingValues(20.dp)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = colors.gradientEnd,
-                            modifier = Modifier.size(32.dp)
-                        )
-                        Text(
-                            text = strings.emptyRecentTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = strings.emptyRecentSub,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
-                        )
-                    }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = strings.emptyRecentTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = strings.emptyRecentSub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
                 }
             }
         } else {
-            items(recentRecords, key = { it.id }) { rec ->
-                GlassStudioCard(
-                    onClick = { onOpenRecord(rec) },
-                    contentPadding = PaddingValues(14.dp)
-                ) {
+            itemsIndexed(recentRecords, key = { _, rec -> rec.id }) { index, rec ->
+                Column {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenRecord(rec) }
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.glassCardAlt),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(colors.glassCardAlt),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = colors.gradientStart,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = rec.fileName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "${formatMb(rec.originalMb)} → ${formatMb(rec.compressedMb)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary
-                                    )
-                                    Icon(
-                                        imageVector = if (rec.engine == CompressionEngine.SOFTWARE_FFMPEG) {
-                                            Icons.Rounded.AutoAwesome
-                                        } else {
-                                            Icons.Rounded.Bolt
-                                        },
-                                        contentDescription = null,
-                                        tint = if (rec.engine == CompressionEngine.SOFTWARE_FFMPEG) {
-                                            colors.gradientStart
-                                        } else {
-                                            colors.hardwareStart
-                                        },
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = rec.codec.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = colors.success.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = "-${rec.savingsPercent}%",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.success,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = colors.gradientStart,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = rec.fileName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${formatMb(rec.originalMb)} → ${formatMb(rec.compressedMb)} • ${rec.codec.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary
+                            )
+                        }
+                        Text(
+                            text = "-${rec.savingsPercent}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.success
+                        )
+                    }
+                    if (index < recentRecords.lastIndex) {
+                        HorizontalDivider(color = colors.glassBorder)
                     }
                 }
             }
@@ -499,7 +345,7 @@ fun HomeScreen(
                 )
                 strings.aboutLines.forEach { line ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(text = "•", color = colors.gradientEnd, style = MaterialTheme.typography.bodyMedium)
+                        Text(text = "•", color = colors.gradientStart, style = MaterialTheme.typography.bodyMedium)
                         Text(text = line, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
                     }
                 }
