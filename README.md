@@ -4,7 +4,7 @@
 
 ![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![License](https://img.shields.io/badge/License-GPL--3.0-8B5CF6?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v0.0.2-06B6D4?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v0.1.0-06B6D4?style=flat-square)
 ![16KB Pages](https://img.shields.io/badge/16KB%20Page%20Size-Compliant-10B981?style=flat-square)
 
 ---
@@ -36,11 +36,16 @@
 
 ---
 
-## Download | دانلود نسخه قابل نصب (`v0.0.2`)
+## Download | دانلود نسخه قابل نصب (`v0.1.0`)
 
-Visit **[GitHub Releases](../../releases/tag/v0.0.2)** and install the APK matching your device:
-* **`Minab-Video-Compressor-v0.0.2-arm64-v8a.apk`** (~51 MB) — **Recommended** for 64-bit Android 7.0+ phones (includes full `libffmpegkit` + `libx264`/`libx265` engine).
-* **`Minab-Video-Compressor-v0.0.2-universal.apk`** (~93 MB) — Includes both `arm64-v8a` and `x86_64` binaries (phones, tablets, Chromebooks, emulators).
+Visit **[GitHub Releases](../../releases/tag/v0.1.0)** and install the APK matching your device:
+* **`Minab-Video-Compressor-v0.1.0-arm64-v8a.apk`** (~51 MB) — **Recommended** for 64-bit Android 7.0+ phones (includes full `libffmpegkit` + `libx264`/`libx265` engine).
+* **`Minab-Video-Compressor-v0.1.0-universal.apk`** (~93 MB) — Includes both `arm64-v8a` and `x86_64` binaries (phones, tablets, Chromebooks, emulators).
+
+### What's new in v0.1.0 — complete UI/UX redesign ("Studio")
+* **Four real colour palettes** (Aurora, Sunset Cinema, Cyber Emerald, Material You) with gradient buttons, cards and progress ring, plus **System / Dark / Light / AMOLED** appearance modes.
+* **Dedicated Settings screen**: Appearance, Language (Persian RTL / English LTR), Logs & Diagnostics (real in-app event log, copy/clear, diagnostic info) and General (About, version, clear history).
+* **Redesigned Home / Studio / Processing / Result screens** with a gradient hero, savings cards, stat tiles and spring animations. The encoding core (FFmpeg / Media3) is unchanged.
 
 > **Note:** 16 KB page-size compliant `FFmpegKit 8.1.9` ships 64-bit (`arm64-v8a`, `x86_64`) native binaries.
 
