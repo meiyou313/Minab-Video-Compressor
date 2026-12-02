@@ -90,8 +90,10 @@ import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.ui.components.AnimatedRollingText
+import com.pocketbrake.app.ui.components.GlassStudioCard
 import com.pocketbrake.app.ui.components.GradientPillButton
 import com.pocketbrake.app.ui.components.MorphingEngineToggle
+import com.pocketbrake.app.ui.components.SectionHeader
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalPocketColors
 import java.io.File
@@ -106,17 +108,10 @@ sealed class Preview5sState {
 }
 
 /**
- * Minimal studio (direction A / VYDO pattern): three steps only —
- * large preview, one control panel (3 preset chips, resolution,
- * a single 0–100% compression slider with a live estimated size),
- * and a sticky Compress button. Engine and the rest of the advanced
- * settings live behind one "more settings" row. No cards, no
- * gradients; every control and callback is the same as before.
- *
- * The slider maps 0–100% compression onto the existing RF 16–32
- * range (0% = RF 16, best quality; 100% = RF 32, smallest file).
- * The estimate still comes from HandBrakeCommandBuilder.estimate(),
- * so the live size is the same calculation as before.
+ * Studio screen (v0.1.0 redesign): preview hero, preset / resolution /
+ * quality cards, and one expandable Advanced card — same controls, same
+ * callbacks, same estimate math (`HandBrakeCommandBuilder.estimate()`).
+ * The slider still maps 0–100% compression onto the existing RF 16–32 range.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -145,7 +140,7 @@ fun StudioScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Slim top bar
+        // Top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -202,7 +197,6 @@ fun StudioScreen(
                 HandBrakeCommandBuilder.estimate(primaryVideo, config)
             }
             val isHw = config.engine == CompressionEngine.HARDWARE_MEDIACODEC
-            // 0–100% compression mapped onto the existing RF 16–32 range.
             val compressionPct = ((config.rf - 16) * 100 / 16).coerceIn(0, 100)
 
             LazyColumn(
@@ -210,16 +204,16 @@ fun StudioScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Large preview + file line + trim
+                // Preview hero + file line + trim
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(200.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(Color.Black),
                             contentAlignment = Alignment.Center
                         ) {
@@ -284,387 +278,44 @@ fun StudioScreen(
                         }
 
                         AnimatedVisibility(visible = showTrim) {
-                            val totalMs = primaryVideo.durationMs.coerceAtLeast(2000L).toFloat()
-                            val curStart = config.trimStartMs.toFloat().coerceIn(0f, totalMs - 1000f)
-                            val curEnd = (config.trimEndMs?.toFloat() ?: totalMs).coerceIn(curStart + 1000f, totalMs)
-                            Column(modifier = Modifier.padding(top = 4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "${strings.trimStart}: ${formatClockMs(curStart.toLong())}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary
-                                    )
-                                    Text(
-                                        text = "${strings.trimClipLen} ${formatClockMs((curEnd - curStart).toLong())}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.gradientStart
-                                    )
-                                    Text(
-                                        text = "${strings.trimEnd}: ${formatClockMs(curEnd.toLong())}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                                RangeSlider(
-                                    value = curStart..curEnd,
-                                    valueRange = 0f..totalMs,
-                                    onValueChange = { range ->
-                                        val s = range.start.toLong().coerceAtLeast(0L)
-                                        val e = range.endInclusive.toLong().coerceAtLeast(s + 1000L)
-                                        onUpdateConfig(
-                                            config.copy(
-                                                trimStartMs = s,
-                                                trimEndMs = if (e >= primaryVideo.durationMs - 400L) null else e
-                                            )
-                                        )
-                                    },
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = colors.gradientStart,
-                                        activeTrackColor = colors.gradientStart,
-                                        inactiveTrackColor = colors.glassCardAlt
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Presets: 3 chips (High Quality / Balanced / Max Saving).
-                // Target Size stays reachable as a quiet row below.
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = strings.presetSection,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textSecondary
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                CompressionPreset.ARCHIVE,
-                                CompressionPreset.BALANCED,
-                                CompressionPreset.SOCIAL
-                            ).forEach { preset ->
-                                PresetChip(
-                                    title = strings.presetTitle[preset] ?: preset.name,
-                                    sub = strings.presetSub[preset] ?: "",
-                                    selected = config.preset == preset,
-                                    onClick = { onSelectPreset(preset) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                        TextButton(
-                            onClick = { onSelectPreset(CompressionPreset.TARGET_SIZE) },
-                            modifier = Modifier.align(Alignment.Start)
-                        ) {
-                            Text(
-                                text = strings.presetTitle[CompressionPreset.TARGET_SIZE]
-                                    ?: CompressionPreset.TARGET_SIZE.name,
-                                color = if (config.preset == CompressionPreset.TARGET_SIZE) {
-                                    colors.gradientStart
-                                } else {
-                                    colors.textSecondary
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // Resolution choice (VYDO control panel)
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = strings.resolutionLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textSecondary
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TargetResolution.entries.forEach { res ->
-                                SelectableChip(
-                                    text = strings.resLabel[res] ?: res.name,
-                                    selected = config.resolution == res,
-                                    onClick = { onUpdateConfig(config.copy(resolution = res)) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Quality: one 0–100% slider (or target-size input) + live estimate
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (config.preset == CompressionPreset.TARGET_SIZE) {
-                            var targetText by remember(config.targetSizeMb) {
-                                mutableStateOf(config.targetSizeMb.toString())
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = strings.targetMbLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = targetText,
-                                    onValueChange = { txt ->
-                                        val clean = txt.filter { it.isDigit() }.take(4)
-                                        targetText = clean
-                                        clean.toIntOrNull()?.takeIf { it >= 1 }?.let { mb ->
-                                            onUpdateConfig(config.copy(targetSizeMb = mb.coerceAtMost(4096)))
-                                        }
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.width(104.dp)
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(10, 25, 50, 100).forEach { mb ->
-                                    SelectableChip(
-                                        text = "$mb MB",
-                                        selected = config.targetSizeMb == mb,
-                                        onClick = { onUpdateConfig(config.copy(targetSizeMb = mb)) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = strings.targetBitrateHint(estimate.targetVideoBitrateKbps),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
-                            )
-                            if (estimate.targetVideoBitrateKbps < 600) {
-                                Text(
-                                    text = strings.targetTightWarn,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.warning
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = strings.balanceTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = "$compressionPct%",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = colors.gradientStart
-                                )
-                            }
-                            Slider(
-                                value = compressionPct.toFloat(),
-                                valueRange = 0f..100f,
-                                steps = 99,
-                                onValueChange = { v ->
-                                    val newRf = (16 + (v / 100f * 16f).roundToInt()).coerceIn(16, 32)
-                                    onUpdateConfig(config.copy(rf = newRf))
-                                },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = colors.gradientStart,
-                                    activeTrackColor = colors.gradientStart,
-                                    inactiveTrackColor = colors.glassCardAlt
-                                )
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = strings.higherQuality,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textSecondary
-                                )
-                                Text(
-                                    text = strings.smallerFile,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = colors.glassBorder)
-
-                        // Live estimate + 5s test as a quiet action
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.estimatedOut,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textSecondary
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    AnimatedRollingText(
-                                        text = "~${formatMb(estimate.estimatedOutputMb)}",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = "(-${estimate.savingsPercent}%)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.success
-                                    )
-                                }
-                                Text(
-                                    text = "${strings.estimatedTime}: ${formatEtaDuration(estimate.estimatedTimeSec)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary
-                                )
-                            }
-
-                            TextButton(onClick = onRun5sTest) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Preview,
-                                        contentDescription = null,
-                                        tint = colors.gradientStart,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = strings.test5sBtn,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.gradientStart
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // One "more settings" row: engine + all advanced controls
-                item {
-                    Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { advExpanded = !advExpanded }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Text(
-                                    text = strings.advancedTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary
-                                )
-                            }
-                            Icon(
-                                imageVector = if (advExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = colors.textSecondary
-                            )
-                        }
-
-                        AnimatedVisibility(
-                            visible = advExpanded,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.5f))
-
-                                // Engine
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = strings.engineSection,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.textSecondary
-                                    )
-                                    MorphingEngineToggle(
-                                        selectedEngine = config.engine,
-                                        onSelect = { eng -> onUpdateConfig(config.copy(engine = eng)) }
-                                    )
-                                    Text(
-                                        text = if (isHw) strings.engineHardwareHint else strings.engineSoftwareHint,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isHw) colors.gradientStart else colors.textSecondary
-                                    )
-                                }
-
-                                // Video Codec
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = strings.codecLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.textSecondary
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        VideoCodec.entries.forEach { codec ->
-                                            val label = if (codec == VideoCodec.H264) {
-                                                "${codec.label} (${strings.defaultTag})"
-                                            } else {
-                                                codec.label
-                                            }
-                                            SelectableChip(
-                                                text = label,
-                                                selected = config.codec == codec,
-                                                onClick = { onUpdateConfig(config.copy(codec = codec)) },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                    if (config.codec == VideoCodec.H265) {
-                                        Text(strings.hevcHint, style = MaterialTheme.typography.bodySmall, color = colors.warning)
-                                    } else if (config.codec == VideoCodec.AV1) {
-                                        Text(strings.av1Hint, style = MaterialTheme.typography.bodySmall, color = colors.warning)
-                                    }
-                                }
-
-                                // Exact RF Slider
-                                Column {
+                            GlassStudioCard {
+                                val totalMs = primaryVideo.durationMs.coerceAtLeast(2000L).toFloat()
+                                val curStart = config.trimStartMs.toFloat().coerceIn(0f, totalMs - 1000f)
+                                val curEnd = (config.trimEndMs?.toFloat() ?: totalMs).coerceIn(curStart + 1000f, totalMs)
+                                Column(modifier = Modifier.padding(top = 4.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(strings.rfLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                                        Text("RF ${config.rf}", style = MaterialTheme.typography.labelLarge, color = colors.gradientStart)
+                                        Text(
+                                            text = "${strings.trimStart}: ${formatClockMs(curStart.toLong())}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary
+                                        )
+                                        Text(
+                                            text = "${strings.trimClipLen} ${formatClockMs((curEnd - curStart).toLong())}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.gradientStart
+                                        )
+                                        Text(
+                                            text = "${strings.trimEnd}: ${formatClockMs(curEnd.toLong())}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary
+                                        )
                                     }
-                                    Slider(
-                                        value = config.rf.toFloat(),
-                                        valueRange = 16f..32f,
-                                        steps = 15,
-                                        onValueChange = { v -> onUpdateConfig(config.copy(rf = v.roundToInt().coerceIn(16, 32))) },
+                                    RangeSlider(
+                                        value = curStart..curEnd,
+                                        valueRange = 0f..totalMs,
+                                        onValueChange = { range ->
+                                            val s = range.start.toLong().coerceAtLeast(0L)
+                                            val e = range.endInclusive.toLong().coerceAtLeast(s + 1000L)
+                                            onUpdateConfig(
+                                                config.copy(
+                                                    trimStartMs = s,
+                                                    trimEndMs = if (e >= primaryVideo.durationMs - 400L) null else e
+                                                )
+                                            )
+                                        },
                                         colors = SliderDefaults.colors(
                                             thumbColor = colors.gradientStart,
                                             activeTrackColor = colors.gradientStart,
@@ -672,115 +323,450 @@ fun StudioScreen(
                                         )
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
 
-                                // Encoder Speed
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(strings.speedLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                                    if (isHw) {
-                                        Text(strings.hwSpeedManaged, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                // Presets card
+                item {
+                    GlassStudioCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeader(title = strings.presetSection)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    CompressionPreset.ARCHIVE,
+                                    CompressionPreset.BALANCED,
+                                    CompressionPreset.SOCIAL
+                                ).forEach { preset ->
+                                    PresetChip(
+                                        title = strings.presetTitle[preset] ?: preset.name,
+                                        sub = strings.presetSub[preset] ?: "",
+                                        selected = config.preset == preset,
+                                        onClick = { onSelectPreset(preset) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = { onSelectPreset(CompressionPreset.TARGET_SIZE) },
+                                modifier = Modifier.align(Alignment.Start)
+                            ) {
+                                Text(
+                                    text = strings.presetTitle[CompressionPreset.TARGET_SIZE]
+                                        ?: CompressionPreset.TARGET_SIZE.name,
+                                    color = if (config.preset == CompressionPreset.TARGET_SIZE) {
+                                        colors.gradientStart
                                     } else {
+                                        colors.textSecondary
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Resolution card
+                item {
+                    GlassStudioCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeader(title = strings.resolutionLabel)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TargetResolution.entries.forEach { res ->
+                                    SelectableChip(
+                                        text = strings.resLabel[res] ?: res.name,
+                                        selected = config.resolution == res,
+                                        onClick = { onUpdateConfig(config.copy(resolution = res)) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Quality card (slider / target-size + live estimate)
+                item {
+                    GlassStudioCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (config.preset == CompressionPreset.TARGET_SIZE) {
+                                var targetText by remember(config.targetSizeMb) {
+                                    mutableStateOf(config.targetSizeMb.toString())
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = strings.targetMbLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = targetText,
+                                        onValueChange = { txt ->
+                                            val clean = txt.filter { it.isDigit() }.take(4)
+                                            targetText = clean
+                                            clean.toIntOrNull()?.takeIf { it >= 1 }?.let { mb ->
+                                                onUpdateConfig(config.copy(targetSizeMb = mb.coerceAtMost(4096)))
+                                            }
+                                        },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.width(104.dp)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(10, 25, 50, 100).forEach { mb ->
+                                        SelectableChip(
+                                            text = "$mb MB",
+                                            selected = config.targetSizeMb == mb,
+                                            onClick = { onUpdateConfig(config.copy(targetSizeMb = mb)) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = strings.targetBitrateHint(estimate.targetVideoBitrateKbps),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary
+                                )
+                                if (estimate.targetVideoBitrateKbps < 600) {
+                                    Text(
+                                        text = strings.targetTightWarn,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.warning
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = strings.balanceTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "$compressionPct%",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.gradientStart
+                                    )
+                                }
+                                Slider(
+                                    value = compressionPct.toFloat(),
+                                    valueRange = 0f..100f,
+                                    steps = 99,
+                                    onValueChange = { v ->
+                                        val newRf = (16 + (v / 100f * 16f).roundToInt()).coerceIn(16, 32)
+                                        onUpdateConfig(config.copy(rf = newRf))
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = colors.gradientStart,
+                                        activeTrackColor = colors.gradientStart,
+                                        inactiveTrackColor = colors.glassCardAlt
+                                    )
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = strings.higherQuality,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary
+                                    )
+                                    Text(
+                                        text = strings.smallerFile,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = colors.glassBorder)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.estimatedOut,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        AnimatedRollingText(
+                                            text = "~${formatMb(estimate.estimatedOutputMb)}",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = colors.textPrimary
+                                        )
+                                        Text(
+                                            text = "(-${estimate.savingsPercent}%)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.success
+                                        )
+                                    }
+                                    Text(
+                                        text = "${strings.estimatedTime}: ${formatEtaDuration(estimate.estimatedTimeSec)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
+                                }
+
+                                TextButton(onClick = onRun5sTest) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Preview,
+                                            contentDescription = null,
+                                            tint = colors.gradientStart,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = strings.test5sBtn,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.gradientStart
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Advanced card
+                item {
+                    GlassStudioCard {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { advExpanded = !advExpanded }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                    Text(
+                                        text = strings.advancedTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = colors.textPrimary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (advExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = advExpanded,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.5f))
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = strings.engineSection,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.textSecondary
+                                        )
+                                        MorphingEngineToggle(
+                                            selectedEngine = config.engine,
+                                            onSelect = { eng -> onUpdateConfig(config.copy(engine = eng)) }
+                                        )
+                                        Text(
+                                            text = if (isHw) strings.engineHardwareHint else strings.engineSoftwareHint,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isHw) colors.gradientStart else colors.textSecondary
+                                        )
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = strings.codecLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.textSecondary
+                                        )
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            EncoderSpeed.entries.forEach { sp ->
+                                            VideoCodec.entries.forEach { codec ->
+                                                val label = if (codec == VideoCodec.H264) {
+                                                    "${codec.label} (${strings.defaultTag})"
+                                                } else {
+                                                    codec.label
+                                                }
                                                 SelectableChip(
-                                                    text = sp.label,
-                                                    selected = config.speed == sp,
-                                                    onClick = { onUpdateConfig(config.copy(speed = sp)) },
+                                                    text = label,
+                                                    selected = config.codec == codec,
+                                                    onClick = { onUpdateConfig(config.copy(codec = codec)) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                        if (config.codec == VideoCodec.H265) {
+                                            Text(strings.hevcHint, style = MaterialTheme.typography.bodySmall, color = colors.warning)
+                                        } else if (config.codec == VideoCodec.AV1) {
+                                            Text(strings.av1Hint, style = MaterialTheme.typography.bodySmall, color = colors.warning)
+                                        }
+                                    }
+
+                                    Column {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(strings.rfLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                                            Text("RF ${config.rf}", style = MaterialTheme.typography.labelLarge, color = colors.gradientStart)
+                                        }
+                                        Slider(
+                                            value = config.rf.toFloat(),
+                                            valueRange = 16f..32f,
+                                            steps = 15,
+                                            onValueChange = { v -> onUpdateConfig(config.copy(rf = v.roundToInt().coerceIn(16, 32))) },
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = colors.gradientStart,
+                                                activeTrackColor = colors.gradientStart,
+                                                inactiveTrackColor = colors.glassCardAlt
+                                            )
+                                        )
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(strings.speedLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                                        if (isHw) {
+                                            Text(strings.hwSpeedManaged, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                                        } else {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                EncoderSpeed.entries.forEach { sp ->
+                                                    SelectableChip(
+                                                        text = sp.label,
+                                                        selected = config.speed == sp,
+                                                        onClick = { onUpdateConfig(config.copy(speed = sp)) },
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(strings.framerateLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            TargetFramerate.entries.forEach { fps ->
+                                                SelectableChip(
+                                                    text = strings.fpsLabel[fps] ?: fps.name,
+                                                    selected = config.framerate == fps,
+                                                    onClick = { onUpdateConfig(config.copy(framerate = fps)) },
                                                     modifier = Modifier.weight(1f)
                                                 )
                                             }
                                         }
                                     }
-                                }
 
-                                // Framerate
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(strings.framerateLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        TargetFramerate.entries.forEach { fps ->
-                                            SelectableChip(
-                                                text = strings.fpsLabel[fps] ?: fps.name,
-                                                selected = config.framerate == fps,
-                                                onClick = { onUpdateConfig(config.copy(framerate = fps)) },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Audio
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(strings.audioLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        AudioMode.entries.forEach { mode ->
-                                            SelectableChip(
-                                                text = strings.audioLabelMap[mode] ?: mode.name,
-                                                selected = config.audioMode == mode,
-                                                onClick = { onUpdateConfig(config.copy(audioMode = mode)) }
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Toggles
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = strings.autoCropLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Switch(
-                                        checked = config.autoCrop,
-                                        onCheckedChange = { onUpdateConfig(config.copy(autoCrop = it)) }
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = strings.fastStartLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Switch(
-                                        checked = config.fastStart,
-                                        onCheckedChange = { onUpdateConfig(config.copy(fastStart = it)) }
-                                    )
-                                }
-
-                                // Live Command Preview (always LTR)
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = strings.commandPreviewLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary
-                                    )
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = colors.glassCardAlt,
-                                            border = BorderStroke(1.dp, colors.glassBorder)
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(strings.audioLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Text(
-                                                text = HandBrakeCommandBuilder.formatDisplayCommand(primaryVideo, config),
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontFamily = FontFamily.Monospace
-                                                ),
-                                                color = colors.gradientStart,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(10.dp)
-                                            )
+                                            AudioMode.entries.forEach { mode ->
+                                                SelectableChip(
+                                                    text = strings.audioLabelMap[mode] ?: mode.name,
+                                                    selected = config.audioMode == mode,
+                                                    onClick = { onUpdateConfig(config.copy(audioMode = mode)) }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = strings.autoCropLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Switch(
+                                            checked = config.autoCrop,
+                                            onCheckedChange = { onUpdateConfig(config.copy(autoCrop = it)) }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = strings.fastStartLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Switch(
+                                            checked = config.fastStart,
+                                            onCheckedChange = { onUpdateConfig(config.copy(fastStart = it)) }
+                                        )
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = strings.commandPreviewLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary
+                                        )
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = colors.glassCardAlt,
+                                                border = BorderStroke(1.dp, colors.glassBorder)
+                                            ) {
+                                                Text(
+                                                    text = HandBrakeCommandBuilder.formatDisplayCommand(primaryVideo, config),
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = FontFamily.Monospace
+                                                    ),
+                                                    color = colors.gradientStart,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(10.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -792,7 +778,7 @@ fun StudioScreen(
                 item { Spacer(modifier = Modifier.height(6.dp)) }
             }
 
-            // Sticky bottom CTA — flat bar with a hairline top divider
+            // Sticky bottom CTA
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -817,7 +803,7 @@ fun StudioScreen(
         }
     }
 
-    // 5-Second Real Sample Preview Dialog
+    // 5-Second Real Sample Preview Dialog (unchanged logic)
     when (previewState) {
         Preview5sState.Hidden -> Unit
         Preview5sState.Loading -> {

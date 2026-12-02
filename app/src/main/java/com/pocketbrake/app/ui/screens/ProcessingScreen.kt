@@ -17,11 +17,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,19 +35,20 @@ import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionState
 import com.pocketbrake.app.model.ThermalLevel
 import com.pocketbrake.app.model.VideoInfo
+import com.pocketbrake.app.ui.components.GlassStudioCard
 import com.pocketbrake.app.ui.components.GradientPillButton
 import com.pocketbrake.app.ui.components.LiquidProgressRing
+import com.pocketbrake.app.ui.components.PocketErrorState
+import com.pocketbrake.app.ui.components.StatTile
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalPocketColors
 import java.util.Locale
 
 /**
- * Minimal processing screen (direction A / VYDO pattern): a thin
- * progress ring with the %, one caption line of live stats, and a
- * quiet Cancel text action. The liquid wave, equalizer bars,
- * telemetry tiles and notification card are gone; all callbacks
- * and values (written MB, fps, ETA, thermal level, queue) are the
- * same as before.
+ * Studio processing screen (v0.1.0 redesign): large gradient progress
+ * ring, live stat tiles, thermal chip, fallback notice card and the
+ * waiting queue as cards. Error state is a centred error state with
+ * Retry / Back Home. All values and callbacks are unchanged.
  */
 @Composable
 fun ProcessingScreen(
@@ -74,22 +75,9 @@ fun ProcessingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = colors.error,
-                    modifier = Modifier.size(48.dp)
-                )
-                Text(
-                    text = strings.errorTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = progress.errorMessage ?: "Unknown encoding error",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    textAlign = TextAlign.Center
+                PocketErrorState(
+                    title = strings.errorTitle,
+                    message = progress.errorMessage ?: "Unknown encoding error"
                 )
                 GradientPillButton(
                     text = strings.retryBtn,
@@ -158,7 +146,7 @@ fun ProcessingScreen(
             }
         }
 
-        // Thin progress ring + file name
+        // Large progress ring + file name
         item {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -168,7 +156,7 @@ fun ProcessingScreen(
                 LiquidProgressRing(
                     progressFraction = progress.progressFraction,
                     isHardware = isHw,
-                    ringSize = 168.dp
+                    ringSize = 200.dp
                 )
                 Text(
                     text = progress.currentFileName,
@@ -182,54 +170,76 @@ fun ProcessingScreen(
 
         if (progress.fallbackNotice) {
             item {
-                Text(
-                    text = strings.fallbackNotice,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.warning,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                GlassStudioCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = colors.warning,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = strings.fallbackNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary
+                        )
+                    }
+                }
             }
         }
 
-        // Minimal stats: one caption line + thermal line
+        // Live stat tiles
         item {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "${String.format(Locale.US, "%.1f MB", progress.writtenMb)} • ${progress.currentFps.toInt()} fps • ${formatEtaDuration(progress.etaSeconds)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    textAlign = TextAlign.Center
+                StatTile(
+                    value = String.format(Locale.US, "%.1f MB", progress.writtenMb),
+                    label = strings.writtenLabel,
+                    modifier = Modifier.weight(1f)
                 )
-
-                val (thermColor, thermText) = when (progress.thermalLevel) {
-                    ThermalLevel.NORMAL -> colors.success to strings.thermalNormal
-                    ThermalLevel.WARM -> colors.warning to strings.thermalWarm
-                    ThermalLevel.HOT -> colors.error to strings.thermalHot
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Thermostat,
-                        contentDescription = null,
-                        tint = thermColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = thermText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = thermColor
-                    )
-                }
+                StatTile(
+                    value = "${progress.currentFps.toInt()} fps",
+                    label = strings.speedFpsLabel,
+                    modifier = Modifier.weight(1f)
+                )
+                StatTile(
+                    value = formatEtaDuration(progress.etaSeconds),
+                    label = strings.etaLabel,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
-        // Background hint as a quiet caption
+        // Thermal chip
+        item {
+            val (thermColor, thermText) = when (progress.thermalLevel) {
+                ThermalLevel.NORMAL -> colors.success to strings.thermalNormal
+                ThermalLevel.WARM -> colors.warning to strings.thermalWarm
+                ThermalLevel.HOT -> colors.error to strings.thermalHot
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Thermostat,
+                    contentDescription = null,
+                    tint = thermColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = thermText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = thermColor
+                )
+            }
+        }
+
         item {
             Text(
                 text = strings.bgSafeHint,
@@ -239,14 +249,12 @@ fun ProcessingScreen(
             )
         }
 
-        // Waiting queue as plain rows
+        // Waiting queue
         if (remainingVideos.isNotEmpty()) {
-            itemsIndexed(remainingVideos) { index, v ->
-                Column {
+            itemsIndexed(remainingVideos) { _, v ->
+                GlassStudioCard {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -264,16 +272,13 @@ fun ProcessingScreen(
                             color = colors.textSecondary
                         )
                     }
-                    if (index < remainingVideos.lastIndex) {
-                        HorizontalDivider(color = colors.glassBorder)
-                    }
                 }
             }
         }
 
-        // Quiet Cancel text action
+        // Cancel as outlined danger button
         item {
-            TextButton(
+            OutlinedButton(
                 onClick = onCancel,
                 modifier = Modifier.fillMaxWidth()
             ) {

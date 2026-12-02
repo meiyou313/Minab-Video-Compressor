@@ -22,6 +22,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -48,9 +49,11 @@ import com.pocketbrake.app.ui.components.AuroraMeshBackground
 import com.pocketbrake.app.ui.components.ThemePickerSheet
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.i18n.stringsFor
+import com.pocketbrake.app.ui.logs.AppLog
 import com.pocketbrake.app.ui.screens.HomeScreen
 import com.pocketbrake.app.ui.screens.ProcessingScreen
 import com.pocketbrake.app.ui.screens.ResultScreen
+import com.pocketbrake.app.ui.screens.SettingsScreen
 import com.pocketbrake.app.ui.screens.StudioScreen
 import com.pocketbrake.app.ui.theme.PocketBrakeTheme
 
@@ -78,10 +81,15 @@ class MainActivity : ComponentActivity() {
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
 
             val view = LocalView.current
+            val systemDark = isSystemInDarkTheme()
+            val isLightBars = when (prefs.appearance) {
+                AppAppearance.LIGHT -> true
+                AppAppearance.SYSTEM -> !systemDark
+                else -> false
+            }
             if (!view.isInEditMode) {
                 SideEffect {
-                    WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars =
-                        (prefs.appearance == AppAppearance.LIGHT)
+                    WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = isLightBars
                 }
             }
 
@@ -125,7 +133,15 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(progress.state, progress.latestResult?.id) {
                 val res = progress.latestResult
                 if (progress.state == CompressionState.COMPLETED && res != null && route == AppRoute.PROCESSING) {
+                    AppLog.info(
+                        "Compress",
+                        "Completed: ${res.fileName} " +
+                            "(${res.originalMb} MB → ${res.compressedMb} MB, -${res.savingsPercent}%)"
+                    )
                     viewModel.openResult(res)
+                }
+                if (progress.state == CompressionState.FAILED) {
+                    AppLog.error("Compress", progress.errorMessage ?: "Compression failed")
                 }
             }
 
@@ -175,7 +191,21 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onOpenRecord = { rec ->
                                             viewModel.openResult(rec)
+                                        },
+                                        onOpenSettings = {
+                                            viewModel.navigateTo(AppRoute.SETTINGS)
                                         }
+                                    )
+                                }
+
+                                AppRoute.SETTINGS -> {
+                                    SettingsScreen(
+                                        prefs = prefs,
+                                        onBack = { viewModel.navigateTo(AppRoute.HOME) },
+                                        onSetAppearance = { viewModel.setAppearance(it) },
+                                        onSetPalette = { viewModel.setPalette(it) },
+                                        onSetLanguage = { viewModel.setLanguage(it) },
+                                        onClearHistory = { viewModel.clearHistory() }
                                     )
                                 }
 

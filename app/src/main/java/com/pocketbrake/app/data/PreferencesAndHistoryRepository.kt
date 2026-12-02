@@ -67,6 +67,14 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         context.pocketBrakeDataStore.edit { it[Keys.LANGUAGE] = language.code }
     }
 
+    /** Real history clear (Settings → General): removes stored records and resets total saved. */
+    suspend fun clearHistory() {
+        context.pocketBrakeDataStore.edit { prefs ->
+            prefs.remove(Keys.HISTORY_JSON)
+            prefs[Keys.TOTAL_SAVED] = 0L
+        }
+    }
+
     suspend fun addCompressionRecord(record: CompressionRecord) {
         context.pocketBrakeDataStore.edit { prefs ->
             val currentList = decodeRecords(prefs[Keys.HISTORY_JSON]).toMutableList()

@@ -23,6 +23,7 @@ import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.service.CompressionForegroundService
+import com.pocketbrake.app.ui.logs.AppLog
 import com.pocketbrake.app.ui.screens.Preview5sState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +38,8 @@ enum class AppRoute {
     HOME,
     STUDIO,
     PROCESSING,
-    RESULT
+    RESULT,
+    SETTINGS
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -74,8 +76,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var previewJob: Job? = null
 
+    init {
+        AppLog.init(application)
+    }
+
     fun loadPickedVideos(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        AppLog.info("Studio", "Picked ${uris.size} video(s)")
         _route.value = AppRoute.STUDIO
         _isProbing.value = true
         _selectedVideos.value = emptyList()
@@ -137,6 +144,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startCompression() {
         val list = _selectedVideos.value
         if (list.isEmpty()) return
+        AppLog.info(
+            "Compress",
+            "Start queue: ${list.size} video(s), engine=${_config.value.engine}, " +
+                "codec=${_config.value.codec}, RF=${_config.value.rf}"
+        )
         _previewState.value = Preview5sState.Hidden
         _route.value = AppRoute.PROCESSING
         val ctx = getApplication<Application>()
@@ -145,11 +157,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelCompression() {
+        AppLog.warn("Compress", "Cancelled by user")
         CompressionCoordinator.cancel()
         _route.value = if (_selectedVideos.value.isNotEmpty()) AppRoute.STUDIO else AppRoute.HOME
     }
 
     fun retryCompression() {
+        AppLog.info("Compress", "Retry last queue")
         val ctx = getApplication<Application>()
         CompressionCoordinator.retryLast(ctx)
         CompressionForegroundService.start(ctx)
@@ -193,6 +207,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val next = if (preferences.value.language == AppLanguage.FA) AppLanguage.EN else AppLanguage.FA
             prefsRepo.setLanguage(next)
+        }
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch { prefsRepo.setLanguage(language) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            prefsRepo.clearHistory()
+            AppLog.info("Settings", "Compression history cleared")
         }
     }
 
