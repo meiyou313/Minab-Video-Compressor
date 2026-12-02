@@ -72,6 +72,7 @@ enum class AppThemePalette(val id: String) {
 }
 
 enum class AppAppearance(val id: String) {
+    SYSTEM("system"),
     DARK("dark"),
     LIGHT("light"),
     AMOLED("amoled")
