@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag label (e.g. v0.1.1)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -27,8 +32,6 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -38,24 +41,18 @@ jobs:
 
       - name: Prepare Release Keystore
         run: |
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.KEYSTORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_ALIAS }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
             echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
             echo "RELEASE_KEYSTORE_PATH=${GITHUB_WORKSPACE}/release.jks" >> $GITHUB_ENV
             echo "RELEASE_KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
             echo "RELEASE_KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
-            echo "RELEASE_KEY_PASSWORD=${{ secrets.KEYSTORE_KEY_PASSWORD }}" >> $GITHUB_ENV
+            echo "RELEASE_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]] || [ -n "${{ inputs.release_tag }}" ]; then
+            echo "::error::Missing release signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)."
+            echo "::error::Persistent v0.0.1 keystore secrets are required so v0.1.1+ installs in-place over previous releases."
+            exit 1
           else
-            keytool -genkeypair -v \
-              -keystore release.jks \
-              -storepass pocketbrake001 \
-              -alias pocketbrake \
-              -keypass pocketbrake001 \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Minab Video Compressor, OU=OpenSource, O=Minab Video Compressor, L=Net, ST=Net, C=US"
-            echo "RELEASE_KEYSTORE_PATH=${GITHUB_WORKSPACE}/release.jks" >> $GITHUB_ENV
-            echo "RELEASE_KEYSTORE_PASSWORD=pocketbrake001" >> $GITHUB_ENV
-            echo "RELEASE_KEY_ALIAS=pocketbrake" >> $GITHUB_ENV
-            echo "RELEASE_KEY_PASSWORD=pocketbrake001" >> $GITHUB_ENV
+            echo "::notice::Release signing secrets missing on branch/PR check; assembleRelease will verify build with debug signing."
           fi
 
       - name: Build Signed Release APKs
@@ -63,14 +60,16 @@ jobs:
 
       - name: Package & Hash APKs
         run: |
-          VERSION_TAG="${GITHUB_REF_NAME}"
+          VERSION_TAG="${{ inputs.release_tag }}"
+          if [ -z "$VERSION_TAG" ]; then
+            VERSION_TAG="${GITHUB_REF_NAME}"
+          fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.0.2"
+            VERSION_TAG="v0.1.1"
           fi
           mkdir -p release_assets
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/Minab-Video-Compressor-${VERSION_TAG}-arm64-v8a.apk"
-          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "release_assets/Minab-Video-Compressor-${VERSION_TAG}-armeabi-v7a.apk"
-          cp app/build/outputs/apk/release/app-universal-release.apk "release_assets/Minab-Video-Compressor-${VERSION_TAG}-universal.apk"
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
+          cp app/build/outputs/apk/release/app-universal-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-universal.apk"
           cd release_assets
           sha256sum *.apk > SHA256SUMS.txt
           ls -lh
@@ -92,16 +91,17 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            ## Minab Video Compressor ${{ github.ref_name }} — HandBrake-Grade Hybrid Video Compressor for Android
+            ## Minab Video Compressor ${{ github.ref_name }} — Editorial Film Lab UI & HandBrake Core
 
             **Supports Android 7.0+ (API 24 – API 36) • 16 KB Page Size Compliant • Open-Source GPLv3**
 
-            ### Which APK should I install?
-            - **`Minab-Video-Compressor-${{ github.ref_name }}-arm64-v8a.apk`** — Best for almost all modern Android phones (smallest size).
-            - **`Minab-Video-Compressor-${{ github.ref_name }}-armeabi-v7a.apk`** — Older 32-bit Android phones.
-            - **`Minab-Video-Compressor-${{ github.ref_name }}-universal.apk`** — Works on any device architecture.
+            > Installs directly over `v0.0.1` and `v0.1.0` (`com.pocketbrake.app`) with the same release signing certificate so your history and preferences stay intact.
 
-            ### Highlights
-            - **Hybrid Engine:** HandBrake-grade `FFmpeg + libx264` CRF (default for maximum compatibility & compression) + one-tap `Media3 MediaCodec` Hardware Acceleration (`5–10×` faster & battery friendly).
-            - **Minimal modern UI:** single accent colour, flat surfaces, preview-first studio with a 0–100% quality slider and live estimated size, and live **Persian (Vazirmatn RTL) / English (LTR)** switching.
-            - **Smart Features:** 5-second real preview test, Before/After ExoPlayer playback check, Target File Size (MB), Auto-Crop black bars, Trim, Multi-video Queue, Background Foreground Service & Thermal Guard.
+            ### Which APK should I install?
+            - **`MinabVideoCompressor-${{ github.ref_name }}-arm64-v8a.apk`** — Recommended for almost all modern Android phones (smallest download).
+            - **`MinabVideoCompressor-${{ github.ref_name }}-universal.apk`** — Includes both `arm64-v8a` and `x86_64` binaries.
+
+            ### What's New in ${{ github.ref_name }}
+            - **Fixed HandBrake SAF Bug (`saf: moov atom not found`):** Staged seekable input with safe per-session SAF fallback and explicit stream mapping (`-map 0:v:0`, `-map 0:a:0?`).
+            - **Editorial "Film Lab" UI Redesign:** Calm uncluttered workflow (Pick → Small/Balanced/High Quality → Compress → Compare), collapsed Advanced drawer, tactile kinetic aperture progress, animated count-up results, and interactive **Before / After Split Comparison Slider**.
+            - **Persistent Bug Log & `.txt` Export:** Records FFmpeg/Media3 errors, warnings, and crashes with one-tap download to `Downloads/MinabVideoCompressor/*.txt`.

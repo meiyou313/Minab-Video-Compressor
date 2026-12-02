@@ -2,9 +2,12 @@ package com.pocketbrake.app.ui
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pocketbrake.app.data.AppBugLogger
+import com.pocketbrake.app.data.BugLogEntry
 import com.pocketbrake.app.data.PreferencesAndHistoryRepository
 import com.pocketbrake.app.data.UserPreferencesState
 import com.pocketbrake.app.engine.CompressionCoordinator
@@ -21,11 +24,12 @@ import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.service.CompressionForegroundService
-import com.pocketbrake.app.ui.logs.AppLog
 import com.pocketbrake.app.ui.screens.Preview5sState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,7 +43,8 @@ enum class AppRoute {
     STUDIO,
     PROCESSING,
     RESULT,
-    SETTINGS
+    SETTINGS,
+    BUG_LOGS
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -55,6 +60,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val compressionProgress: StateFlow<CompressionProgress> = CompressionCoordinator.progress
+    val bugLogs: StateFlow<List<BugLogEntry>> = AppBugLogger.logs
 
     private val _route = MutableStateFlow(AppRoute.HOME)
     val route: StateFlow<AppRoute> = _route.asStateFlow()
@@ -74,15 +80,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeResult = MutableStateFlow<CompressionRecord?>(null)
     val activeResult: StateFlow<CompressionRecord?> = _activeResult.asStateFlow()
 
-    private var previewJob: Job? = null
+    private val _comparisonFrames = MutableStateFlow<Pair<Bitmap?, Bitmap?>>(null to null)
+    val comparisonFrames: StateFlow<Pair<Bitmap?, Bitmap?>> = _comparisonFrames.asStateFlow()
 
-    init {
-        AppLog.init(application)
-    }
+    private var previewJob: Job? = null
+    private var filmstripJob: Job? = null
+    private var comparisonJob: Job? = null
+    private var bugLogsReturnRoute: AppRoute = AppRoute.HOME
 
     fun loadPickedVideos(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        AppLog.info("Studio", "Picked ${uris.size} video(s)")
+        filmstripJob?.cancel()
         _route.value = AppRoute.STUDIO
         _isProbing.value = true
         _selectedVideos.value = emptyList()
@@ -91,18 +99,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val probed = uris.mapNotNull { uri ->
-                runCatching { probeRepo.probe(uri) }.getOrNull()
+                runCatching { probeRepo.probe(uri) }
+                    .onFailure { t ->
+                        AppBugLogger.logError(
+                            category = "PROBE",
+                            title = "Failed to probe picked video",
+                            details = "URI=$uri\n${t.javaClass.simpleName}: ${t.message}\n${t.stackTraceToString()}"
+                        )
+                    }
+                    .getOrNull()
             }
             _selectedVideos.value = probed
             _isProbing.value = false
             if (probed.isEmpty()) {
                 _route.value = AppRoute.HOME
+                return@launch
+            }
+
+            val first = probed.first()
+            val firstUri = first.uri
+            if (firstUri != null) {
+                filmstripJob = viewModelScope.launch {
+                    val frames = probeRepo.extractFilmstrip(firstUri, first.durationMs, count = 7)
+                    if (frames.isNotEmpty()) {
+                        _selectedVideos.value = _selectedVideos.value.mapIndexed { idx, info ->
+                            if (idx == 0 && info.uri == firstUri) {
+                                info.copy(filmstripFrames = frames)
+                            } else {
+                                info
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     fun navigateTo(route: AppRoute) {
         _route.value = route
+    }
+
+    fun openBugLogs() {
+        val current = _route.value
+        if (current != AppRoute.BUG_LOGS) {
+            bugLogsReturnRoute = current
+            _route.value = AppRoute.BUG_LOGS
+        }
+    }
+
+    fun closeBugLogs() {
+        _route.value = bugLogsReturnRoute
     }
 
     fun updateConfig(newConfig: CompressionConfig) {
@@ -119,18 +165,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _previewState.value = Preview5sState.Loading
 
         previewJob = viewModelScope.launch {
-            val outFile = File(getApplication<Application>().cacheDir, "preview_5s.mp4")
+            val activeCfg = _config.value
+            val outFile = File(getApplication<Application>().cacheDir, "preview_5s.${activeCfg.container.ext}")
             try {
-                if (_config.value.engine == CompressionEngine.HARDWARE_MEDIACODEC) {
+                if (activeCfg.engine == CompressionEngine.HARDWARE_MEDIACODEC &&
+                    activeCfg.container == OutputContainer.MP4
+                ) {
                     val hw = HardwareMedia3Compressor(getApplication())
-                    hw.encode(video, _config.value, outFile, preview5s = true) {}
+                    hw.encode(video, activeCfg, outFile, preview5s = true) {}
                 } else {
                     val sw = SoftwareFfmpegCompressor(getApplication())
-                    sw.encode(video, _config.value, outFile, preview5s = true) {}
+                    sw.encode(video, activeCfg, outFile, preview5s = true) {}
                 }
                 val sizeMb = outFile.length() / (1024f * 1024f)
                 _previewState.value = Preview5sState.Ready(outFile, sizeMb)
             } catch (t: Throwable) {
+                AppBugLogger.logError(
+                    category = "PREVIEW_5S",
+                    title = "5s preview render failed for ${video.displayName}",
+                    details = "${t.javaClass.simpleName}: ${t.message}\n${t.stackTraceToString()}"
+                )
                 _previewState.value = Preview5sState.Error(t.message ?: "Preview failed")
             }
         }
@@ -144,10 +198,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startCompression() {
         val list = _selectedVideos.value
         if (list.isEmpty()) return
-        AppLog.info(
-            "Compress",
-            "Start queue: ${list.size} video(s), engine=${_config.value.engine}, " +
-                "codec=${_config.value.codec}, RF=${_config.value.rf}"
+        AppBugLogger.logInfo(
+            category = "COMPRESS",
+            title = "Start queue: ${list.size} video(s)",
+            details = "Engine=${_config.value.engine} | Codec=${_config.value.codec} | Container=${_config.value.container} | RF=${_config.value.rf}"
         )
         _previewState.value = Preview5sState.Hidden
         _route.value = AppRoute.PROCESSING
@@ -157,13 +211,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelCompression() {
-        AppLog.warn("Compress", "Cancelled by user")
+        AppBugLogger.logWarn("COMPRESS", "Cancelled by user", "")
         CompressionCoordinator.cancel()
         _route.value = if (_selectedVideos.value.isNotEmpty()) AppRoute.STUDIO else AppRoute.HOME
     }
 
     fun retryCompression() {
-        AppLog.info("Compress", "Retry last queue")
+        AppBugLogger.logInfo("COMPRESS", "Retry last queue", "")
         val ctx = getApplication<Application>()
         CompressionCoordinator.retryLast(ctx)
         CompressionForegroundService.start(ctx)
@@ -172,16 +226,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openResult(record: CompressionRecord) {
         _activeResult.value = record
         _route.value = AppRoute.RESULT
+        loadComparisonFrames(record)
+    }
+
+    private fun loadComparisonFrames(record: CompressionRecord) {
+        comparisonJob?.cancel()
+        _comparisonFrames.value = null to null
+        if (record.originalDeleted || record.sourceUriString.isBlank() || record.outputUriString.isBlank()) {
+            return
+        }
+        comparisonJob = viewModelScope.launch {
+            val origUri = runCatching { Uri.parse(record.sourceUriString) }.getOrNull() ?: return@launch
+            val compUri = runCatching { Uri.parse(record.outputUriString) }.getOrNull() ?: return@launch
+            val matchTimeUs = 1_500_000L
+            val origDeferred = async { probeRepo.extractComparisonFrame(origUri, matchTimeUs, maxDim = 960) }
+            val compDeferred = async { probeRepo.extractComparisonFrame(compUri, matchTimeUs, maxDim = 960) }
+            _comparisonFrames.value = origDeferred.await() to compDeferred.await()
+        }
     }
 
     fun finishResultAndReturnHome() {
+        comparisonJob?.cancel()
+        _comparisonFrames.value = null to null
         CompressionCoordinator.resetToIdle()
         _activeResult.value = null
         _route.value = AppRoute.HOME
     }
 
     fun buildShareIntent(record: CompressionRecord): Intent {
-        return outputManager.createShareIntent(Uri.parse(record.outputUriString))
+        return outputManager.createShareIntent(
+            Uri.parse(record.outputUriString),
+            record.outputContainer.mimeType
+        )
     }
 
     fun deleteOriginal(record: CompressionRecord): MediaStoreOutputManager.DeleteResult {
@@ -198,8 +274,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _activeResult.value?.let { cur ->
                 if (cur.id == recordId) {
                     _activeResult.value = cur.copy(originalDeleted = true)
+                    _comparisonFrames.value = null to null
                 }
             }
+        }
+    }
+
+    fun downloadBugLogTxt(): Result<String> {
+        return AppBugLogger.saveTxtToDownloads(getApplication())
+    }
+
+    fun buildShareBugLogIntent(): Intent {
+        return AppBugLogger.createShareTxtIntent(getApplication())
+    }
+
+    fun getBugLogTxtText(): String {
+        return AppBugLogger.buildFullTxtReport(getApplication())
+    }
+
+    fun clearBugLogs() {
+        AppBugLogger.clear()
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            prefsRepo.clearHistory()
+            AppBugLogger.logInfo("SETTINGS", "Compression history cleared", "")
         }
     }
 
@@ -212,13 +312,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch { prefsRepo.setLanguage(language) }
-    }
-
-    fun clearHistory() {
-        viewModelScope.launch {
-            prefsRepo.clearHistory()
-            AppLog.info("Settings", "Compression history cleared")
-        }
     }
 
     fun setPalette(palette: AppThemePalette) {

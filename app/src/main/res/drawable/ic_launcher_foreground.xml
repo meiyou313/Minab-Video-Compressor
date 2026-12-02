@@ -1,50 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer stylized compression frame -->
-    <path
-        android:pathData="M34,26h40c4.42,0 8,3.58 8,8v40c0,4.42 -3.58,8 -8,8h-40c-4.42,0 -8,-3.58 -8,-8v-40c0,-4.42 3.58,-8 8,-8z"
-        android:strokeWidth="4.5"
-        android:fillColor="#00000000">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:endX="82"
-                android:endY="82"
-                android:startX="26"
-                android:startY="26"
-                android:type="linear">
-                <item android:color="#FF8B5CF6" android:offset="0" />
-                <item android:color="#FFEC4899" android:offset="0.5" />
-                <item android:color="#FF06B6D4" android:offset="1" />
-            </gradient>
-        </aapt:attr>
-    </path>
 
-    <!-- Inward compression arrows -->
+    <!-- Central crisp warm-white film frame -->
     <path
-        android:fillColor="#FF06B6D4"
-        android:pathData="M34,54l10,-7v4.5h6v5h-6v4.5z" />
-    <path
-        android:fillColor="#FFEC4899"
-        android:pathData="M74,54l-10,7v-4.5h-6v-5h6v-4.5z" />
+        android:fillColor="#FFF6F4EF"
+        android:pathData="M42,39h24c2.76,0 5,2.24 5,5v20c0,2.76 -2.24,5 -5,5h-24c-2.76,0 -5,-2.24 -5,-5v-20c0,-2.76 2.24,-5 5,-5z" />
 
-    <!-- Center play triangle -->
+    <!-- Top film sprocket marks -->
     <path
-        android:pathData="M48,43.5l16.5,10.5l-16.5,10.5z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="64"
-                android:endY="64"
-                android:startX="48"
-                android:startY="43"
-                android:type="linear">
-                <item android:color="#FFFFFFFF" android:offset="0" />
-                <item android:color="#FFA5F3FC" android:offset="1" />
-            </gradient>
-        </aapt:attr>
-    </path>
+        android:fillColor="#FFD94E28"
+        android:pathData="M42,41.5h4.5c0.55,0 1,0.45 1,1v1c0,0.55 -0.45,1 -1,1h-4.5c-0.55,0 -1,-0.45 -1,-1v-1c0,-0.55 0.45,-1 1,-1z" />
+    <path
+        android:fillColor="#FFD94E28"
+        android:pathData="M51.75,41.5h4.5c0.55,0 1,0.45 1,1v1c0,0.55 -0.45,1 -1,1h-4.5c-0.55,0 -1,-0.45 -1,-1v-1c0,-0.55 0.45,-1 1,-1z" />
+    <path
+        android:fillColor="#FFD94E28"
+        android:pathData="M61.5,41.5h4.5c0.55,0 1,0.45 1,1v1c0,0.55 -0.45,1 -1,1h-4.5c-0.55,0 -1,-0.45 -1,-1v-1c0,-0.55 0.45,-1 1,-1z" />
+
+    <!-- Bottom film sprocket marks -->
+    <path
+        android:fillColor="#FFD94E28"
+        android:pathData="M42,63.5h4.5c0.55,0 1,0.45 1,1v1c0,0.55 -0.45,1 -1,1h-4.5c-0.55,0 -1,-0.45 -1,-1v-1c0,-0.55 0.45,-1 1,-1z" />
+    <path
+        android:fillColor="#FFD94E28"
+        android:pathData="M51.75,63.5h4.5c0.55,0 1,0.45 1,1v1c0,0.55 -0.45,1 -1,1h-4.5c-0.55,0 -1,-0.45 -1,-1v-1c0,-0.55 0.45,-1 1,-1z" />
+    <path
+        android:fillColor="#FFD94E28"
+        android:pathData="M61.5,63.5h4.5c0.55,0 1,0.45 1,1v1c0,0.55 -0.45,1 -1,1h-4.5c-0.55,0 -1,-0.45 -1,-1v-1c0,-0.55 0.45,-1 1,-1z" />
+
+    <!-- Center play mark -->
+    <path
+        android:fillColor="#FFD94E28"
+        android:pathData="M49.5,47.5L61,54L49.5,60.5z" />
+
+    <!-- Four sharp inward compression arrows within 66dp safe zone -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M25,27L34,36M28.5,36L34,36L34,30.5"
+        android:strokeColor="#FFF6F4EF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M83,27L74,36M79.5,36L74,36L74,30.5"
+        android:strokeColor="#FFF6F4EF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M25,81L34,72M28.5,72L34,72L34,77.5"
+        android:strokeColor="#FFF6F4EF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M83,81L74,72M79.5,72L74,72L74,77.5"
+        android:strokeColor="#FFF6F4EF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.0" />
 </vector>

@@ -5,6 +5,7 @@ import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.EncoderSpeed
+import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.TargetFramerate
 import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
@@ -46,6 +47,7 @@ class HandBrakeCommandBuilderTest {
         assertEquals(CompressionPreset.BALANCED, cfg.preset)
         assertEquals(CompressionEngine.SOFTWARE_FFMPEG, cfg.engine)
         assertEquals(VideoCodec.H264, cfg.codec)
+        assertEquals(OutputContainer.MP4, cfg.container)
         assertEquals(23, cfg.rf)
         assertEquals(TargetResolution.P1080, cfg.resolution)
     }
@@ -87,7 +89,15 @@ class HandBrakeCommandBuilderTest {
     }
 
     @Test
-    fun buildFfmpegArgsForHevcIncludesHvc1TagForCompatibility() {
+    fun buildScaleFilterSupports360pTarget() {
+        val video = sample4k()
+        val portrait = samplePortrait()
+        assertEquals("scale=-2:'min(ih,360)'", HandBrakeCommandBuilder.buildScaleFilter(video, TargetResolution.P360))
+        assertEquals("scale='min(iw,360)':-2", HandBrakeCommandBuilder.buildScaleFilter(portrait, TargetResolution.P360))
+    }
+
+    @Test
+    fun buildFfmpegArgsForHevcIncludesHvc1TagForMp4Compatibility() {
         val video = sample4k()
         val cfg = CompressionConfig(codec = VideoCodec.H265, rf = 24, speed = EncoderSpeed.MEDIUM)
         val args = HandBrakeCommandBuilder.buildFfmpegArguments("/in.mp4", "/out.mp4", video, cfg)
@@ -95,6 +105,65 @@ class HandBrakeCommandBuilderTest {
         assertTrue(args.contains("-tag:v"))
         assertTrue(args.contains("hvc1"))
         assertTrue(args.contains("medium"))
+    }
+
+    @Test
+    fun buildFfmpegArgsForMkvOmitsFaststartAndHvc1Tag() {
+        val video = sample4k()
+        val cfg = CompressionConfig(
+            codec = VideoCodec.H265,
+            container = OutputContainer.MKV,
+            fastStart = true
+        )
+        val args = HandBrakeCommandBuilder.buildFfmpegArguments("/in.mp4", "/out.mkv", video, cfg)
+        assertTrue(args.contains("libx265"))
+        assertFalse(args.contains("-movflags"))
+        assertFalse(args.contains("+faststart"))
+        assertFalse(args.contains("-tag:v"))
+        assertFalse(args.contains("hvc1"))
+    }
+
+    @Test
+    fun buildFfmpegArgsForTrimUsesStartAndExactClipDuration() {
+        val video = sample4k()
+        val cfg = CompressionConfig(
+            trimStartMs = 10_000L,
+            trimEndMs = 35_000L
+        )
+        val args = HandBrakeCommandBuilder.buildFfmpegArguments("/in.mp4", "/out.mp4", video, cfg)
+        val ssIdx = args.indexOf("-ss")
+        val tIdx = args.indexOf("-t")
+        val iIdx = args.indexOf("-i")
+        assertTrue(ssIdx >= 0)
+        assertTrue(tIdx > ssIdx)
+        assertTrue(iIdx > tIdx)
+        assertEquals("10.00", args[ssIdx + 1])
+        assertEquals("25.00", args[tIdx + 1])
+        assertFalse(args.contains("-to"))
+    }
+
+    @Test
+    fun buildFfmpegArgsExplicitlyMapsVideoAndOptionalAudioStream() {
+        val video = sample4k()
+        val withAudio = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4",
+            "/out.mp4",
+            video,
+            CompressionConfig(audioMode = AudioMode.AAC_128)
+        )
+        assertTrue(withAudio.contains("-map"))
+        assertTrue(withAudio.contains("0:v:0"))
+        assertTrue(withAudio.contains("0:a:0?"))
+
+        val muted = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4",
+            "/out.mp4",
+            video,
+            CompressionConfig(audioMode = AudioMode.MUTE)
+        )
+        assertTrue(muted.contains("0:v:0"))
+        assertFalse(muted.contains("0:a:0?"))
+        assertTrue(muted.contains("-an"))
     }
 
     @Test

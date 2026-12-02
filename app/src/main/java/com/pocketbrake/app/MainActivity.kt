@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,25 +38,25 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pocketbrake.app.data.BugLogLevel
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AppLanguage
-import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionState
 import com.pocketbrake.app.ui.AppRoute
 import com.pocketbrake.app.ui.MainViewModel
-import com.pocketbrake.app.ui.components.AuroraMeshBackground
-import com.pocketbrake.app.ui.components.ThemePickerSheet
+import com.pocketbrake.app.ui.components.MinabCanvas
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.i18n.stringsFor
-import com.pocketbrake.app.ui.logs.AppLog
+import com.pocketbrake.app.ui.screens.BugLogScreen
 import com.pocketbrake.app.ui.screens.HomeScreen
 import com.pocketbrake.app.ui.screens.ProcessingScreen
 import com.pocketbrake.app.ui.screens.ResultScreen
 import com.pocketbrake.app.ui.screens.SettingsScreen
 import com.pocketbrake.app.ui.screens.StudioScreen
-import com.pocketbrake.app.ui.theme.PocketBrakeTheme
+import com.pocketbrake.app.ui.theme.MinabMotion
+import com.pocketbrake.app.ui.theme.MinabTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -76,24 +77,31 @@ class MainActivity : ComponentActivity() {
             val previewState by viewModel.previewState.collectAsStateWithLifecycle()
             val progress by viewModel.compressionProgress.collectAsStateWithLifecycle()
             val activeResult by viewModel.activeResult.collectAsStateWithLifecycle()
+            val comparisonFrames by viewModel.comparisonFrames.collectAsStateWithLifecycle()
+            val bugLogs by viewModel.bugLogs.collectAsStateWithLifecycle()
 
-            var showThemePicker by remember { mutableStateOf(false) }
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
 
-            val view = LocalView.current
-            val systemDark = isSystemInDarkTheme()
-            val isLightBars = when (prefs.appearance) {
-                AppAppearance.LIGHT -> true
-                AppAppearance.SYSTEM -> !systemDark
-                else -> false
+            val bugErrorCount = remember(bugLogs) {
+                bugLogs.count { it.level == BugLogLevel.ERROR || it.level == BugLogLevel.CRASH }
             }
+
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (prefs.appearance) {
+                AppAppearance.SYSTEM -> systemDark
+                AppAppearance.DARK, AppAppearance.AMOLED -> true
+                AppAppearance.LIGHT -> false
+            }
+
+            val view = LocalView.current
             if (!view.isInEditMode) {
                 SideEffect {
-                    WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = isLightBars
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !isDark
+                    controller.isAppearanceLightNavigationBars = !isDark
                 }
             }
 
-            // Pickers
             val singleVideoPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.PickVisualMedia()
             ) { uri ->
@@ -110,14 +118,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Runtime notification permission for Android 13+
             val notifPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) {
                 viewModel.startCompression()
             }
 
-            // MediaStore Trash/Delete consent launcher
             val deleteConsentLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartIntentSenderForResult()
             ) { res ->
@@ -129,30 +135,25 @@ class MainActivity : ComponentActivity() {
                 pendingDeleteRecordId = null
             }
 
-            // Auto-transition from Processing -> Result when encode completes
             LaunchedEffect(progress.state, progress.latestResult?.id) {
                 val res = progress.latestResult
                 if (progress.state == CompressionState.COMPLETED && res != null && route == AppRoute.PROCESSING) {
-                    AppLog.info(
-                        "Compress",
-                        "Completed: ${res.fileName} " +
-                            "(${res.originalMb} MB → ${res.compressedMb} MB, -${res.savingsPercent}%)"
-                    )
                     viewModel.openResult(res)
                 }
-                if (progress.state == CompressionState.FAILED) {
-                    AppLog.error("Compress", progress.errorMessage ?: "Compression failed")
+            }
+
+            BackHandler(enabled = route != AppRoute.HOME && route != AppRoute.PROCESSING) {
+                when (route) {
+                    AppRoute.STUDIO, AppRoute.SETTINGS -> viewModel.navigateTo(AppRoute.HOME)
+                    AppRoute.BUG_LOGS -> viewModel.closeBugLogs()
+                    AppRoute.RESULT -> viewModel.finishResultAndReturnHome()
+                    else -> Unit
                 }
             }
 
             val layoutDir = if (prefs.language == AppLanguage.FA) LayoutDirection.Rtl else LayoutDirection.Ltr
-            val isHwBackground = when (route) {
-                AppRoute.STUDIO -> config.engine == CompressionEngine.HARDWARE_MEDIACODEC
-                AppRoute.PROCESSING -> progress.activeEngine == CompressionEngine.HARDWARE_MEDIACODEC
-                else -> false
-            }
 
-            PocketBrakeTheme(
+            MinabTheme(
                 palette = prefs.palette,
                 appearance = prefs.appearance
             ) {
@@ -160,12 +161,16 @@ class MainActivity : ComponentActivity() {
                     LocalAppStrings provides stringsFor(prefs.language),
                     LocalLayoutDirection provides layoutDir
                 ) {
-                    AuroraMeshBackground(isHardwareMode = isHwBackground) {
+                    MinabCanvas {
                         AnimatedContent(
                             targetState = route,
                             transitionSpec = {
-                                (fadeIn(tween(260)) + slideInHorizontally(tween(300)) { it / 6 })
-                                    .togetherWith(fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { -it / 6 })
+                                (fadeIn(tween(MinabMotion.MEDIUM, easing = MinabMotion.EaseOutExpo)) +
+                                    slideInHorizontally(tween(MinabMotion.STANDARD, easing = MinabMotion.EaseOutExpo)) { it / 10 })
+                                    .togetherWith(
+                                        fadeOut(tween(MinabMotion.FAST)) +
+                                            slideOutHorizontally(tween(MinabMotion.MEDIUM)) { -it / 10 }
+                                    )
                             },
                             label = "screen_nav"
                         ) { activeRoute ->
@@ -176,8 +181,9 @@ class MainActivity : ComponentActivity() {
                                         totalBytesSaved = prefs.totalBytesSaved,
                                         recentRecords = prefs.recentRecords,
                                         activeProgress = progress,
+                                        bugErrorCount = bugErrorCount,
                                         onToggleLanguage = { viewModel.toggleLanguage() },
-                                        onOpenThemePicker = { showThemePicker = true },
+                                        onOpenSettings = { viewModel.navigateTo(AppRoute.SETTINGS) },
                                         onPickSingleVideo = {
                                             singleVideoPicker.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -191,21 +197,7 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onOpenRecord = { rec ->
                                             viewModel.openResult(rec)
-                                        },
-                                        onOpenSettings = {
-                                            viewModel.navigateTo(AppRoute.SETTINGS)
                                         }
-                                    )
-                                }
-
-                                AppRoute.SETTINGS -> {
-                                    SettingsScreen(
-                                        prefs = prefs,
-                                        onBack = { viewModel.navigateTo(AppRoute.HOME) },
-                                        onSetAppearance = { viewModel.setAppearance(it) },
-                                        onSetPalette = { viewModel.setPalette(it) },
-                                        onSetLanguage = { viewModel.setLanguage(it) },
-                                        onClearHistory = { viewModel.clearHistory() }
                                     )
                                 }
 
@@ -241,6 +233,7 @@ class MainActivity : ComponentActivity() {
                                         queuedVideos = selectedVideos.ifEmpty { CompressionCoordinator.currentQueue() },
                                         onCancel = { viewModel.cancelCompression() },
                                         onRetry = { viewModel.retryCompression() },
+                                        onOpenBugLogs = { viewModel.openBugLogs() },
                                         onBackHome = { viewModel.finishResultAndReturnHome() }
                                     )
                                 }
@@ -250,6 +243,7 @@ class MainActivity : ComponentActivity() {
                                     if (rec != null) {
                                         ResultScreen(
                                             record = rec,
+                                            comparisonFrames = comparisonFrames,
                                             onShare = {
                                                 startActivity(viewModel.buildShareIntent(rec))
                                             },
@@ -270,17 +264,33 @@ class MainActivity : ComponentActivity() {
                                         viewModel.navigateTo(AppRoute.HOME)
                                     }
                                 }
-                            }
-                        }
 
-                        if (showThemePicker) {
-                            ThemePickerSheet(
-                                currentPalette = prefs.palette,
-                                currentAppearance = prefs.appearance,
-                                onSelectPalette = { viewModel.setPalette(it) },
-                                onSelectAppearance = { viewModel.setAppearance(it) },
-                                onDismiss = { showThemePicker = false }
-                            )
+                                AppRoute.SETTINGS -> {
+                                    SettingsScreen(
+                                        prefs = prefs,
+                                        bugCount = bugLogs.size,
+                                        bugErrorCount = bugErrorCount,
+                                        onBack = { viewModel.navigateTo(AppRoute.HOME) },
+                                        onSetAppearance = { viewModel.setAppearance(it) },
+                                        onSetPalette = { viewModel.setPalette(it) },
+                                        onSetLanguage = { viewModel.setLanguage(it) },
+                                        onOpenBugLogs = { viewModel.openBugLogs() },
+                                        onDownloadBugLogTxt = { viewModel.downloadBugLogTxt() },
+                                        onClearHistory = { viewModel.clearHistory() }
+                                    )
+                                }
+
+                                AppRoute.BUG_LOGS -> {
+                                    BugLogScreen(
+                                        logs = bugLogs,
+                                        onBack = { viewModel.closeBugLogs() },
+                                        onDownloadTxt = { viewModel.downloadBugLogTxt() },
+                                        onShareTxt = { startActivity(viewModel.buildShareBugLogIntent()) },
+                                        onCopyAllText = { viewModel.getBugLogTxtText() },
+                                        onClearLogs = { viewModel.clearBugLogs() }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -6,6 +6,7 @@ import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.EncoderSpeed
+import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.TargetFramerate
 import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
@@ -226,19 +227,31 @@ object HandBrakeCommandBuilder {
         } else {
             val hasStartTrim = config.trimStartMs > 0L
             val hasEndTrim = config.trimEndMs != null && config.trimEndMs < totalMs
-            if (hasStartTrim) {
-                args.add("-ss")
-                args.add(formatSecArg(config.trimStartMs / 1000f))
-            }
-            if (hasEndTrim) {
-                val endMs = config.trimEndMs
-                args.add("-to")
-                args.add(formatSecArg(endMs / 1000f))
+            if (hasStartTrim || hasEndTrim) {
+                val startMs = config.trimStartMs.coerceIn(0L, totalMs - 1000L)
+                val endMs = (config.trimEndMs ?: totalMs).coerceIn(startMs + 1000L, totalMs)
+                if (hasStartTrim) {
+                    args.add("-ss")
+                    args.add(formatSecArg(startMs / 1000f))
+                }
+                if (hasEndTrim) {
+                    val clipDurSec = ((endMs - startMs) / 1000f).coerceAtLeast(1f)
+                    args.add("-t")
+                    args.add(formatSecArg(clipDurSec))
+                }
             }
         }
 
         args.add("-i")
         args.add(inputPath)
+
+        // Explicit stream mapping avoids data/timecode/motion tracks crashing MP4/MOV/MKV muxers
+        args.add("-map")
+        args.add("0:v:0")
+        if (config.audioMode != AudioMode.MUTE) {
+            args.add("-map")
+            args.add("0:a:0?")
+        }
 
         val vfParts = mutableListOf<String>()
         if (config.autoCrop && !detectedCrop.isNullOrBlank()) {
@@ -289,8 +302,10 @@ object HandBrakeCommandBuilder {
                 args.add(config.speed.ffmpegPreset)
                 args.add("-pix_fmt")
                 args.add("yuv420p")
-                args.add("-tag:v")
-                args.add("hvc1")
+                if (config.container != OutputContainer.MKV) {
+                    args.add("-tag:v")
+                    args.add("hvc1")
+                }
             }
 
             VideoCodec.AV1 -> {
@@ -356,7 +371,7 @@ object HandBrakeCommandBuilder {
             }
         }
 
-        if (config.fastStart) {
+        if (config.fastStart && config.container != OutputContainer.MKV) {
             args.add("-movflags")
             args.add("+faststart")
         }
@@ -366,18 +381,18 @@ object HandBrakeCommandBuilder {
     }
 
     fun formatDisplayCommand(video: VideoInfo, config: CompressionConfig): String {
-        return if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC) {
+        return if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC && config.container == OutputContainer.MP4) {
             val est = estimate(video, config)
             val mime = when (config.codec) {
                 VideoCodec.H264 -> "video/avc"
                 VideoCodec.H265 -> "video/hevc"
                 VideoCodec.AV1 -> "video/av01"
             }
-            "Media3 Transformer • $mime • ~${est.targetVideoBitrateKbps}kbps • ${config.resolution.name}"
+            "Media3 Transformer • $mime • ${config.container.label} • ~${est.targetVideoBitrateKbps}kbps • ${config.resolution.name}"
         } else {
             val args = buildFfmpegArguments(
                 inputPath = "\"${video.displayName}\"",
-                outputPath = "\"out_compressed.mp4\"",
+                outputPath = "\"out_compressed.${config.container.ext}\"",
                 video = video,
                 config = config
             )

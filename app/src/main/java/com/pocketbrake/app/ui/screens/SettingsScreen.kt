@@ -1,13 +1,10 @@
 package com.pocketbrake.app.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,23 +14,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,156 +43,174 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketbrake.app.BuildConfig
 import com.pocketbrake.app.data.UserPreferencesState
 import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
-import com.pocketbrake.app.ui.components.GlassStudioCard
-import com.pocketbrake.app.ui.components.PaletteDot
-import com.pocketbrake.app.ui.components.SectionHeader
-import com.pocketbrake.app.ui.components.SegmentedChoice
-import com.pocketbrake.app.ui.components.SettingsRow
+import com.pocketbrake.app.ui.components.EditorialCard
+import com.pocketbrake.app.ui.components.EditorialPrimaryButton
+import com.pocketbrake.app.ui.components.EditorialSecondaryButton
+import com.pocketbrake.app.ui.components.EditorialSegmentedControl
+import com.pocketbrake.app.ui.components.MinabToastBanner
+import com.pocketbrake.app.ui.components.SegmentOption
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
-import com.pocketbrake.app.ui.logs.AppLog
-import com.pocketbrake.app.ui.theme.LocalPocketColors
+import com.pocketbrake.app.ui.theme.LocalMinabColors
+import com.pocketbrake.app.ui.theme.MinabMono
+import com.pocketbrake.app.ui.theme.MinabRadius
+import com.pocketbrake.app.ui.theme.MinabSpace
 
-/**
- * Dedicated Settings screen (v0.1.0 redesign).
- *
- * Grouped: Appearance / Language / Logs & Diagnostics / General.
- * Every control is wired to a real mechanism — DataStore for appearance,
- * palette and language; the UI-layer [AppLog] buffer for logs; real
- * device/app facts for diagnostics; [onClearHistory] deletes the stored
- * history. Nothing here is a fake control.
- */
 @Composable
 fun SettingsScreen(
     prefs: UserPreferencesState,
+    bugCount: Int,
+    bugErrorCount: Int,
     onBack: () -> Unit,
     onSetAppearance: (AppAppearance) -> Unit,
     onSetPalette: (AppThemePalette) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
+    onOpenBugLogs: () -> Unit,
+    onDownloadBugLogTxt: () -> Result<String>,
     onClearHistory: () -> Unit
 ) {
-    val colors = LocalPocketColors.current
+    val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
-    val context = LocalContext.current
-    val logEntries by AppLog.entries.collectAsStateWithLifecycle()
 
+    var toastState by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var confirmClearHistory by remember { mutableStateOf(false) }
-    var confirmClearLog by remember { mutableStateOf(false) }
-    var copiedMessage by remember { mutableStateOf<String?>(null) }
 
-    val diagnosticsText = remember(prefs, logEntries.size) {
-        buildString {
-            appendLine("PocketBrake ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-            appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
-            appendLine("Engine: FFmpeg + libx264/libx265/AV1 (SW) • Media3 Transformer (HW)")
-            appendLine("Palette: ${prefs.palette} • Appearance: ${prefs.appearance}")
-            appendLine("Language: ${prefs.language}")
-            appendLine("History records: ${prefs.recentRecords.size} • Total freed: ${prefs.totalBytesSaved} bytes")
-            appendLine("Log entries: ${logEntries.size}")
-        }.trimEnd()
-    }
-
-    fun copyToClipboard(text: String, doneMessage: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("PocketBrake", text))
-        copiedMessage = doneMessage
-    }
-
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+            .navigationBarsPadding()
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = null,
-                            tint = colors.textPrimary
-                        )
-                    }
-                    Text(
-                        text = strings.settingsTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary
-                    )
-                }
-            }
-        }
-
-        item {
-            AnimatedVisibility(visible = copiedMessage != null, enter = fadeIn() + slideInVertically()) {
-                Text(
-                    text = copiedMessage ?: "",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.success,
-                    modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = null,
+                    tint = colors.ink
                 )
             }
+            Text(
+                text = strings.settingsTitle,
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.ink
+            )
         }
 
-        // Appearance
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(title = strings.settingsAppearanceGroup)
-                GlassStudioCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SettingsRow(
-                            icon = Icons.Rounded.Palette,
-                            title = strings.appearanceTitle,
-                            subtitle = strings.settingsHint
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Sm),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            item {
+                MinabToastBanner(
+                    visible = toastState != null,
+                    message = toastState?.second ?: "",
+                    isError = toastState?.first == false
+                )
+            }
+
+            // Appearance & Accent Palette
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.settingsAppearanceGroup,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.inkSecondary
+                    )
+                    EditorialCard(contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.appearanceTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.ink
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        EditorialSegmentedControl(
+                            options = AppAppearance.entries.map {
+                                SegmentOption(it, strings.appearanceNames[it] ?: it.name)
+                            },
+                            selected = prefs.appearance,
+                            onSelect = onSetAppearance,
+                            useAccentFill = false,
+                            height = 40.dp
                         )
-                        SegmentedChoice(
-                            options = AppAppearance.entries.map { strings.appearanceNames[it] ?: it.name },
-                            selectedIndex = AppAppearance.entries.indexOf(prefs.appearance),
-                            onSelect = { idx -> onSetAppearance(AppAppearance.entries[idx]) }
-                        )
-                        HorizontalDivider(color = colors.glassBorder)
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = colors.border)
+                        Spacer(modifier = Modifier.height(12.dp))
+
                         Text(
                             text = strings.paletteTitle,
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.textSecondary
+                            color = colors.inkSecondary
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+
                         AppThemePalette.entries.forEach { pal ->
                             val selected = prefs.palette == pal
+                            val swatch = when (pal) {
+                                AppThemePalette.TERRACOTTA -> Color(0xFFD94E28)
+                                AppThemePalette.COBALT -> Color(0xFF2563EB)
+                                AppThemePalette.SAGE -> Color(0xFF1F7A54)
+                                AppThemePalette.DYNAMIC -> colors.accent
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
+                                    .clip(RoundedCornerShape(MinabRadius.Control))
+                                    .clickable { onSetPalette(pal) }
+                                    .padding(horizontal = 6.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                PaletteDot(palette = pal)
-                                Text(
-                                    text = strings.paletteNames[pal] ?: pal.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(onClick = { onSetPalette(pal) }) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch)
+                                    )
+                                    Text(
+                                        text = strings.paletteNames[pal] ?: pal.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.ink
+                                    )
+                                }
+                                if (selected) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = if (selected) colors.gradientStart else colors.glassBorder,
-                                        modifier = Modifier.padding(4.dp)
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -200,198 +218,225 @@ fun SettingsScreen(
                     }
                 }
             }
-        }
 
-        // Language
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(title = strings.settingsLanguageGroup)
-                GlassStudioCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SettingsRow(
-                            icon = Icons.Rounded.Language,
-                            title = strings.languageFaLabel + " / " + strings.languageEnLabel,
-                            subtitle = strings.languageNote
-                        )
-                        SegmentedChoice(
-                            options = listOf(strings.languageFaLabel, strings.languageEnLabel),
-                            selectedIndex = if (prefs.language == AppLanguage.FA) 0 else 1,
-                            onSelect = { idx ->
-                                onSetLanguage(if (idx == 0) AppLanguage.FA else AppLanguage.EN)
+            // Language
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.settingsLanguageGroup,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.inkSecondary
+                    )
+                    EditorialCard(contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Language,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "${strings.languageFaLabel} / ${strings.languageEnLabel}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.ink
+                                )
+                                Text(
+                                    text = strings.languageNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.inkSecondary
+                                )
                             }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        EditorialSegmentedControl(
+                            options = listOf(
+                                SegmentOption(AppLanguage.FA, strings.languageFaLabel),
+                                SegmentOption(AppLanguage.EN, strings.languageEnLabel)
+                            ),
+                            selected = prefs.language,
+                            onSelect = onSetLanguage,
+                            useAccentFill = true,
+                            height = 40.dp
                         )
                     }
                 }
             }
-        }
 
-        // Logs & Diagnostics
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(title = strings.settingsLogsGroup)
-                GlassStudioCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SettingsRow(
-                            icon = Icons.Rounded.BugReport,
-                            title = strings.diagnosticsTitle,
-                            subtitle = diagnosticsText.lines().take(3).joinToString(" • ")
-                        )
-                        TextButton(onClick = { copyToClipboard(diagnosticsText, strings.logsCopied) }) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
-                                    contentDescription = null,
-                                    tint = colors.gradientStart
-                                )
-                                Text(text = strings.diagnosticsCopy, color = colors.gradientStart)
-                            }
-                        }
-                        HorizontalDivider(color = colors.glassBorder)
+            // Diagnostics & Bug Logs
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.settingsLogsGroup,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.inkSecondary
+                    )
+                    EditorialCard(contentPadding = PaddingValues(14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BugReport,
+                                    contentDescription = null,
+                                    tint = if (bugErrorCount > 0) colors.danger else colors.accent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Text(
+                                    text = strings.bugLogTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.ink
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Micro),
+                                color = if (bugErrorCount > 0) colors.danger.copy(alpha = 0.13f) else colors.surfaceSubtle,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (bugErrorCount > 0) colors.danger.copy(alpha = 0.35f) else colors.border
+                                )
+                            ) {
+                                Text(
+                                    text = strings.bugLogCountBadge(bugCount),
+                                    style = MinabMono.bodySmall,
+                                    color = if (bugErrorCount > 0) colors.danger else colors.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EditorialPrimaryButton(
+                                text = strings.downloadTxtBtn,
+                                icon = Icons.Rounded.Download,
+                                onClick = {
+                                    val res = onDownloadBugLogTxt()
+                                    toastState = res.fold(
+                                        onSuccess = { path -> true to strings.bugLogSavedMsg(path) },
+                                        onFailure = { err -> false to strings.bugLogSaveFailMsg(err.message ?: "Error") }
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                                height = 44.dp
+                            )
+                            EditorialSecondaryButton(
+                                text = strings.openBugLogsBtn,
+                                onClick = onOpenBugLogs,
+                                modifier = Modifier.weight(1f),
+                                height = 44.dp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // General (About & Clear History)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.settingsGeneralGroup,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.inkSecondary
+                    )
+                    EditorialCard(contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(MinabRadius.Control))
+                                .clickable { confirmClearHistory = true }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = colors.danger,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.clearHistoryLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.danger
+                                )
+                                Text(
+                                    text = strings.clearHistorySub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.inkSecondary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = colors.border)
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = colors.inkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                text = strings.logsTitle,
+                                text = "${strings.aboutTitle} (${BuildConfig.VERSION_NAME})",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = colors.textPrimary
+                                color = colors.ink
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { copyToClipboard(AppLog.asText(), strings.logsCopied) }) {
-                                    Text(text = strings.logsCopy, color = colors.gradientStart)
-                                }
-                                TextButton(onClick = { confirmClearLog = true }) {
-                                    Text(text = strings.logsClear, color = colors.error)
-                                }
-                            }
                         }
-                        if (logEntries.isEmpty()) {
-                            Text(
-                                text = strings.logsEmpty,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
-                            )
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                logEntries.takeLast(30).reversed().forEach { entry ->
-                                    Column {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = entry.timeLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.textSecondary
-                                            )
-                                            Text(
-                                                text = "[${entry.level}/${entry.tag}]",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (entry.level == "ERROR") colors.error
-                                                else if (entry.level == "WARN") colors.warning
-                                                else colors.gradientStart
-                                            )
-                                        }
-                                        Text(
-                                            text = entry.message,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.textPrimary
-                                        )
-                                    }
-                                }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            strings.aboutLines.forEach { line ->
+                                Text(
+                                    text = "• $line",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.inkSecondary
+                                )
                             }
                         }
                     }
                 }
             }
-        }
 
-        // General
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(title = strings.settingsGeneralGroup)
-                GlassStudioCard {
-                    Column {
-                        SettingsRow(
-                            icon = Icons.Rounded.Info,
-                            title = strings.aboutTitle,
-                            subtitle = "${strings.aboutVersionLabel}: ${BuildConfig.VERSION_NAME} " +
-                                "(${BuildConfig.VERSION_CODE}) • ${strings.gplBadge}"
-                        )
-                        HorizontalDivider(color = colors.glassBorder)
-                        SettingsRow(
-                            icon = Icons.Rounded.Notifications,
-                            title = strings.notifInfoTitle,
-                            subtitle = strings.notifInfoSub
-                        )
-                        HorizontalDivider(color = colors.glassBorder)
-                        SettingsRow(
-                            icon = Icons.Rounded.DeleteOutline,
-                            title = strings.clearHistoryLabel,
-                            subtitle = strings.clearHistorySub,
-                            onClick = { confirmClearHistory = true }
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                strings.aboutLines.forEach { line ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(text = "•", color = colors.gradientStart, style = MaterialTheme.typography.bodyMedium)
-                        Text(text = line, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                    }
-                }
-                Text(
-                    text = strings.openSourceTitle + " — " + strings.openSourceSub,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
+            item { Spacer(modifier = Modifier.height(10.dp)) }
         }
-
-        item { Spacer(modifier = Modifier.height(8.dp)) }
     }
 
     if (confirmClearHistory) {
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },
-            containerColor = colors.glassCard,
-            title = { Text(strings.clearHistoryLabel, color = colors.textPrimary) },
-            text = { Text(strings.clearHistorySub, color = colors.textSecondary) },
+            containerColor = colors.surface,
+            title = { Text(strings.clearHistoryLabel, color = colors.ink) },
+            text = { Text(strings.clearHistorySub, color = colors.inkSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearHistory = false
                     onClearHistory()
-                    copiedMessage = strings.historyCleared
-                }) { Text(strings.deleteConfirm, color = colors.error, fontWeight = FontWeight.Bold) }
+                    toastState = true to strings.historyClearedMsg
+                }) {
+                    Text(strings.deleteConfirm, color = colors.danger, fontWeight = FontWeight.Bold)
+                }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearHistory = false }) {
-                    Text(strings.deleteCancel, color = colors.textPrimary)
-                }
-            }
-        )
-    }
-
-    if (confirmClearLog) {
-        AlertDialog(
-            onDismissRequest = { confirmClearLog = false },
-            containerColor = colors.glassCard,
-            title = { Text(strings.logsClear, color = colors.textPrimary) },
-            text = { Text(strings.logsEmpty, color = colors.textSecondary) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClearLog = false
-                    AppLog.clear()
-                }) { Text(strings.deleteConfirm, color = colors.error, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClearLog = false }) {
-                    Text(strings.deleteCancel, color = colors.textPrimary)
+                    Text(strings.deleteCancel, color = colors.ink)
                 }
             }
         )

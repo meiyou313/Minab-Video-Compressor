@@ -1,5 +1,9 @@
 package com.pocketbrake.app.ui.screens
 
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,56 +13,72 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionState
 import com.pocketbrake.app.model.ThermalLevel
 import com.pocketbrake.app.model.VideoInfo
-import com.pocketbrake.app.ui.components.GlassStudioCard
-import com.pocketbrake.app.ui.components.GradientPillButton
-import com.pocketbrake.app.ui.components.LiquidProgressRing
-import com.pocketbrake.app.ui.components.PocketErrorState
-import com.pocketbrake.app.ui.components.StatTile
+import com.pocketbrake.app.ui.components.AnimatedRollingText
+import com.pocketbrake.app.ui.components.CompressionApertureCanvas
+import com.pocketbrake.app.ui.components.EditorialCard
+import com.pocketbrake.app.ui.components.EditorialPrimaryButton
+import com.pocketbrake.app.ui.components.EditorialSecondaryButton
+import com.pocketbrake.app.ui.components.ErrorShakeContainer
+import com.pocketbrake.app.ui.components.formatEtaDuration
+import com.pocketbrake.app.ui.components.formatMb
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
-import com.pocketbrake.app.ui.theme.LocalPocketColors
+import com.pocketbrake.app.ui.theme.LocalMinabColors
+import com.pocketbrake.app.ui.theme.MinabMono
+import com.pocketbrake.app.ui.theme.MinabMotion
+import com.pocketbrake.app.ui.theme.MinabRadius
+import com.pocketbrake.app.ui.theme.MinabSpace
 import java.util.Locale
 
-/**
- * Studio processing screen (v0.1.0 redesign): large gradient progress
- * ring, live stat tiles, thermal chip, fallback notice card and the
- * waiting queue as cards. Error state is a centred error state with
- * Retry / Back Home. All values and callbacks are unchanged.
- */
 @Composable
 fun ProcessingScreen(
     progress: CompressionProgress,
     queuedVideos: List<VideoInfo>,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
+    onOpenBugLogs: () -> Unit,
     onBackHome: () -> Unit
 ) {
-    val colors = LocalPocketColors.current
+    val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
     val isHw = progress.activeEngine == CompressionEngine.HARDWARE_MEDIACODEC
 
@@ -68,32 +88,104 @@ fun ProcessingScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(24.dp),
+                .padding(MinabSpace.Lg),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PocketErrorState(
-                    title = strings.errorTitle,
-                    message = progress.errorMessage ?: "Unknown encoding error"
-                )
-                GradientPillButton(
-                    text = strings.retryBtn,
-                    onClick = onRetry,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                TextButton(
-                    onClick = onBackHome,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(strings.backHomeBtn, color = colors.gradientStart)
+            ErrorShakeContainer(triggerKey = progress.errorMessage ?: "error") {
+                EditorialCard(contentPadding = PaddingValues(20.dp)) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(colors.danger.copy(alpha = 0.13f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = colors.danger,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+
+                        Text(
+                            text = strings.errorTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.ink,
+                            textAlign = TextAlign.Center
+                        )
+
+                        if (progress.currentFileName.isNotBlank()) {
+                            Text(
+                                text = progress.currentFileName,
+                                style = MinabMono.bodySmall,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Control),
+                                color = colors.surfaceSubtle,
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 60.dp, max = 180.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = progress.errorMessage ?: "Unknown encoding error",
+                                        style = MinabMono.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = colors.inkSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        EditorialPrimaryButton(
+                            text = strings.retryBtn,
+                            icon = Icons.Rounded.Refresh,
+                            onClick = onRetry,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        EditorialSecondaryButton(
+                            text = strings.viewDownloadBugLogBtn,
+                            icon = Icons.Rounded.BugReport,
+                            textColor = colors.accent,
+                            borderColor = colors.accent.copy(alpha = 0.4f),
+                            containerColor = colors.accentSoft,
+                            onClick = onOpenBugLogs,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        EditorialSecondaryButton(
+                            text = strings.backHomeBtn,
+                            onClick = onBackHome,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
         return
     }
+
+    val easedEta by animateIntAsState(
+        targetValue = progress.etaSeconds,
+        animationSpec = tween(MinabMotion.STANDARD, easing = MinabMotion.EaseOutExpo),
+        label = "eta_ease"
+    )
 
     val remainingVideos = if (progress.totalCount > 1 && progress.currentIndex < queuedVideos.size) {
         queuedVideos.drop(progress.currentIndex + 1)
@@ -106,8 +198,8 @@ fun ProcessingScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Lg),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
@@ -120,7 +212,7 @@ fun ProcessingScreen(
                     Text(
                         text = strings.processingTitle,
                         style = MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary
+                        color = colors.ink
                     )
                     if (progress.totalCount > 1) {
                         Text(
@@ -128,40 +220,52 @@ fun ProcessingScreen(
                                 (progress.currentIndex + 1).coerceAtMost(progress.totalCount),
                                 progress.totalCount
                             ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
+                            style = MinabMono.bodySmall,
+                            color = colors.accent
                         )
                     }
                 }
-                val engineBadge = if (isHw) {
-                    "MediaCodec HW • ${progress.activeCodec.label}"
+
+                val badgeText = if (isHw) {
+                    "HW · ${progress.activeCodec.label}"
                 } else {
-                    "${progress.activeCodec.label} • RF ${progress.activeRf}"
+                    "${progress.activeCodec.label} · RF ${progress.activeRf}"
                 }
-                Text(
-                    text = engineBadge,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textSecondary
-                )
+                val badgeTone = if (isHw) colors.hardwareAccent else colors.accent
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Control),
+                    color = badgeTone.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, badgeTone.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MinabMono.label,
+                        color = badgeTone,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
 
-        // Large progress ring + file name
+        // Living Kinetic Aperture Progress
         item {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(vertical = 8.dp)
             ) {
-                LiquidProgressRing(
+                CompressionApertureCanvas(
                     progressFraction = progress.progressFraction,
+                    currentFps = progress.currentFps,
                     isHardware = isHw,
-                    ringSize = 200.dp
+                    statusLabel = if (isHw) "Media3 HW" else "HandBrake",
+                    etaText = formatEtaDuration(easedEta),
+                    ringSize = 204.dp
                 )
                 Text(
                     text = progress.currentFileName,
                     style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
+                    color = colors.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -170,89 +274,100 @@ fun ProcessingScreen(
 
         if (progress.fallbackNotice) {
             item {
-                GlassStudioCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = colors.warning,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = strings.fallbackNotice,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textPrimary
-                        )
-                    }
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Control),
+                    color = colors.warning.copy(alpha = 0.13f),
+                    border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = strings.fallbackNotice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.warning,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
             }
         }
 
-        // Live stat tiles
+        // Clean Mono Telemetry + Thermal Status
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                StatTile(
-                    value = String.format(Locale.US, "%.1f MB", progress.writtenMb),
-                    label = strings.writtenLabel,
-                    modifier = Modifier.weight(1f)
-                )
-                StatTile(
-                    value = "${progress.currentFps.toInt()} fps",
-                    label = strings.speedFpsLabel,
-                    modifier = Modifier.weight(1f)
-                )
-                StatTile(
-                    value = formatEtaDuration(progress.etaSeconds),
-                    label = strings.etaLabel,
-                    modifier = Modifier.weight(1f)
-                )
+            EditorialCard(contentPadding = PaddingValues(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MonoMetricTile(
+                        label = strings.writtenLabel,
+                        value = String.format(Locale.US, "%.1f MB", progress.writtenMb),
+                        modifier = Modifier.weight(1f)
+                    )
+                    MonoMetricTile(
+                        label = strings.speedFpsLabel,
+                        value = "${progress.currentFps.toInt()} fps",
+                        modifier = Modifier.weight(1f)
+                    )
+                    MonoMetricTile(
+                        label = strings.etaLabel,
+                        value = formatEtaDuration(easedEta),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = colors.border)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val (thermColor, thermText) = when (progress.thermalLevel) {
+                    ThermalLevel.NORMAL -> colors.success to strings.thermalNormal
+                    ThermalLevel.WARM -> colors.warning to strings.thermalWarm
+                    ThermalLevel.HOT -> colors.danger to strings.thermalHot
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Thermostat,
+                        contentDescription = null,
+                        tint = thermColor,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = thermText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = thermColor
+                    )
+                }
             }
         }
 
-        // Thermal chip
+        // Background Note
         item {
-            val (thermColor, thermText) = when (progress.thermalLevel) {
-                ThermalLevel.NORMAL -> colors.success to strings.thermalNormal
-                ThermalLevel.WARM -> colors.warning to strings.thermalWarm
-                ThermalLevel.HOT -> colors.error to strings.thermalHot
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Thermostat,
-                    contentDescription = null,
-                    tint = thermColor,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = thermText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = thermColor
-                )
+            EditorialCard(contentPadding = PaddingValues(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = strings.bgSafeHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary
+                    )
+                }
             }
         }
 
-        item {
-            Text(
-                text = strings.bgSafeHint,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-                textAlign = TextAlign.Center
-            )
-        }
-
-        // Waiting queue
         if (remainingVideos.isNotEmpty()) {
-            itemsIndexed(remainingVideos) { _, v ->
-                GlassStudioCard {
+            items(remainingVideos) { v ->
+                EditorialCard(contentPadding = PaddingValues(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -261,46 +376,64 @@ fun ProcessingScreen(
                         Text(
                             text = v.displayName,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textPrimary,
+                            color = colors.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = formatMb(v.sizeMb),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textSecondary
+                            style = MinabMono.bodySmall,
+                            color = colors.inkSecondary
                         )
                     }
                 }
             }
         }
 
-        // Cancel as outlined danger button
+        // Outlined Cancel Button
         item {
-            OutlinedButton(
+            EditorialSecondaryButton(
+                text = strings.cancelBtn,
+                icon = Icons.Rounded.Close,
+                textColor = colors.danger,
+                borderColor = colors.danger.copy(alpha = 0.45f),
+                containerColor = colors.danger.copy(alpha = 0.08f),
                 onClick = onCancel,
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
-                        tint = colors.error,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = strings.cancelBtn,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.error
-                    )
-                }
-            }
+            )
         }
+    }
+}
 
-        item { Spacer(modifier = Modifier.height(4.dp)) }
+@Composable
+private fun MonoMetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMinabColors.current
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(MinabRadius.Control),
+        color = colors.surfaceSubtle
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.inkSecondary,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            AnimatedRollingText(
+                text = value,
+                style = MinabMono.metric,
+                color = colors.ink
+            )
+        }
     }
 }

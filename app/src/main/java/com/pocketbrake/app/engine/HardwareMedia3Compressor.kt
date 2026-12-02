@@ -18,6 +18,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.pocketbrake.app.data.AppBugLogger
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.VideoCodec
@@ -132,6 +133,16 @@ class HardwareMedia3Compressor(private val context: Context) {
                         exportException: ExportException
                     ) {
                         activeTransformer.set(null)
+                        AppBugLogger.logError(
+                            category = "MEDIA3",
+                            title = "Hardware encode failed: ${video.displayName}",
+                            details = buildString {
+                                appendLine("ErrorCode: ${exportException.errorCodeName} (${exportException.errorCode})")
+                                appendLine("Codec: ${config.codec.label} | Mime: $mimeType | TargetBps: $targetBps | Resolution: ${config.resolution}")
+                                appendLine("Message: ${exportException.message ?: "(none)"}")
+                                append(exportException.stackTraceToString())
+                            }
+                        )
                         if (cont.isActive) {
                             cont.resumeWithException(exportException)
                         }

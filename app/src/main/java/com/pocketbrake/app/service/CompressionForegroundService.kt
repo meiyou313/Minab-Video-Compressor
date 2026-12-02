@@ -132,9 +132,9 @@ class CompressionForegroundService : Service() {
         )
 
         val title = if (prog.totalCount > 1) {
-            "PocketBrake (${prog.currentIndex + 1}/${prog.totalCount}) • $pct%"
+            "Minab Video Compressor (${prog.currentIndex + 1}/${prog.totalCount}) • $pct%"
         } else {
-            "PocketBrake • $pct%"
+            "Minab Video Compressor • $pct%"
         }
 
         val text = if (prog.currentFileName.isNotBlank()) {
@@ -158,7 +158,7 @@ class CompressionForegroundService : Service() {
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketBrake::EncodeLock").apply {
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MinabVideoCompressor::EncodeLock").apply {
             acquire(60 * 60 * 1000L) // 60 min safety timeout
         }
     }
@@ -171,9 +171,9 @@ class CompressionForegroundService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "pocketbrake_compress_channel"
+        private const val CHANNEL_ID = "minab_compress_channel"
         private const val NOTIF_ID = 31301
-        private const val ACTION_CANCEL = "com.pocketbrake.app.ACTION_CANCEL"
+        private const val ACTION_CANCEL = "com.minab.videocompressor.ACTION_CANCEL"
 
         fun start(context: Context) {
             val intent = Intent(context, CompressionForegroundService::class.java)

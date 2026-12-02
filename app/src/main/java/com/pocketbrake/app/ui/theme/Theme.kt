@@ -15,194 +15,130 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AppThemePalette
 
-/**
- * PocketBrake "Studio" theme (v0.1.0 redesign).
- *
- * Four real palettes — Aurora (violet→cyan), Sunset Cinema (amber→rose),
- * Cyber Emerald (emerald→teal), Dynamic (Material You) — each with its own
- * gradient trio, hardware accent and surfaces. Appearance is System / Dark /
- * Light / AMOLED; SYSTEM follows the device. Colours animate over 420ms so
- * a theme switch feels like a transition, not a flash.
- *
- * [PocketExpressiveColors] keeps its original field names so existing call
- * sites keep compiling; [primaryBrush], [hardwareBrush] and [borderBrush]
- * are real gradients again.
- */
+object MinabRadius {
+    val Micro = 4.dp
+    val Control = 8.dp
+    val Card = 12.dp
+    val Media = 14.dp
+}
+
+object MinabSpace {
+    val Xs = 4.dp
+    val Sm = 8.dp
+    val Md = 12.dp
+    val Lg = 16.dp
+    val Xl = 24.dp
+}
+
 @Immutable
-data class PocketExpressiveColors(
+data class MinabColors(
     val isDark: Boolean,
-    val backgroundBase: Color,
-    val glassCard: Color,
-    val glassCardAlt: Color,
-    val glassBorder: Color,
-    val orbPrimary: Color,
-    val orbSecondary: Color,
-    val orbTertiary: Color,
-    val gradientStart: Color,
-    val gradientMid: Color,
-    val gradientEnd: Color,
-    val hardwareStart: Color,
-    val hardwareEnd: Color,
+    val canvas: Color,
+    val surface: Color,
+    val surfaceSubtle: Color,
+    val border: Color,
+    val borderStrong: Color,
+    val ink: Color,
+    val inkSecondary: Color,
+    val inkMuted: Color,
+    val accent: Color,
+    val accentSoft: Color,
+    val hardwareAccent: Color,
     val success: Color,
     val warning: Color,
-    val error: Color,
-    val textPrimary: Color,
-    val textSecondary: Color
-) {
-    val primaryBrush: Brush
-        get() = Brush.linearGradient(listOf(gradientStart, gradientMid, gradientEnd))
+    val danger: Color
+)
 
-    val hardwareBrush: Brush
-        get() = Brush.linearGradient(listOf(hardwareStart, hardwareEnd))
-
-    val borderBrush: Brush
-        get() = Brush.linearGradient(
-            listOf(
-                gradientStart.copy(alpha = 0.45f),
-                gradientEnd.copy(alpha = 0.25f)
-            )
-        )
+val LocalMinabColors = staticCompositionLocalOf {
+    buildMinabColors(AppThemePalette.TERRACOTTA, isDark = false, isAmoled = false, dynamicScheme = null)
 }
 
-val LocalPocketColors = staticCompositionLocalOf {
-    buildPaletteSpec(AppThemePalette.AURORA, AppAppearance.DARK, null)
-}
-
-private data class PaletteDef(
-    val gradStart: Color,
-    val gradMid: Color,
-    val gradEnd: Color,
-    val hwStart: Color,
-    val hwEnd: Color
-)
-
-private val AuroraDef = PaletteDef(
-    gradStart = Color(0xFF8B5CF6), gradMid = Color(0xFF6366F1), gradEnd = Color(0xFF22D3EE),
-    hwStart = Color(0xFF22D3EE), hwEnd = Color(0xFF34D399)
-)
-private val SunsetDef = PaletteDef(
-    gradStart = Color(0xFFF59E0B), gradMid = Color(0xFFF97316), gradEnd = Color(0xFFF43F5E),
-    hwStart = Color(0xFFFB923C), hwEnd = Color(0xFFF43F5E)
-)
-private val EmeraldDef = PaletteDef(
-    gradStart = Color(0xFF10B981), gradMid = Color(0xFF14B8A6), gradEnd = Color(0xFF22D3EE),
-    hwStart = Color(0xFF34D399), hwEnd = Color(0xFF22D3EE)
-)
-
-private fun paletteDef(palette: AppThemePalette): PaletteDef = when (palette) {
-    AppThemePalette.SUNSET -> SunsetDef
-    AppThemePalette.EMERALD -> EmeraldDef
-    else -> AuroraDef
-}
-
-private fun buildPaletteSpec(
+private fun buildMinabColors(
     palette: AppThemePalette,
-    appearance: AppAppearance,
+    isDark: Boolean,
+    isAmoled: Boolean,
     dynamicScheme: ColorScheme?
-): PocketExpressiveColors {
-    val isDark = appearance != AppAppearance.LIGHT
-    val isAmoled = appearance == AppAppearance.AMOLED
-
-    if (palette == AppThemePalette.DYNAMIC && dynamicScheme != null) {
-        val bg = if (isAmoled) Color(0xFF000000) else dynamicScheme.background
-        return PocketExpressiveColors(
-            isDark = isDark,
-            backgroundBase = bg,
-            glassCard = if (isAmoled) Color(0xFF0D0F16) else dynamicScheme.surfaceContainerHigh,
-            glassCardAlt = if (isAmoled) Color(0xFF141824) else dynamicScheme.surfaceContainer,
-            glassBorder = dynamicScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.7f),
-            orbPrimary = dynamicScheme.primary,
-            orbSecondary = dynamicScheme.tertiary,
-            orbTertiary = dynamicScheme.secondary,
-            gradientStart = dynamicScheme.primary,
-            gradientMid = dynamicScheme.secondary,
-            gradientEnd = dynamicScheme.tertiary,
-            hardwareStart = dynamicScheme.secondary,
-            hardwareEnd = dynamicScheme.primary,
-            success = Color(0xFF10B981),
-            warning = Color(0xFFF59E0B),
-            error = Color(0xFFF43F5E),
-            textPrimary = dynamicScheme.onBackground,
-            textSecondary = dynamicScheme.onSurfaceVariant
-        )
+): MinabColors {
+    val accentColor = when {
+        palette == AppThemePalette.DYNAMIC && dynamicScheme != null -> dynamicScheme.primary
+        palette == AppThemePalette.COBALT -> if (isDark) Color(0xFF4F8BFF) else Color(0xFF2563EB)
+        palette == AppThemePalette.SAGE -> if (isDark) Color(0xFF34A874) else Color(0xFF1F7A54)
+        else -> if (isDark) Color(0xFFE85D35) else Color(0xFFD94E28) // Terracotta Vermilion
     }
 
-    val def = paletteDef(palette)
-    return if (isDark) {
-        val (bg, card, alt, border) = when (palette) {
-            AppThemePalette.SUNSET -> listOf(
-                Color(0xFF120B0B), Color(0xFF1D1214), Color(0xFF2A1A1C), Color(0xFF3A2427)
-            )
-            AppThemePalette.EMERALD -> listOf(
-                Color(0xFF08110E), Color(0xFF0F1F1A), Color(0xFF16281F), Color(0xFF22382D)
-            )
-            else -> listOf(
-                Color(0xFF0A0A13), Color(0xFF14141F), Color(0xFF1E1E2E), Color(0xFF2A2A3D)
-            )
-        }
-        PocketExpressiveColors(
-            isDark = true,
-            backgroundBase = if (isAmoled) Color(0xFF000000) else bg,
-            glassCard = if (isAmoled) Color(0xFF0D0D12) else card,
-            glassCardAlt = if (isAmoled) Color(0xFF17171D) else alt,
-            glassBorder = if (isAmoled) Color(0xFF232329) else border,
-            orbPrimary = def.gradStart,
-            orbSecondary = def.gradEnd,
-            orbTertiary = def.gradMid,
-            gradientStart = def.gradStart,
-            gradientMid = def.gradMid,
-            gradientEnd = def.gradEnd,
-            hardwareStart = def.hwStart,
-            hardwareEnd = def.hwEnd,
-            success = Color(0xFF34D399),
-            warning = Color(0xFFFBBF24),
-            error = Color(0xFFFB7185),
-            textPrimary = Color(0xFFF5F5F7),
-            textSecondary = Color(0xFF9C9CA8)
-        )
-    } else {
-        PocketExpressiveColors(
-            isDark = false,
-            backgroundBase = Color(0xFFF7F7FA),
-            glassCard = Color(0xFFFFFFFF),
-            glassCardAlt = Color(0xFFEFF0F4),
-            glassBorder = Color(0xFFE3E3E8),
-            orbPrimary = def.gradStart,
-            orbSecondary = def.gradEnd,
-            orbTertiary = def.gradMid,
-            gradientStart = def.gradStart,
-            gradientMid = def.gradMid,
-            gradientEnd = def.gradEnd,
-            hardwareStart = def.hwStart,
-            hardwareEnd = def.hwEnd,
-            success = Color(0xFF059669),
-            warning = Color(0xFFD97706),
-            error = Color(0xFFDC2626),
-            textPrimary = Color(0xFF101014),
-            textSecondary = Color(0xFF5F5F6B)
-        )
+    val canvas = when {
+        isAmoled -> Color(0xFF000000)
+        isDark -> Color(0xFF121110)
+        else -> Color(0xFFF6F4EF)
     }
+
+    val surface = when {
+        isAmoled -> Color(0xFF11100F)
+        isDark -> Color(0xFF1A1917)
+        else -> Color(0xFFFFFFFF)
+    }
+
+    val surfaceSubtle = when {
+        isAmoled -> Color(0xFF1C1A18)
+        isDark -> Color(0xFF242220)
+        else -> Color(0xFFEDEAE3)
+    }
+
+    val border = when {
+        isAmoled -> Color(0xFF272421)
+        isDark -> Color(0xFF2E2B27)
+        else -> Color(0xFFDFD9CE)
+    }
+
+    val borderStrong = when {
+        isAmoled -> Color(0xFF3B3732)
+        isDark -> Color(0xFF45403A)
+        else -> Color(0xFFC8C0B2)
+    }
+
+    val ink = if (isDark) Color(0xFFF3F0EA) else Color(0xFF171513)
+    val inkSecondary = if (isDark) Color(0xFFA39D93) else Color(0xFF615C54)
+    val inkMuted = if (isDark) Color(0xFF736D65) else Color(0xFF8F897F)
+
+    return MinabColors(
+        isDark = isDark,
+        canvas = canvas,
+        surface = surface,
+        surfaceSubtle = surfaceSubtle,
+        border = border,
+        borderStrong = borderStrong,
+        ink = ink,
+        inkSecondary = inkSecondary,
+        inkMuted = inkMuted,
+        accent = accentColor,
+        accentSoft = accentColor.copy(alpha = if (isDark) 0.16f else 0.11f),
+        hardwareAccent = if (isDark) Color(0xFFE09132) else Color(0xFFB86B14),
+        success = if (isDark) Color(0xFF38B27A) else Color(0xFF1F7A54),
+        warning = if (isDark) Color(0xFFE09132) else Color(0xFFB86B14),
+        danger = if (isDark) Color(0xFFE8544A) else Color(0xFFC6362C)
+    )
 }
 
 @Composable
-fun PocketBrakeTheme(
+fun MinabTheme(
     palette: AppThemePalette,
     appearance: AppAppearance,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
-    val effectiveAppearance = when (appearance) {
-        AppAppearance.SYSTEM -> if (systemDark) AppAppearance.DARK else AppAppearance.LIGHT
-        else -> appearance
+    val isDark = when (appearance) {
+        AppAppearance.SYSTEM -> systemDark
+        AppAppearance.DARK, AppAppearance.AMOLED -> true
+        AppAppearance.LIGHT -> false
     }
-    val isDark = effectiveAppearance != AppAppearance.LIGHT
+    val isAmoled = appearance == AppAppearance.AMOLED
 
     val dynamicScheme = if (palette == AppThemePalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -210,86 +146,68 @@ fun PocketBrakeTheme(
         null
     }
 
-    val rawColors = buildPaletteSpec(palette, effectiveAppearance, dynamicScheme)
-    val animSpec = tween<Color>(durationMillis = 420)
+    val raw = buildMinabColors(palette, isDark, isAmoled, dynamicScheme)
+    val animSpec = tween<Color>(durationMillis = MinabMotion.STANDARD, easing = MinabMotion.EaseInOut)
 
-    val bgBase by animateColorAsState(rawColors.backgroundBase, animSpec, label = "bgBase")
-    val glassCard by animateColorAsState(rawColors.glassCard, animSpec, label = "glassCard")
-    val glassCardAlt by animateColorAsState(rawColors.glassCardAlt, animSpec, label = "glassCardAlt")
-    val glassBorder by animateColorAsState(rawColors.glassBorder, animSpec, label = "glassBorder")
-    val orb1 by animateColorAsState(rawColors.orbPrimary, animSpec, label = "orb1")
-    val orb2 by animateColorAsState(rawColors.orbSecondary, animSpec, label = "orb2")
-    val orb3 by animateColorAsState(rawColors.orbTertiary, animSpec, label = "orb3")
-    val gradStart by animateColorAsState(rawColors.gradientStart, animSpec, label = "gradStart")
-    val gradMid by animateColorAsState(rawColors.gradientMid, animSpec, label = "gradMid")
-    val gradEnd by animateColorAsState(rawColors.gradientEnd, animSpec, label = "gradEnd")
-    val hwStart by animateColorAsState(rawColors.hardwareStart, animSpec, label = "hwStart")
-    val hwEnd by animateColorAsState(rawColors.hardwareEnd, animSpec, label = "hwEnd")
+    val canvas by animateColorAsState(raw.canvas, animSpec, label = "minab_canvas")
+    val surface by animateColorAsState(raw.surface, animSpec, label = "minab_surface")
+    val surfaceSubtle by animateColorAsState(raw.surfaceSubtle, animSpec, label = "minab_subtle")
+    val border by animateColorAsState(raw.border, animSpec, label = "minab_border")
+    val borderStrong by animateColorAsState(raw.borderStrong, animSpec, label = "minab_border_strong")
+    val ink by animateColorAsState(raw.ink, animSpec, label = "minab_ink")
+    val inkSecondary by animateColorAsState(raw.inkSecondary, animSpec, label = "minab_ink_sec")
+    val accent by animateColorAsState(raw.accent, animSpec, label = "minab_accent")
+    val hwAccent by animateColorAsState(raw.hardwareAccent, animSpec, label = "minab_hw")
 
-    val animatedPocketColors = rawColors.copy(
-        backgroundBase = bgBase,
-        glassCard = glassCard,
-        glassCardAlt = glassCardAlt,
-        glassBorder = glassBorder,
-        orbPrimary = orb1,
-        orbSecondary = orb2,
-        orbTertiary = orb3,
-        gradientStart = gradStart,
-        gradientMid = gradMid,
-        gradientEnd = gradEnd,
-        hardwareStart = hwStart,
-        hardwareEnd = hwEnd
+    val animated = raw.copy(
+        canvas = canvas,
+        surface = surface,
+        surfaceSubtle = surfaceSubtle,
+        border = border,
+        borderStrong = borderStrong,
+        ink = ink,
+        inkSecondary = inkSecondary,
+        accent = accent,
+        accentSoft = accent.copy(alpha = if (isDark) 0.16f else 0.11f),
+        hardwareAccent = hwAccent
     )
 
-    val m3Scheme = if (dynamicScheme != null) {
-        if (effectiveAppearance == AppAppearance.AMOLED) {
-            dynamicScheme.copy(
-                background = Color.Black,
-                surface = Color.Black,
-                surfaceContainer = glassCardAlt,
-                surfaceContainerHigh = glassCard
-            )
-        } else {
-            dynamicScheme
-        }
-    } else if (isDark) {
+    val m3Scheme = if (isDark) {
         darkColorScheme(
-            primary = gradStart,
+            primary = accent,
             onPrimary = Color.White,
-            secondary = gradEnd,
+            secondary = hwAccent,
             onSecondary = Color.White,
-            tertiary = gradMid,
-            background = bgBase,
-            onBackground = animatedPocketColors.textPrimary,
-            surface = glassCard,
-            onSurface = animatedPocketColors.textPrimary,
-            surfaceVariant = glassCardAlt,
-            onSurfaceVariant = animatedPocketColors.textSecondary,
-            outline = glassBorder,
-            error = animatedPocketColors.error
+            background = canvas,
+            onBackground = ink,
+            surface = surface,
+            onSurface = ink,
+            surfaceVariant = surfaceSubtle,
+            onSurfaceVariant = inkSecondary,
+            outline = border,
+            error = raw.danger
         )
     } else {
         lightColorScheme(
-            primary = gradStart,
+            primary = accent,
             onPrimary = Color.White,
-            secondary = gradEnd,
+            secondary = hwAccent,
             onSecondary = Color.White,
-            tertiary = gradMid,
-            background = bgBase,
-            onBackground = animatedPocketColors.textPrimary,
-            surface = glassCard,
-            onSurface = animatedPocketColors.textPrimary,
-            surfaceVariant = glassCardAlt,
-            onSurfaceVariant = animatedPocketColors.textSecondary,
-            outline = glassBorder,
-            error = animatedPocketColors.error
+            background = canvas,
+            onBackground = ink,
+            surface = surface,
+            onSurface = ink,
+            surfaceVariant = surfaceSubtle,
+            onSurfaceVariant = inkSecondary,
+            outline = border,
+            error = raw.danger
         )
     }
 
-    CompositionLocalProvider(LocalPocketColors provides animatedPocketColors) {
+    CompositionLocalProvider(LocalMinabColors provides animated) {
         MaterialTheme(
             colorScheme = m3Scheme,
-            typography = PocketBrakeTypography,
+            typography = MinabTypography,
             content = content
         )
     }

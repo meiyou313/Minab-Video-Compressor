@@ -2,5 +2,5 @@
 <paths>
     <cache-path name="preview_cache" path="." />
     <files-path name="internal_files" path="." />
-    <external-path name="external_movies" path="Movies/PocketBrake/" />
+    <external-path name="external_movies" path="Movies/MinabVideoCompressor/" />
 </paths>

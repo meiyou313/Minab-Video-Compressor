@@ -10,6 +10,7 @@ import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.VideoCodec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -19,8 +20,8 @@ import org.json.JSONObject
 private val Context.pocketBrakeDataStore by preferencesDataStore(name = "pocketbrake_prefs")
 
 data class UserPreferencesState(
-    val palette: AppThemePalette = AppThemePalette.AURORA,
-    val appearance: AppAppearance = AppAppearance.DARK,
+    val palette: AppThemePalette = AppThemePalette.TERRACOTTA,
+    val appearance: AppAppearance = AppAppearance.SYSTEM,
     val language: AppLanguage = AppLanguage.FA,
     val totalBytesSaved: Long = 0L,
     val recentRecords: List<CompressionRecord> = emptyList()
@@ -37,10 +38,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
     }
 
     val stateFlow: Flow<UserPreferencesState> = context.pocketBrakeDataStore.data.map { prefs ->
-        val palette = AppThemePalette.entries.find { it.id == prefs[Keys.PALETTE] }
-            ?: AppThemePalette.AURORA
+        val palette = mapPaletteId(prefs[Keys.PALETTE])
         val appearance = AppAppearance.entries.find { it.id == prefs[Keys.APPEARANCE] }
-            ?: AppAppearance.DARK
+            ?: AppAppearance.SYSTEM
         val language = AppLanguage.entries.find { it.code == prefs[Keys.LANGUAGE] }
             ?: AppLanguage.FA
         val totalSaved = prefs[Keys.TOTAL_SAVED] ?: 0L
@@ -55,6 +55,16 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         )
     }
 
+    private fun mapPaletteId(id: String?): AppThemePalette {
+        return when (id) {
+            "terracotta", "coral", "sunset" -> AppThemePalette.TERRACOTTA
+            "cobalt", "aurora" -> AppThemePalette.COBALT
+            "sage", "emerald" -> AppThemePalette.SAGE
+            "dynamic" -> AppThemePalette.DYNAMIC
+            else -> AppThemePalette.TERRACOTTA
+        }
+    }
+
     suspend fun setPalette(palette: AppThemePalette) {
         context.pocketBrakeDataStore.edit { it[Keys.PALETTE] = palette.id }
     }
@@ -67,7 +77,6 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         context.pocketBrakeDataStore.edit { it[Keys.LANGUAGE] = language.code }
     }
 
-    /** Real history clear (Settings → General): removes stored records and resets total saved. */
     suspend fun clearHistory() {
         context.pocketBrakeDataStore.edit { prefs ->
             prefs.remove(Keys.HISTORY_JSON)
@@ -111,6 +120,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                 put("elapsedMs", r.elapsedMs)
                 put("timestampMs", r.timestampMs)
                 put("originalDeleted", r.originalDeleted)
+                put("outputContainer", r.outputContainer.name)
             }
             arr.put(obj)
         }
@@ -128,6 +138,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                         .getOrDefault(CompressionEngine.SOFTWARE_FFMPEG)
                     val cod = runCatching { VideoCodec.valueOf(o.getString("codec")) }
                         .getOrDefault(VideoCodec.H264)
+                    val container = runCatching {
+                        OutputContainer.valueOf(o.optString("outputContainer", OutputContainer.MP4.name))
+                    }.getOrDefault(OutputContainer.MP4)
                     add(
                         CompressionRecord(
                             id = o.getString("id"),
@@ -141,7 +154,8 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                             resolutionLabel = o.getString("resolutionLabel"),
                             elapsedMs = o.getLong("elapsedMs"),
                             timestampMs = o.getLong("timestampMs"),
-                            originalDeleted = o.optBoolean("originalDeleted", false)
+                            originalDeleted = o.optBoolean("originalDeleted", false),
+                            outputContainer = container
                         )
                     )
                 }

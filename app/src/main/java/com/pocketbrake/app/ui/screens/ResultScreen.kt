@@ -1,37 +1,34 @@
 package com.pocketbrake.app.ui.screens
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,12 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -60,44 +54,68 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionRecord
-import com.pocketbrake.app.ui.components.GlassStudioCard
-import com.pocketbrake.app.ui.components.GradientPillButton
-import com.pocketbrake.app.ui.components.SavingsBar
+import com.pocketbrake.app.ui.components.BeforeAfterSplitSlider
+import com.pocketbrake.app.ui.components.CheckmarkDrawIcon
+import com.pocketbrake.app.ui.components.EditorialCard
+import com.pocketbrake.app.ui.components.EditorialPrimaryButton
+import com.pocketbrake.app.ui.components.EditorialSecondaryButton
+import com.pocketbrake.app.ui.components.EditorialSegmentedControl
+import com.pocketbrake.app.ui.components.SegmentOption
+import com.pocketbrake.app.ui.components.formatBytesReadable
+import com.pocketbrake.app.ui.components.formatEtaDuration
+import com.pocketbrake.app.ui.components.formatMb
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
-import com.pocketbrake.app.ui.theme.LocalPocketColors
+import com.pocketbrake.app.ui.theme.LocalMinabColors
+import com.pocketbrake.app.ui.theme.MinabMono
+import com.pocketbrake.app.ui.theme.MinabMotion
+import com.pocketbrake.app.ui.theme.MinabRadius
+import com.pocketbrake.app.ui.theme.MinabSpace
+import com.pocketbrake.app.ui.theme.rememberReducedMotion
+import kotlin.math.roundToInt
 
-/**
- * Studio result screen (v0.1.0 redesign): animated success hero with a
- * huge savings number and savings bar, Before/After player card with
- * segmented tabs, details card, and Share / Done actions. Player logic,
- * delete-original consent flow and all callbacks are unchanged.
- */
+private enum class ResultMediaMode {
+    SPLIT,
+    PLAYER
+}
+
 @Composable
 fun ResultScreen(
     record: CompressionRecord,
+    comparisonFrames: Pair<Bitmap?, Bitmap?>,
     onShare: () -> Unit,
     onDeleteOriginal: () -> Unit,
     onDone: () -> Unit
 ) {
-    val colors = LocalPocketColors.current
+    val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val reducedMotion = rememberReducedMotion()
 
-    var showCompressed by remember { mutableStateOf(true) }
+    val hasSplitFrames = comparisonFrames.first != null && comparisonFrames.second != null && !record.originalDeleted
+    var mediaMode by remember(record.id, hasSplitFrames) {
+        mutableStateOf(if (hasSplitFrames) ResultMediaMode.SPLIT else ResultMediaMode.PLAYER)
+    }
+    var showCompressedInPlayer by remember(record.id) { mutableStateOf(true) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    var animateIn by remember { mutableStateOf(false) }
-    LaunchedEffect(record.id) { animateIn = true }
-    val checkScale by animateFloatAsState(
-        targetValue = if (animateIn) 1f else 0.4f,
-        animationSpec = spring(dampingRatio = 0.55f),
-        label = "check_scale"
-    )
-    val compressedFraction =
-        (record.compressedBytes.toFloat() / record.originalBytes.coerceAtLeast(1L)).coerceIn(0.06f, 1f)
+    // Understated count-up celebration (500ms EaseOutExpo)
+    val animT = remember(record.id) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(record.id) {
+        if (!reducedMotion) {
+            animT.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = MinabMotion.SLOW, easing = MinabMotion.EaseOutExpo)
+            )
+        }
+    }
 
-    val activeUri = remember(record.id, showCompressed, record.originalDeleted) {
-        val str = if (showCompressed || record.originalDeleted) record.outputUriString else record.sourceUriString
+    val animatedPercent = (record.savingsPercent * animT.value).roundToInt()
+    val animatedSavedBytes = (record.savedBytes * animT.value).toLong()
+    val targetRatio = (record.compressedBytes.toFloat() / record.originalBytes.coerceAtLeast(1L)).coerceIn(0.06f, 1f)
+    val animatedBarFraction = 1f - (1f - targetRatio) * animT.value
+
+    val activeUri = remember(record.id, showCompressedInPlayer, record.originalDeleted) {
+        val str = if (showCompressedInPlayer || record.originalDeleted) record.outputUriString else record.sourceUriString
         Uri.parse(str)
     }
 
@@ -108,13 +126,17 @@ fun ResultScreen(
         }
     }
 
-    LaunchedEffect(activeUri) {
-        val pos = exoPlayer.currentPosition
-        val wasPlaying = exoPlayer.isPlaying
-        exoPlayer.setMediaItem(MediaItem.fromUri(activeUri))
-        exoPlayer.prepare()
-        if (pos > 0L) exoPlayer.seekTo(pos)
-        exoPlayer.playWhenReady = wasPlaying
+    LaunchedEffect(activeUri, mediaMode) {
+        if (mediaMode == ResultMediaMode.PLAYER) {
+            val pos = exoPlayer.currentPosition
+            val wasPlaying = exoPlayer.isPlaying
+            exoPlayer.setMediaItem(MediaItem.fromUri(activeUri))
+            exoPlayer.prepare()
+            if (pos > 0L) exoPlayer.seekTo(pos)
+            exoPlayer.playWhenReady = wasPlaying
+        } else {
+            exoPlayer.pause()
+        }
     }
 
     DisposableEffect(exoPlayer) {
@@ -126,100 +148,148 @@ fun ResultScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Lg),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Success hero
+        // Understated Savings Hero Card
         item {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = colors.success,
-                    modifier = Modifier
-                        .size(56.dp)
-                        .scale(checkScale)
-                )
-                Text(
-                    text = strings.resultTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "-${record.savingsPercent}%",
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = colors.textPrimary,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "${formatMb(record.originalMb)} → ${formatMb(record.compressedMb)}",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = colors.textPrimary,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = strings.freedLabel(formatBytesReadable(record.savedBytes)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.success,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = record.fileName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                SavingsBar(compressedFraction = compressedFraction)
+            EditorialCard(contentPadding = PaddingValues(18.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CheckmarkDrawIcon(color = colors.success)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.resultTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.ink
+                        )
+                        Text(
+                            text = record.fileName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = colors.success.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "-$animatedPercent%",
+                            style = MinabMono.metric,
+                            color = colors.success,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Control),
+                    color = colors.surfaceSubtle
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${formatMb(record.originalMb)} → ${formatMb(record.compressedMb)}",
+                                style = MinabMono.metric,
+                                color = colors.ink
+                            )
+                            Text(
+                                text = strings.freedLabel(formatBytesReadable(animatedSavedBytes)),
+                                style = MinabMono.label,
+                                color = colors.success
+                            )
+                        }
+
+                        // Before vs After proportional bar
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(colors.borderStrong)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(animatedBarFraction)
+                                    .height(8.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accent)
+                            )
+                        }
+
+                        Text(
+                            text = strings.savedFolderNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.inkSecondary
+                        )
+                    }
+                }
             }
         }
 
-        // Before / after player
+        // Interactive Split Comparison Slider / Video Player
         item {
-            GlassStudioCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = strings.playbackCompareTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.textPrimary
+            EditorialCard(contentPadding = PaddingValues(14.dp)) {
+                if (hasSplitFrames) {
+                    EditorialSegmentedControl(
+                        options = listOf(
+                            SegmentOption(ResultMediaMode.SPLIT, strings.tabSplitCompare),
+                            SegmentOption(ResultMediaMode.PLAYER, strings.tabPlayVideo)
+                        ),
+                        selected = mediaMode,
+                        onSelect = { mediaMode = it },
+                        useAccentFill = false,
+                        height = 40.dp
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
+                if (mediaMode == ResultMediaMode.SPLIT && hasSplitFrames) {
+                    BeforeAfterSplitSlider(
+                        originalBitmap = comparisonFrames.first!!,
+                        compressedBitmap = comparisonFrames.second!!,
+                        originalLabel = strings.splitOriginalTag,
+                        compressedLabel = strings.splitCompressedTag
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = strings.splitDragHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkSecondary
+                    )
+                } else {
                     if (!record.originalDeleted) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.glassCardAlt)
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CompareTab(
-                                label = "${strings.tabCompressed} (${formatMb(record.compressedMb)})",
-                                selected = showCompressed,
-                                onClick = { showCompressed = true },
-                                modifier = Modifier.weight(1f)
-                            )
-                            CompareTab(
-                                label = "${strings.tabOriginal} (${formatMb(record.originalMb)})",
-                                selected = !showCompressed,
-                                onClick = { showCompressed = false },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        EditorialSegmentedControl(
+                            options = listOf(
+                                SegmentOption(true, "${strings.tabCompressed} (${formatMb(record.compressedMb)})"),
+                                SegmentOption(false, "${strings.tabOriginal} (${formatMb(record.originalMb)})")
+                            ),
+                            selected = showCompressedInPlayer,
+                            onSelect = { showCompressedInPlayer = it },
+                            useAccentFill = false,
+                            height = 38.dp
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(MinabRadius.Media))
                             .background(Color.Black)
                     ) {
                         AndroidView(
@@ -240,97 +310,80 @@ fun ResultScreen(
             }
         }
 
-        // Technical details
+        // Technical Specs Card
         item {
-            GlassStudioCard {
-                Column {
-                    DetailRow(
+            EditorialCard(contentPadding = PaddingValues(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SpecItem(
                         label = strings.metaEngine,
-                        value = if (record.engine == CompressionEngine.SOFTWARE_FFMPEG) "HandBrake (SW)" else "MediaCodec (HW)"
+                        value = if (record.engine == CompressionEngine.SOFTWARE_FFMPEG) "HandBrake (SW)" else "MediaCodec (HW)",
+                        modifier = Modifier.weight(1f)
                     )
-                    HorizontalDivider(color = colors.glassBorder)
-                    DetailRow(label = strings.metaCodec, value = record.codec.label)
-                    HorizontalDivider(color = colors.glassBorder)
-                    DetailRow(label = strings.metaResolution, value = record.resolutionLabel)
-                    HorizontalDivider(color = colors.glassBorder)
-                    DetailRow(
+                    SpecItem(
+                        label = strings.metaCodec,
+                        value = "${record.codec.label} · ${record.outputContainer.label}",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = colors.border)
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SpecItem(
+                        label = strings.metaResolution,
+                        value = record.resolutionLabel,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SpecItem(
                         label = strings.metaTime,
-                        value = formatEtaDuration((record.elapsedMs / 1000L).toInt().coerceAtLeast(1))
+                        value = formatEtaDuration((record.elapsedMs / 1000L).toInt().coerceAtLeast(1)),
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // Actions
+        // Actions: Share / Compress Another / Quiet Delete Original
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                GradientPillButton(
+                EditorialPrimaryButton(
                     text = strings.shareBtn,
                     icon = Icons.Rounded.Share,
                     onClick = onShare,
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(onClick = onDone),
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.glassCardAlt
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DoneAll,
-                            contentDescription = null,
-                            tint = colors.gradientStart,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(
-                            text = strings.doneBtn,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.textPrimary
-                        )
-                    }
-                }
+                EditorialSecondaryButton(
+                    text = strings.doneBtn,
+                    icon = Icons.Rounded.DoneAll,
+                    onClick = onDone,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 if (record.originalDeleted) {
                     Text(
                         text = strings.origDeletedDone,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         color = colors.success,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
                     )
                 } else {
-                    TextButton(
+                    EditorialSecondaryButton(
+                        text = strings.deleteOrigBtn,
+                        icon = Icons.Rounded.DeleteOutline,
+                        textColor = colors.danger,
+                        borderColor = colors.danger.copy(alpha = 0.35f),
+                        containerColor = colors.danger.copy(alpha = 0.08f),
                         onClick = { showDeleteDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                tint = colors.error,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = strings.deleteOrigBtn,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.error
-                            )
-                        }
-                    }
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 46.dp
+                    )
                 }
             }
         }
@@ -339,20 +392,20 @@ fun ResultScreen(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            containerColor = colors.glassCard,
-            title = { Text(strings.deleteDialogTitle, color = colors.textPrimary) },
-            text = { Text(strings.deleteDialogBody, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary) },
+            containerColor = colors.surface,
+            title = { Text(strings.deleteDialogTitle, color = colors.ink) },
+            text = { Text(strings.deleteDialogBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteDialog = false
                     onDeleteOriginal()
                 }) {
-                    Text(strings.deleteConfirm, color = colors.error, fontWeight = FontWeight.Bold)
+                    Text(strings.deleteConfirm, color = colors.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(strings.deleteCancel, color = colors.textPrimary)
+                    Text(strings.deleteCancel, color = colors.ink)
                 }
             }
         )
@@ -360,48 +413,21 @@ fun ResultScreen(
 }
 
 @Composable
-private fun CompareTab(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = LocalPocketColors.current
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (selected) SolidColor(colors.gradientStart) else SolidColor(Color.Transparent)
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 9.dp, horizontal = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Color.White else colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun DetailRow(
+private fun SpecItem(
     label: String,
     value: String,
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalPocketColors.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-        Text(text = value, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+    val colors = LocalMinabColors.current
+    Column(modifier = modifier) {
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MinabMono.label,
+            color = colors.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

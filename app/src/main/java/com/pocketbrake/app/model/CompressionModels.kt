@@ -14,11 +14,17 @@ enum class VideoCodec(val label: String) {
     AV1("AV1")
 }
 
+enum class OutputContainer(val ext: String, val mimeType: String, val label: String) {
+    MP4("mp4", "video/mp4", "MP4"),
+    MOV("mov", "video/quicktime", "MOV"),
+    MKV("mkv", "video/x-matroska", "MKV")
+}
+
 enum class CompressionPreset {
-    BALANCED,    // Default: Fast 1080p30 HandBrake style (H.264, RF 23)
-    SOCIAL,      // Telegram / WhatsApp lightweight (H.264, 720p, RF 26)
+    BALANCED,    // Default: Fast 1080p HandBrake style (H.264, RF 23)
+    SOCIAL,      // Small / Lightweight (H.264, 720p, RF 26)
     TARGET_SIZE, // Exact MB target
-    ARCHIVE      // High-detail archive (H.264, Original res, RF 19)
+    ARCHIVE      // High Quality archive (H.264, Original res, RF 19)
 }
 
 enum class EncoderSpeed(val ffmpegPreset: String, val svtPreset: Int, val label: String) {
@@ -32,7 +38,8 @@ enum class TargetResolution(val shortSidePx: Int?) {
     ORIGINAL(null),
     P1080(1080),
     P720(720),
-    P480(480)
+    P480(480),
+    P360(360)
 }
 
 enum class TargetFramerate(val fps: Int?) {
@@ -65,9 +72,9 @@ enum class CompressionState {
 }
 
 enum class AppThemePalette(val id: String) {
-    AURORA("aurora"),
-    SUNSET("sunset"),
-    EMERALD("emerald"),
+    TERRACOTTA("terracotta"),
+    COBALT("cobalt"),
+    SAGE("sage"),
     DYNAMIC("dynamic")
 }
 
@@ -93,7 +100,8 @@ data class VideoInfo(
     val fps: Float,
     val videoCodec: String,
     val bitrateBps: Long,
-    val thumbnail: Bitmap? = null
+    val thumbnail: Bitmap? = null,
+    val filmstripFrames: List<Bitmap> = emptyList()
 ) {
     val sizeMb: Float get() = sizeBytes / (1024f * 1024f)
     val durationSec: Float get() = (durationMs / 1000f).coerceAtLeast(1f)
@@ -104,6 +112,7 @@ data class VideoInfo(
             shortSide >= 1080 -> "1080p"
             shortSide >= 720 -> "720p"
             shortSide >= 480 -> "480p"
+            shortSide >= 360 -> "360p"
             else -> "${width}x${height}"
         }
 }
@@ -112,6 +121,7 @@ data class CompressionConfig(
     val preset: CompressionPreset = CompressionPreset.BALANCED,
     val engine: CompressionEngine = CompressionEngine.SOFTWARE_FFMPEG,
     val codec: VideoCodec = VideoCodec.H264,
+    val container: OutputContainer = OutputContainer.MP4,
     val rf: Int = 23,
     val speed: EncoderSpeed = EncoderSpeed.FAST,
     val resolution: TargetResolution = TargetResolution.P1080,
@@ -165,7 +175,8 @@ data class CompressionRecord(
     val resolutionLabel: String,
     val elapsedMs: Long,
     val timestampMs: Long,
-    val originalDeleted: Boolean = false
+    val originalDeleted: Boolean = false,
+    val outputContainer: OutputContainer = OutputContainer.MP4
 ) {
     val originalMb: Float get() = originalBytes / (1024f * 1024f)
     val compressedMb: Float get() = compressedBytes / (1024f * 1024f)

@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PocketBrake"
+rootProject.name = "MinabVideoCompressor"
 include(":app")

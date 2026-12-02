@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.pocketbrake.app.model.OutputContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -19,20 +20,21 @@ import java.io.File
 class MediaStoreOutputManager(private val context: Context) {
 
     suspend fun saveToGallery(
-        tempMp4File: File,
-        originalDisplayName: String
+        tempFile: File,
+        originalDisplayName: String,
+        container: OutputContainer = OutputContainer.MP4
     ): Uri = withContext(Dispatchers.IO) {
         val baseName = originalDisplayName.substringBeforeLast(".")
             .replace(Regex("""[^\w\u0600-\u06FF\- ]"""), "_")
             .take(48)
             .ifBlank { "video" }
-        val outName = "${baseName}_PocketBrake_${System.currentTimeMillis() % 100000}.mp4"
+        val outName = "${baseName}_Minab_${System.currentTimeMillis() % 100000}.${container.ext}"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, outName)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/PocketBrake")
+                put(MediaStore.Video.Media.MIME_TYPE, container.mimeType)
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/MinabVideoCompressor")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -41,7 +43,7 @@ class MediaStoreOutputManager(private val context: Context) {
 
             try {
                 resolver.openOutputStream(uri)?.use { out ->
-                    tempMp4File.inputStream().use { inp -> inp.copyTo(out) }
+                    tempFile.inputStream().use { inp -> inp.copyTo(out) }
                 } ?: error("Failed to open output stream")
 
                 val doneValues = ContentValues().apply {
@@ -57,16 +59,16 @@ class MediaStoreOutputManager(private val context: Context) {
             @Suppress("DEPRECATION")
             val moviesDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                "PocketBrake"
+                "MinabVideoCompressor"
             )
             if (!moviesDir.exists()) moviesDir.mkdirs()
             val destFile = File(moviesDir, outName)
-            tempMp4File.copyTo(destFile, overwrite = true)
+            tempFile.copyTo(destFile, overwrite = true)
 
             MediaScannerConnection.scanFile(
                 context,
                 arrayOf(destFile.absolutePath),
-                arrayOf("video/mp4"),
+                arrayOf(container.mimeType),
                 null
             )
             FileProvider.getUriForFile(
@@ -77,9 +79,9 @@ class MediaStoreOutputManager(private val context: Context) {
         }
     }
 
-    fun createShareIntent(uri: Uri): Intent {
+    fun createShareIntent(uri: Uri, mimeType: String = "video/*"): Intent {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
