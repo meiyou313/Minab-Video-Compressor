@@ -1,10 +1,15 @@
 package com.pocketbrake.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.InfiniteRepeatableSpec
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -74,12 +79,12 @@ import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalPocketColors
 
 /**
- * Minimal shared components (direction A / VYDO pattern).
+ * Shared "Studio" components (v0.1.0 redesign).
  *
- * The public composable names and signatures are unchanged so existing
- * screens keep compiling, but the rendering is flat: solid single-accent
- * fills, 1dp neutral borders, 16dp corners, no gradients, no glass
- * translucency, no animated background orbs, no confetti.
+ * Public composable names and signatures are unchanged so existing screens
+ * keep compiling; the rendering is gradient-led again: real gradient
+ * buttons, a slow-drifting aurora background, a gradient progress ring,
+ * and a theme picker with live palette swatches.
  */
 @Composable
 fun AuroraMeshBackground(
@@ -87,14 +92,44 @@ fun AuroraMeshBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    // Minimal: a flat background. The animated aurora orbs are gone;
-    // isHardwareMode is kept only so the call site is unchanged.
     val colors = LocalPocketColors.current
+    val transition = rememberInfiniteTransition(label = "aurora")
+    val drift1 by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(16000), RepeatMode.Reverse),
+        label = "drift1"
+    )
+    val drift2 by transition.animateFloat(
+        initialValue = 1f, targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(21000), RepeatMode.Reverse),
+        label = "drift2"
+    )
+    val orbColors = listOf(colors.orbPrimary, colors.orbSecondary, colors.orbTertiary)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundBase)
     ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val alpha = if (colors.isDark) 0.10f else 0.07f
+            drawCircle(
+                color = orbColors[0].copy(alpha = alpha),
+                radius = w * 0.55f,
+                center = Offset(w * (0.15f + 0.25f * drift1), h * 0.06f)
+            )
+            drawCircle(
+                color = orbColors[1].copy(alpha = alpha),
+                radius = w * 0.48f,
+                center = Offset(w * (0.85f - 0.2f * drift2), h * (0.35f + 0.1f * drift1))
+            )
+            drawCircle(
+                color = orbColors[2].copy(alpha = alpha * 0.8f),
+                radius = w * 0.42f,
+                center = Offset(w * (0.3f + 0.3f * drift2), h * 0.85f)
+            )
+        }
         content()
     }
 }
@@ -108,7 +143,7 @@ fun GlassStudioCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = LocalPocketColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(20.dp)
     val border = if (highlightBorder) {
         BorderStroke(1.dp, colors.gradientStart.copy(alpha = 0.6f))
     } else {
@@ -118,13 +153,7 @@ fun GlassStudioCard(
     Surface(
         modifier = modifier
             .clip(shape)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(onClick = onClick)
-                } else {
-                    Modifier
-                }
-            ),
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = shape,
         color = colors.glassCard,
         border = border,
@@ -144,8 +173,6 @@ fun GradientPillButton(
     modifier: Modifier = Modifier,
     height: Dp = 54.dp
 ) {
-    // Name kept for compatibility; the fill is now a solid single accent,
-    // not a gradient. isHardwareAccent no longer changes the colour.
     val colors = LocalPocketColors.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -155,15 +182,15 @@ fun GradientPillButton(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "btn_scale"
     )
-
     val shape = RoundedCornerShape(16.dp)
+    val brush = if (isHardwareAccent) colors.hardwareBrush else colors.primaryBrush
 
     Box(
         modifier = modifier
             .scale(scale)
             .height(height)
             .clip(shape)
-            .background(if (enabled) colors.gradientStart else colors.glassCardAlt)
+            .background(if (enabled) brush else colors.glassCardAlt)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -231,7 +258,7 @@ fun MorphingEngineToggle(
                 .width(halfWidth)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(10.dp))
-                .background(colors.gradientStart)
+                .background(if (isSw) colors.primaryBrush else colors.hardwareBrush)
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -315,22 +342,20 @@ fun LiquidProgressRing(
     modifier: Modifier = Modifier,
     ringSize: Dp = 220.dp
 ) {
-    // Minimal: a thin single-accent arc (6dp) with a plain % in the
-    // middle. The liquid wave, glow and equalizer bars are gone.
-    // isHardware is kept only so the call site is unchanged.
     val colors = LocalPocketColors.current
     val smoothProgress by animateFloatAsState(
         targetValue = progressFraction.coerceIn(0f, 1f),
         animationSpec = tween(220, easing = FastOutSlowInEasing),
         label = "ring_progress"
     )
+    val brush = if (isHardware) colors.hardwareBrush else colors.primaryBrush
 
     Box(
         modifier = modifier.size(ringSize),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 6.dp.toPx()
+            val strokePx = 8.dp.toPx()
             val inset = strokePx / 2f + 2.dp.toPx()
             val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
             val topLeft = Offset(inset, inset)
@@ -348,7 +373,7 @@ fun LiquidProgressRing(
             val sweep = (smoothProgress * 360f).coerceAtLeast(if (smoothProgress > 0f) 4f else 0f)
             if (sweep > 0f) {
                 drawArc(
-                    color = colors.gradientStart,
+                    brush = brush,
                     startAngle = -90f,
                     sweepAngle = sweep,
                     useCenter = false,
@@ -393,8 +418,7 @@ fun AnimatedRollingText(
 
 @Composable
 fun CelebrationBurstOverlay(modifier: Modifier = Modifier) {
-    // Minimal design: no confetti burst. Kept (no-op) so the call site
-    // signature stays valid; ResultScreen no longer calls it.
+    // Kept (no-op) so the call site signature stays valid.
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -406,10 +430,6 @@ fun ThemePickerSheet(
     onSelectAppearance: (AppAppearance) -> Unit,
     onDismiss: () -> Unit
 ) {
-    // Minimal: appearance only (Light / Dark / AMOLED). The colour is
-    // fixed to the single brand violet now, so the palette section is
-    // gone; currentPalette / onSelectPalette are kept only so the call
-    // site is unchanged.
     val colors = LocalPocketColors.current
     val strings = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -483,7 +503,74 @@ fun ThemePickerSheet(
                 }
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = strings.paletteTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textSecondary
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AppThemePalette.entries.forEach { pal ->
+                        val selected = currentPalette == pal
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectPalette(pal) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) colors.gradientStart.copy(alpha = 0.12f) else colors.glassCardAlt,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) colors.gradientStart else colors.glassBorder
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                PaletteDot(palette = pal)
+                                Text(
+                                    text = strings.paletteNames[pal] ?: pal.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) colors.gradientStart else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
         }
     }
+}
+
+@Composable
+fun PaletteDot(palette: AppThemePalette, modifier: Modifier = Modifier) {
+    val brush = when (palette) {
+        AppThemePalette.AURORA -> androidx.compose.ui.graphics.Brush.linearGradient(
+            listOf(Color(0xFF8B5CF6), Color(0xFF22D3EE))
+        )
+        AppThemePalette.SUNSET -> androidx.compose.ui.graphics.Brush.linearGradient(
+            listOf(Color(0xFFF59E0B), Color(0xFFF43F5E))
+        )
+        AppThemePalette.EMERALD -> androidx.compose.ui.graphics.Brush.linearGradient(
+            listOf(Color(0xFF10B981), Color(0xFF22D3EE))
+        )
+        AppThemePalette.DYNAMIC -> androidx.compose.ui.graphics.Brush.linearGradient(
+            listOf(Color(0xFF7C4DFF), Color(0xFF00BCD4), Color(0xFFFF4081))
+        )
+    }
+    Box(
+        modifier = modifier
+            .size(28.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(brush)
+    )
 }
