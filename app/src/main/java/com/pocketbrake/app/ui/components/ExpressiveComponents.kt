@@ -846,10 +846,12 @@ fun CheckmarkDrawIcon(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(size * 0.52f)) {
+            val w = this.size.width
+            val h = this.size.height
             val checkPath = Path().apply {
-                moveTo(this@Canvas.size.width * 0.18f, this@Canvas.size.height * 0.52f)
-                lineTo(this@Canvas.size.width * 0.42f, this@Canvas.size.height * 0.76f)
-                lineTo(this@Canvas.size.width * 0.84f, this@Canvas.size.height * 0.28f)
+                moveTo(w * 0.18f, h * 0.52f)
+                lineTo(w * 0.42f, h * 0.76f)
+                lineTo(w * 0.84f, h * 0.28f)
             }
             val measure = PathMeasure()
             measure.setPath(checkPath, false)
@@ -912,7 +914,7 @@ fun BeforeAfterSplitSlider(
                     .drawWithContent {
                         val splitX = size.width * splitFraction
                         clipRect(left = splitX) {
-                            this@drawContent.drawContent()
+                            this@drawWithContent.drawContent()
                         }
                     }
             )

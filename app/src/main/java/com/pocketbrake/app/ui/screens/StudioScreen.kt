@@ -117,6 +117,7 @@ import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabMotion
 import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.MinabSpace
+import java.io.File
 import kotlin.math.roundToInt
 
 sealed class Preview5sState {
