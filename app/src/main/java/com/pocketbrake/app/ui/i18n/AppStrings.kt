@@ -111,13 +111,38 @@ data class AppStrings(
     val deleteCancel: String,
     val errorTitle: String,
     val retryBtn: String,
-    val backHomeBtn: String
+    val backHomeBtn: String,
+    // Settings (v0.1.0)
+    val settingsTitle: String,
+    val settingsAppearanceGroup: String,
+    val settingsLanguageGroup: String,
+    val settingsLogsGroup: String,
+    val settingsGeneralGroup: String,
+    val languageFaLabel: String,
+    val languageEnLabel: String,
+    val languageNote: String,
+    val logsTitle: String,
+    val logsEmpty: String,
+    val logsClear: String,
+    val logsCopy: String,
+    val logsCopied: String,
+    val diagnosticsTitle: String,
+    val diagnosticsCopy: String,
+    val aboutVersionLabel: String,
+    val clearHistoryLabel: String,
+    val clearHistorySub: String,
+    val historyCleared: String,
+    val notifInfoTitle: String,
+    val notifInfoSub: String,
+    val openSourceTitle: String,
+    val openSourceSub: String,
+    val settingsHint: String
 )
 
 val PersianStrings = AppStrings(
     appName = "PocketBrake",
     tagline = "هسته HandBrake • فشرده‌سازی هیبریدی",
-    versionBadge = "v0.0.1",
+    versionBadge = "v0.1.0",
     gplBadge = "GPLv3 متن‌باز",
     pickSingle = "انتخاب ویدیو از گالری",
     pickSingleSub = "کیفیت بی‌رقیب x264 یا سرعت سخت‌افزاری MediaCodec",
@@ -138,6 +163,7 @@ val PersianStrings = AppStrings(
         AppThemePalette.DYNAMIC to "رنگ پویا (Material You)"
     ),
     appearanceNames = mapOf(
+        AppAppearance.SYSTEM to "سیستم",
         AppAppearance.DARK to "تیره",
         AppAppearance.LIGHT to "روشن",
         AppAppearance.AMOLED to "آمولد مشکی"
@@ -253,13 +279,37 @@ val PersianStrings = AppStrings(
     deleteCancel = "نگهداری هر دو",
     errorTitle = "خطا در پردازش ویدیو",
     retryBtn = "تلاش مجدد",
-    backHomeBtn = "بازگشت به خانه"
+    backHomeBtn = "بازگشت به خانه",
+    settingsTitle = "تنظیمات",
+    settingsAppearanceGroup = "ظاهر",
+    settingsLanguageGroup = "زبان",
+    settingsLogsGroup = "گزارش‌ها و عیب‌یابی",
+    settingsGeneralGroup = "عمومی",
+    languageFaLabel = "فارسی",
+    languageEnLabel = "English",
+    languageNote = "جهت چیدمان (راست‌چین / چپ‌چین) با زبان تغییر می‌کند.",
+    logsTitle = "گزارش رویدادهای برنامه",
+    logsEmpty = "هنوز رویدادی ثبت نشده است. رویدادهای واقعی برنامه (انتخاب ویدیو، شروع و پایان فشرده‌سازی، خطاها) اینجا نمایش داده می‌شوند.",
+    logsClear = "پاک‌کردن گزارش",
+    logsCopy = "کپی گزارش",
+    logsCopied = "گزارش کپی شد",
+    diagnosticsTitle = "اطلاعات عیب‌یابی",
+    diagnosticsCopy = "کپی اطلاعات عیب‌یابی",
+    aboutVersionLabel = "نسخه برنامه",
+    clearHistoryLabel = "پاک‌کردن سابقه فشرده‌سازی",
+    clearHistorySub = "حذف ۱۵ رکورد اخیر و صفرشدن فضای آزادشده",
+    historyCleared = "سابقه پاک شد",
+    notifInfoTitle = "اعلان هنگام فشرده‌سازی",
+    notifInfoSub = "هنگام فشرده‌سازی، پیشرفت در اعلان اندروید نمایش داده می‌شود و از همان‌جا می‌توان عملیات را لغو کرد.",
+    openSourceTitle = "متن‌باز (GPLv3)",
+    openSourceSub = "موتور FFmpeg + libx264 / libx265 / AV1 و Media3 Transformer",
+    settingsHint = "تغییرات بلافاصله ذخیره می‌شوند."
 )
 
 val EnglishStrings = AppStrings(
     appName = "PocketBrake",
     tagline = "HandBrake Core • Hybrid Compression",
-    versionBadge = "v0.0.1",
+    versionBadge = "v0.1.0",
     gplBadge = "GPLv3 Open Source",
     pickSingle = "Select Video from Gallery",
     pickSingleSub = "HandBrake-grade x264 quality or blazing MediaCodec HW speed",
@@ -280,6 +330,7 @@ val EnglishStrings = AppStrings(
         AppThemePalette.DYNAMIC to "Material You Dynamic"
     ),
     appearanceNames = mapOf(
+        AppAppearance.SYSTEM to "System",
         AppAppearance.DARK to "Dark",
         AppAppearance.LIGHT to "Light",
         AppAppearance.AMOLED to "AMOLED Black"
@@ -395,7 +446,31 @@ val EnglishStrings = AppStrings(
     deleteCancel = "Keep Both",
     errorTitle = "Compression Failed",
     retryBtn = "Try Again",
-    backHomeBtn = "Back Home"
+    backHomeBtn = "Back Home",
+    settingsTitle = "Settings",
+    settingsAppearanceGroup = "Appearance",
+    settingsLanguageGroup = "Language",
+    settingsLogsGroup = "Logs & Diagnostics",
+    settingsGeneralGroup = "General",
+    languageFaLabel = "فارسی",
+    languageEnLabel = "English",
+    languageNote = "Layout direction (RTL / LTR) follows the language.",
+    logsTitle = "App event log",
+    logsEmpty = "No events recorded yet. Real app events (video picked, compression started/finished, errors) appear here.",
+    logsClear = "Clear log",
+    logsCopy = "Copy log",
+    logsCopied = "Log copied",
+    diagnosticsTitle = "Diagnostic info",
+    diagnosticsCopy = "Copy diagnostics",
+    aboutVersionLabel = "App version",
+    clearHistoryLabel = "Clear compression history",
+    clearHistorySub = "Deletes the last 15 records and resets total space freed",
+    historyCleared = "History cleared",
+    notifInfoTitle = "Notification while compressing",
+    notifInfoSub = "While compressing, progress is shown in the Android notification, where the job can also be cancelled.",
+    openSourceTitle = "Open source (GPLv3)",
+    openSourceSub = "FFmpeg + libx264 / libx265 / AV1 and Media3 Transformer engines",
+    settingsHint = "Changes are saved immediately."
 )
 
 fun stringsFor(language: AppLanguage): AppStrings =
