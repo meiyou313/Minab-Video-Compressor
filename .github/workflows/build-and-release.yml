@@ -65,7 +65,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.1.1"
+            VERSION_TAG="v0.1.2"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -92,17 +92,18 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            ## Minab Video Compressor ${{ github.ref_name }} — Editorial Film Lab UI & HandBrake Core
+            ## Minab Video Compressor ${{ github.ref_name }} — Monochrome Studio UI Redesign
 
             **Supports Android 7.0+ (API 24 – API 36) • 16 KB Page Size Compliant • Open-Source GPLv3**
 
-            > Installs directly over `v0.0.1` and `v0.1.0` (`com.pocketbrake.app`) with the same release signing certificate so your history and preferences stay intact.
+            > Installs directly over `v0.0.1`, `v0.1.0`, and `v0.1.1` (`com.pocketbrake.app`) with the same release signing certificate so your history and preferences stay intact.
 
             ### Which APK should I install?
             - **`MinabVideoCompressor-${{ github.ref_name }}-arm64-v8a.apk`** — Recommended for almost all modern Android phones (smallest download).
             - **`MinabVideoCompressor-${{ github.ref_name }}-universal.apk`** — Includes both `arm64-v8a` and `x86_64` binaries.
 
             ### What's New in ${{ github.ref_name }}
-            - **Fixed HandBrake SAF Bug (`saf: moov atom not found`):** Staged seekable input with safe per-session SAF fallback and explicit stream mapping (`-map 0:v:0`, `-map 0:a:0?`).
-            - **Editorial "Film Lab" UI Redesign:** Calm uncluttered workflow (Pick → Small/Balanced/High Quality → Compress → Compare), collapsed Advanced drawer, tactile kinetic aperture progress, animated count-up results, and interactive **Before / After Split Comparison Slider**.
-            - **Persistent Bug Log & `.txt` Export:** Records FFmpeg/Media3 errors, warnings, and crashes with one-tap download to `Downloads/MinabVideoCompressor/*.txt`.
+            - **Complete Monochrome Studio UI Redesign:** Zero card-itis across all 6 screens with neutral achromatic surfaces, crisp `1dp` hairline dividers, floating one-handed Home thumb dock, real `48dp` video thumbnails in recent history, and Linear-style Settings & Bug Logs.
+            - **Edge-to-Edge Studio & Encoding Inspector Sheet:** Full-bleed video stage, live Before→After size ruler, smart `Custom` preset state when customized, remembered session config across consecutive videos, and a dedicated `ModalBottomSheet` Inspector with `− / +` RF steppers to eliminate accidental scroll drags.
+            - **Full Persian RTL / BiDi Fix:** Strict Unicode LTR isolation on filenames, file sizes (`63.1 MB → 2.6 MB`), `-95%` deltas, `fps` telemetry, and FFmpeg commands, plus clipped non-overlapping rolling counters and `Finalizing...` feedback at `99%`.
+            - **Smarter Split Compare:** Adaptive framing for `9:16` portrait videos, smart 30% comparison frame + seekable position chips (`20% / 35% / 55% / 75%`), double-tap `2×` zoom, and auto-fading corner labels.

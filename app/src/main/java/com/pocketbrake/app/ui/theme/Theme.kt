@@ -22,18 +22,19 @@ import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AppThemePalette
 
 object MinabRadius {
-    val Micro = 4.dp
-    val Control = 8.dp
-    val Card = 12.dp
-    val Media = 14.dp
+    val Micro = 6.dp
+    val Control = 10.dp
+    val Card = 14.dp
+    val Media = 12.dp
 }
 
 object MinabSpace {
     val Xs = 4.dp
     val Sm = 8.dp
     val Md = 12.dp
-    val Lg = 16.dp
+    val Lg = 20.dp
     val Xl = 24.dp
+    val Xxl = 32.dp
 }
 
 @Immutable
@@ -67,44 +68,48 @@ private fun buildMinabColors(
 ): MinabColors {
     val accentColor = when {
         palette == AppThemePalette.DYNAMIC && dynamicScheme != null -> dynamicScheme.primary
-        palette == AppThemePalette.COBALT -> if (isDark) Color(0xFF4F8BFF) else Color(0xFF2563EB)
-        palette == AppThemePalette.SAGE -> if (isDark) Color(0xFF34A874) else Color(0xFF1F7A54)
-        else -> if (isDark) Color(0xFFE85D35) else Color(0xFFD94E28) // Terracotta Vermilion
+        palette == AppThemePalette.COBALT -> if (isDark) Color(0xFF5388FF) else Color(0xFF255BE3)
+        palette == AppThemePalette.SAGE -> if (isDark) Color(0xFF34B37E) else Color(0xFF167953)
+        else -> if (isDark) Color(0xFFF25C3B) else Color(0xFFE04420) // Signal Vermilion
     }
 
     val canvas = when {
         isAmoled -> Color(0xFF000000)
-        isDark -> Color(0xFF121110)
-        else -> Color(0xFFF6F4EF)
+        isDark -> Color(0xFF0C0D0F)
+        else -> Color(0xFFF8F9FA)
     }
 
     val surface = when {
-        isAmoled -> Color(0xFF11100F)
-        isDark -> Color(0xFF1A1917)
+        isAmoled -> Color(0xFF0D0E10)
+        isDark -> Color(0xFF141619)
         else -> Color(0xFFFFFFFF)
     }
 
     val surfaceSubtle = when {
-        isAmoled -> Color(0xFF1C1A18)
-        isDark -> Color(0xFF242220)
-        else -> Color(0xFFEDEAE3)
+        isAmoled -> Color(0xFF16181C)
+        isDark -> Color(0xFF1C1F24)
+        else -> Color(0xFFEFF1F4)
     }
 
     val border = when {
-        isAmoled -> Color(0xFF272421)
-        isDark -> Color(0xFF2E2B27)
-        else -> Color(0xFFDFD9CE)
+        isAmoled -> Color(0xFF1E2128)
+        isDark -> Color(0xFF242830)
+        else -> Color(0xFFE4E7EC)
     }
 
     val borderStrong = when {
-        isAmoled -> Color(0xFF3B3732)
-        isDark -> Color(0xFF45403A)
-        else -> Color(0xFFC8C0B2)
+        isAmoled -> Color(0xFF2F343E)
+        isDark -> Color(0xFF363C47)
+        else -> Color(0xFFCDD3DC)
     }
 
-    val ink = if (isDark) Color(0xFFF3F0EA) else Color(0xFF171513)
-    val inkSecondary = if (isDark) Color(0xFFA39D93) else Color(0xFF615C54)
-    val inkMuted = if (isDark) Color(0xFF736D65) else Color(0xFF8F897F)
+    val ink = when {
+        isAmoled -> Color(0xFFFFFFFF)
+        isDark -> Color(0xFFF4F5F7)
+        else -> Color(0xFF101216)
+    }
+    val inkSecondary = if (isDark) Color(0xFF9AA2B1) else Color(0xFF5A616E)
+    val inkMuted = if (isDark) Color(0xFF636B7A) else Color(0xFF8C94A3)
 
     return MinabColors(
         isDark = isDark,
@@ -118,10 +123,10 @@ private fun buildMinabColors(
         inkMuted = inkMuted,
         accent = accentColor,
         accentSoft = accentColor.copy(alpha = if (isDark) 0.16f else 0.11f),
-        hardwareAccent = if (isDark) Color(0xFFE09132) else Color(0xFFB86B14),
-        success = if (isDark) Color(0xFF38B27A) else Color(0xFF1F7A54),
-        warning = if (isDark) Color(0xFFE09132) else Color(0xFFB86B14),
-        danger = if (isDark) Color(0xFFE8544A) else Color(0xFFC6362C)
+        hardwareAccent = if (isDark) Color(0xFFE89B3C) else Color(0xFFB86B11),
+        success = if (isDark) Color(0xFF2FBF7F) else Color(0xFF157F54),
+        warning = if (isDark) Color(0xFFE89B3C) else Color(0xFFB86B11),
+        danger = if (isDark) Color(0xFFEE5B53) else Color(0xFFC9322B)
     )
 }
 

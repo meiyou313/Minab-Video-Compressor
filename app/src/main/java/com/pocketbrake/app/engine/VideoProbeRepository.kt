@@ -175,6 +175,38 @@ class VideoProbeRepository(private val context: Context) {
             frames
         }
 
+    suspend fun extractComparisonFrameAtFraction(
+        uri: Uri,
+        fraction: Float = 0.30f,
+        maxDim: Int = 960
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            val targetUs = if (durMs > 0L) {
+                (durMs * 1000L * fraction.coerceIn(0.05f, 0.90f)).toLong()
+            } else {
+                1_500_000L
+            }
+            val frame = retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            frame?.let { scaleBitmapMaxDim(it, maxDim) }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            AppBugLogger.logWarn(
+                "COMPARE_FRAME",
+                "Failed to extract comparison frame at fraction $fraction",
+                "URI=$uri | ${t.javaClass.simpleName}: ${t.message}"
+            )
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     suspend fun extractComparisonFrame(
         uri: Uri,
         timeUs: Long = 2_000_000L,
