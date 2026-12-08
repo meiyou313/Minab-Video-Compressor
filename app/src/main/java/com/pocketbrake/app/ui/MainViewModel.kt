@@ -83,6 +83,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _comparisonFrames = MutableStateFlow<Pair<Bitmap?, Bitmap?>>(null to null)
     val comparisonFrames: StateFlow<Pair<Bitmap?, Bitmap?>> = _comparisonFrames.asStateFlow()
 
+    private val _comparisonFraction = MutableStateFlow(0.30f)
+    val comparisonFraction: StateFlow<Float> = _comparisonFraction.asStateFlow()
+
     private var previewJob: Job? = null
     private var filmstripJob: Job? = null
     private var comparisonJob: Job? = null
@@ -94,7 +97,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _route.value = AppRoute.STUDIO
         _isProbing.value = true
         _selectedVideos.value = emptyList()
-        _config.value = CompressionConfig()
+        _config.value = _config.value.copy(trimStartMs = 0L, trimEndMs = null)
         _previewState.value = Preview5sState.Hidden
 
         viewModelScope.launch {
@@ -157,6 +160,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPreset(preset: CompressionPreset) {
         _config.value = HandBrakeCommandBuilder.applyPreset(_config.value, preset)
+    }
+
+    fun resetConfig() {
+        _config.value = CompressionConfig().copy(
+            trimStartMs = _config.value.trimStartMs,
+            trimEndMs = _config.value.trimEndMs
+        )
     }
 
     fun run5sPreview() {
@@ -225,11 +235,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openResult(record: CompressionRecord) {
         _activeResult.value = record
+        _comparisonFraction.value = 0.30f
         _route.value = AppRoute.RESULT
-        loadComparisonFrames(record)
+        loadComparisonFrames(record, 0.30f)
     }
 
-    private fun loadComparisonFrames(record: CompressionRecord) {
+    fun setComparisonFrameFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0.05f, 0.90f)
+        _comparisonFraction.value = clamped
+        _activeResult.value?.let { loadComparisonFrames(it, clamped) }
+    }
+
+    private fun loadComparisonFrames(record: CompressionRecord, fraction: Float = 0.30f) {
         comparisonJob?.cancel()
         _comparisonFrames.value = null to null
         if (record.originalDeleted || record.sourceUriString.isBlank() || record.outputUriString.isBlank()) {
@@ -238,9 +255,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         comparisonJob = viewModelScope.launch {
             val origUri = runCatching { Uri.parse(record.sourceUriString) }.getOrNull() ?: return@launch
             val compUri = runCatching { Uri.parse(record.outputUriString) }.getOrNull() ?: return@launch
-            val matchTimeUs = 1_500_000L
-            val origDeferred = async { probeRepo.extractComparisonFrame(origUri, matchTimeUs, maxDim = 960) }
-            val compDeferred = async { probeRepo.extractComparisonFrame(compUri, matchTimeUs, maxDim = 960) }
+            val origDeferred = async { probeRepo.extractComparisonFrameAtFraction(origUri, fraction, maxDim = 960) }
+            val compDeferred = async { probeRepo.extractComparisonFrameAtFraction(compUri, fraction, maxDim = 960) }
             _comparisonFrames.value = origDeferred.await() to compDeferred.await()
         }
     }

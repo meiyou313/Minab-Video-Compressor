@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,11 +57,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.data.BugLogEntry
 import com.pocketbrake.app.data.BugLogLevel
-import com.pocketbrake.app.ui.components.EditorialCard
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.MinabToastBanner
 import com.pocketbrake.app.ui.components.TactileChip
+import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
@@ -113,8 +115,8 @@ fun BugLogScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
+                .height(52.dp)
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -137,7 +139,7 @@ fun BugLogScreen(
                 shape = RoundedCornerShape(MinabRadius.Control),
                 color = colors.surfaceSubtle,
                 border = BorderStroke(1.dp, colors.border),
-                modifier = Modifier.padding(end = 8.dp)
+                modifier = Modifier.padding(end = 10.dp)
             ) {
                 Text(
                     text = strings.bugLogCountBadge(logs.size),
@@ -147,17 +149,22 @@ fun BugLogScreen(
                 )
             }
         }
+        HorizontalDivider(color = colors.border)
 
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(bottom = MinabSpace.Lg)
         ) {
-            // Export Toolbar
+            // Borderless Export Actions + Filter Strip
             item {
-                EditorialCard(contentPadding = PaddingValues(14.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -173,18 +180,16 @@ fun BugLogScreen(
                                 )
                             },
                             modifier = Modifier.weight(1f),
-                            height = 46.dp
+                            height = 44.dp
                         )
                         EditorialSecondaryButton(
                             text = strings.shareTxtBtn,
                             icon = Icons.Rounded.Share,
                             onClick = onShareTxt,
                             modifier = Modifier.weight(1f),
-                            height = 46.dp
+                            height = 44.dp
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -200,7 +205,7 @@ fun BugLogScreen(
                                 statusBanner = true to strings.bugLogCopiedMsg
                             },
                             modifier = Modifier.weight(1f),
-                            height = 42.dp
+                            height = 40.dp
                         )
                         EditorialSecondaryButton(
                             text = strings.clearLogsBtn,
@@ -210,22 +215,22 @@ fun BugLogScreen(
                             enabled = logs.isNotEmpty(),
                             onClick = { showClearDialog = true },
                             modifier = Modifier.weight(1f),
-                            height = 42.dp
+                            height = 40.dp
                         )
                     }
 
                     MinabToastBanner(
                         visible = statusBanner != null,
                         message = statusBanner?.second ?: "",
-                        isError = statusBanner?.first == false,
-                        modifier = Modifier.padding(top = 10.dp)
+                        isError = statusBanner?.first == false
                     )
                 }
-            }
 
-            // Filter Pills
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = MinabSpace.Lg),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 12.dp)
+                ) {
                     val filters = listOf(
                         LogFilter.ALL to strings.filterAll,
                         LogFilter.ERRORS to strings.filterErrors,
@@ -240,43 +245,50 @@ fun BugLogScreen(
                         )
                     }
                 }
+                HorizontalDivider(color = colors.border)
             }
 
             if (filteredLogs.isEmpty()) {
                 item {
-                    EditorialCard(contentPadding = PaddingValues(24.dp)) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.BugReport,
-                                contentDescription = null,
-                                tint = colors.inkMuted,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Text(
-                                text = strings.bugLogEmptyTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.ink
-                            )
-                            Text(
-                                text = strings.bugLogEmptySub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary
-                            )
-                        }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = MinabSpace.Lg, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = null,
+                            tint = colors.inkMuted,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text(
+                            text = strings.bugLogEmptyTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.ink
+                        )
+                        Text(
+                            text = strings.bugLogEmptySub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkSecondary
+                        )
                     }
                 }
             } else {
                 itemsIndexed(filteredLogs, key = { _, item -> item.id }) { index, entry ->
-                    BugLogEntryCard(
+                    BugLogEntryRow(
                         entry = entry,
                         formattedTime = timeFmt.format(Date(entry.timestampMs)),
                         initiallyExpanded = index == 0 &&
                             (entry.level == BugLogLevel.ERROR || entry.level == BugLogLevel.CRASH)
                     )
+                    if (index < filteredLogs.lastIndex) {
+                        HorizontalDivider(
+                            color = colors.border,
+                            modifier = Modifier.padding(horizontal = MinabSpace.Lg)
+                        )
+                    }
                 }
             }
         }
@@ -307,7 +319,7 @@ fun BugLogScreen(
 }
 
 @Composable
-private fun BugLogEntryCard(
+private fun BugLogEntryRow(
     entry: BugLogEntry,
     formattedTime: String,
     initiallyExpanded: Boolean
@@ -321,9 +333,11 @@ private fun BugLogEntryCard(
         BugLogLevel.INFO -> colors.accent
     }
 
-    EditorialCard(
-        onClick = { if (entry.details.isNotBlank()) expanded = !expanded },
-        contentPadding = PaddingValues(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = entry.details.isNotBlank()) { expanded = !expanded }
+            .padding(horizontal = MinabSpace.Lg, vertical = 14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -339,7 +353,7 @@ private fun BugLogEntryCard(
                     color = levelColor.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = entry.level.name,
+                        text = ltrIsolate(entry.level.name),
                         style = MinabMono.bodySmall.copy(fontWeight = FontWeight.Bold),
                         color = levelColor,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -350,7 +364,7 @@ private fun BugLogEntryCard(
                     color = colors.surfaceSubtle
                 ) {
                     Text(
-                        text = entry.category,
+                        text = ltrIsolate(entry.category),
                         style = MinabMono.bodySmall,
                         color = colors.inkSecondary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -363,7 +377,7 @@ private fun BugLogEntryCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = formattedTime,
+                    text = ltrIsolate(formattedTime),
                     style = MinabMono.bodySmall,
                     color = colors.inkMuted
                 )

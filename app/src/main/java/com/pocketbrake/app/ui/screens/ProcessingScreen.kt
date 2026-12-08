@@ -7,9 +7,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -55,19 +59,20 @@ import com.pocketbrake.app.model.ThermalLevel
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.ui.components.AnimatedRollingText
 import com.pocketbrake.app.ui.components.CompressionApertureCanvas
-import com.pocketbrake.app.ui.components.EditorialCard
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.ErrorShakeContainer
+import com.pocketbrake.app.ui.components.SectionOverline
 import com.pocketbrake.app.ui.components.formatEtaDuration
+import com.pocketbrake.app.ui.components.formatFpsLabel
 import com.pocketbrake.app.ui.components.formatMb
+import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabMotion
 import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.MinabSpace
-import java.util.Locale
 
 @Composable
 fun ProcessingScreen(
@@ -92,89 +97,90 @@ fun ProcessingScreen(
             contentAlignment = Alignment.Center
         ) {
             ErrorShakeContainer(triggerKey = progress.errorMessage ?: "error") {
-                EditorialCard(contentPadding = PaddingValues(20.dp)) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(colors.danger.copy(alpha = 0.13f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .background(colors.danger.copy(alpha = 0.13f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = colors.danger,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-
-                        Text(
-                            text = strings.errorTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colors.ink,
-                            textAlign = TextAlign.Center
-                        )
-
-                        if (progress.currentFileName.isNotBlank()) {
-                            Text(
-                                text = progress.currentFileName,
-                                style = MinabMono.bodySmall,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Surface(
-                                shape = RoundedCornerShape(MinabRadius.Control),
-                                color = colors.surfaceSubtle,
-                                border = BorderStroke(1.dp, colors.border),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 60.dp, max = 180.dp)
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(12.dp)
-                                ) {
-                                    Text(
-                                        text = progress.errorMessage ?: "Unknown encoding error",
-                                        style = MinabMono.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = colors.inkSecondary
-                                    )
-                                }
-                            }
-                        }
-
-                        EditorialPrimaryButton(
-                            text = strings.retryBtn,
-                            icon = Icons.Rounded.Refresh,
-                            onClick = onRetry,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        EditorialSecondaryButton(
-                            text = strings.viewDownloadBugLogBtn,
-                            icon = Icons.Rounded.BugReport,
-                            textColor = colors.accent,
-                            borderColor = colors.accent.copy(alpha = 0.4f),
-                            containerColor = colors.accentSoft,
-                            onClick = onOpenBugLogs,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        EditorialSecondaryButton(
-                            text = strings.backHomeBtn,
-                            onClick = onBackHome,
-                            modifier = Modifier.fillMaxWidth()
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = colors.danger,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
+
+                    Text(
+                        text = strings.errorTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = colors.ink,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (progress.currentFileName.isNotBlank()) {
+                        Text(
+                            text = ltrIsolate(progress.currentFileName),
+                            style = MinabMono.bodySmall,
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Control),
+                            color = colors.surfaceSubtle,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 72.dp, max = 200.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = progress.errorMessage ?: "Unknown encoding error",
+                                    style = MinabMono.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = colors.inkSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    EditorialPrimaryButton(
+                        text = strings.retryBtn,
+                        icon = Icons.Rounded.Refresh,
+                        onClick = onRetry,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    EditorialSecondaryButton(
+                        text = strings.viewDownloadBugLogBtn,
+                        icon = Icons.Rounded.BugReport,
+                        textColor = colors.accent,
+                        borderColor = colors.accent.copy(alpha = 0.35f),
+                        containerColor = colors.accentSoft,
+                        onClick = onOpenBugLogs,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    EditorialSecondaryButton(
+                        text = strings.backHomeBtn,
+                        onClick = onBackHome,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -193,247 +199,285 @@ fun ProcessingScreen(
         emptyList()
     }
 
-    LazyColumn(
+    val isFinalizing = progress.progressFraction >= 0.99f
+    val statusText = when {
+        isFinalizing -> strings.finalizingLabel
+        isHw -> "Media3 HW"
+        else -> "HandBrake"
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding(),
-        contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Lg),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .navigationBarsPadding()
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.processingTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.ink
-                    )
-                    if (progress.totalCount > 1) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = strings.queueProgressLabel(
-                                (progress.currentIndex + 1).coerceAtMost(progress.totalCount),
-                                progress.totalCount
-                            ),
-                            style = MinabMono.bodySmall,
-                            color = colors.accent
+                            text = strings.processingTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.ink
+                        )
+                        if (progress.totalCount > 1) {
+                            Text(
+                                text = strings.queueProgressLabel(
+                                    (progress.currentIndex + 1).coerceAtMost(progress.totalCount),
+                                    progress.totalCount
+                                ),
+                                style = MinabMono.bodySmall,
+                                color = colors.accent
+                            )
+                        }
+                    }
+
+                    val badgeText = if (isHw) {
+                        ltrIsolate("HW · ${progress.activeCodec.label}")
+                    } else {
+                        ltrIsolate("${progress.activeCodec.label} · RF ${progress.activeRf}")
+                    }
+                    val badgeTone = if (isHw) colors.hardwareAccent else colors.accent
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = badgeTone.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, badgeTone.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MinabMono.label,
+                            color = badgeTone,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
-
-                val badgeText = if (isHw) {
-                    "HW · ${progress.activeCodec.label}"
-                } else {
-                    "${progress.activeCodec.label} · RF ${progress.activeRf}"
-                }
-                val badgeTone = if (isHw) colors.hardwareAccent else colors.accent
-                Surface(
-                    shape = RoundedCornerShape(MinabRadius.Control),
-                    color = badgeTone.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, badgeTone.copy(alpha = 0.35f))
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MinabMono.label,
-                        color = badgeTone,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
             }
-        }
 
-        // Living Kinetic Aperture Progress
-        item {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(vertical = 8.dp)
-            ) {
-                CompressionApertureCanvas(
-                    progressFraction = progress.progressFraction,
-                    currentFps = progress.currentFps,
-                    isHardware = isHw,
-                    statusLabel = if (isHw) "Media3 HW" else "HandBrake",
-                    etaText = formatEtaDuration(easedEta),
-                    ringSize = 204.dp
-                )
-                Text(
-                    text = progress.currentFileName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        if (progress.fallbackNotice) {
+            // Serene Darkroom Kinetic Aperture
             item {
-                Surface(
-                    shape = RoundedCornerShape(MinabRadius.Control),
-                    color = colors.warning.copy(alpha = 0.13f),
-                    border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(top = MinabSpace.Sm)
                 ) {
+                    CompressionApertureCanvas(
+                        progressFraction = progress.progressFraction,
+                        currentFps = progress.currentFps,
+                        isHardware = isHw,
+                        statusLabel = statusText,
+                        etaText = if (isFinalizing) "" else formatEtaDuration(easedEta),
+                        ringSize = 216.dp
+                    )
                     Text(
-                        text = strings.fallbackNotice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.warning,
-                        modifier = Modifier.padding(12.dp)
+                        text = ltrIsolate(progress.currentFileName),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-        }
 
-        // Clean Mono Telemetry + Thermal Status
-        item {
-            EditorialCard(contentPadding = PaddingValues(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MonoMetricTile(
-                        label = strings.writtenLabel,
-                        value = String.format(Locale.US, "%.1f MB", progress.writtenMb),
-                        modifier = Modifier.weight(1f)
-                    )
-                    MonoMetricTile(
-                        label = strings.speedFpsLabel,
-                        value = "${progress.currentFps.toInt()} fps",
-                        modifier = Modifier.weight(1f)
-                    )
-                    MonoMetricTile(
-                        label = strings.etaLabel,
-                        value = formatEtaDuration(easedEta),
-                        modifier = Modifier.weight(1f)
-                    )
+            if (progress.fallbackNotice) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = colors.warning.copy(alpha = 0.13f),
+                        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.fallbackNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.warning,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colors.border)
-                Spacer(modifier = Modifier.height(10.dp))
+            // Borderless 3-Column Hairline Telemetry Ledger
+            item {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = colors.border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .padding(vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TelemetryColumn(
+                            label = strings.writtenLabel,
+                            value = if (progress.writtenMb < 0.05f) "—" else formatMb(progress.writtenMb),
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(
+                            color = colors.border,
+                            modifier = Modifier.fillMaxHeight()
+                        )
+                        TelemetryColumn(
+                            label = strings.speedFpsLabel,
+                            value = if (progress.currentFps < 0.5f) "—" else formatFpsLabel(progress.currentFps.toInt()),
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(
+                            color = colors.border,
+                            modifier = Modifier.fillMaxHeight()
+                        )
+                        TelemetryColumn(
+                            label = strings.etaLabel,
+                            value = if (isFinalizing) "…" else formatEtaDuration(easedEta),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    HorizontalDivider(color = colors.border)
+                }
+            }
 
+            // Quiet Thermal + Background Note
+            item {
                 val (thermColor, thermText) = when (progress.thermalLevel) {
                     ThermalLevel.NORMAL -> colors.success to strings.thermalNormal
                     ThermalLevel.WARM -> colors.warning to strings.thermalWarm
                     ThermalLevel.HOT -> colors.danger to strings.thermalHot
                 }
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Thermostat,
-                        contentDescription = null,
-                        tint = thermColor,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = thermText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = thermColor
-                    )
-                }
-            }
-        }
-
-        // Background Note
-        item {
-            EditorialCard(contentPadding = PaddingValues(12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsActive,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = strings.bgSafeHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.inkSecondary
-                    )
-                }
-            }
-        }
-
-        if (remainingVideos.isNotEmpty()) {
-            items(remainingVideos) { v ->
-                EditorialCard(contentPadding = PaddingValues(12.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Thermostat,
+                            contentDescription = null,
+                            tint = thermColor,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = thermText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = thermColor
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = strings.bgSafeHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkSecondary
+                        )
+                    }
+                }
+            }
+
+            if (remainingVideos.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SectionOverline(
+                            text = strings.queueProgressLabel(progress.currentIndex + 1, progress.totalCount)
+                        )
+                        HorizontalDivider(color = colors.border)
+                    }
+                }
+                items(remainingVideos) { v ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = v.displayName,
+                            text = ltrIsolate(v.displayName),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = formatMb(v.sizeMb),
                             style = MinabMono.bodySmall,
                             color = colors.inkSecondary
                         )
                     }
+                    HorizontalDivider(color = colors.border)
                 }
             }
         }
 
-        // Outlined Cancel Button
-        item {
-            EditorialSecondaryButton(
-                text = strings.cancelBtn,
-                icon = Icons.Rounded.Close,
-                textColor = colors.danger,
-                borderColor = colors.danger.copy(alpha = 0.45f),
-                containerColor = colors.danger.copy(alpha = 0.08f),
-                onClick = onCancel,
-                modifier = Modifier.fillMaxWidth()
-            )
+        // Anchored Bottom Cancel Bar
+        Surface(
+            color = colors.canvas,
+            border = BorderStroke(1.dp, colors.border)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md)
+            ) {
+                EditorialSecondaryButton(
+                    text = strings.cancelBtn,
+                    icon = Icons.Rounded.Close,
+                    textColor = colors.danger,
+                    borderColor = colors.danger.copy(alpha = 0.42f),
+                    containerColor = colors.danger.copy(alpha = 0.08f),
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 48.dp
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun MonoMetricTile(
+private fun TelemetryColumn(
     label: String,
     value: String,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalMinabColors.current
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(MinabRadius.Control),
-        color = colors.surfaceSubtle
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.inkSecondary,
-                maxLines = 1
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            AnimatedRollingText(
-                text = value,
-                style = MinabMono.metric,
-                color = colors.ink
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.inkSecondary,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        AnimatedRollingText(
+            text = value,
+            style = MinabMono.metric,
+            color = colors.ink
+        )
     }
 }

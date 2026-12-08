@@ -2,6 +2,7 @@ package com.pocketbrake.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,13 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,18 +45,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.BuildConfig
 import com.pocketbrake.app.data.UserPreferencesState
 import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
-import com.pocketbrake.app.ui.components.EditorialCard
-import com.pocketbrake.app.ui.components.EditorialPrimaryButton
-import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
 import com.pocketbrake.app.ui.components.MinabToastBanner
+import com.pocketbrake.app.ui.components.SectionOverline
 import com.pocketbrake.app.ui.components.SegmentOption
+import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
@@ -92,8 +91,8 @@ fun SettingsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
+                .height(52.dp)
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -109,313 +108,310 @@ fun SettingsScreen(
                 color = colors.ink
             )
         }
+        HorizontalDivider(color = colors.border)
 
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Sm),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            contentPadding = PaddingValues(vertical = MinabSpace.Md)
         ) {
             item {
                 MinabToastBanner(
                     visible = toastState != null,
                     message = toastState?.second ?: "",
-                    isError = toastState?.first == false
+                    isError = toastState?.first == false,
+                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 6.dp)
                 )
             }
 
-            // Appearance & Accent Palette
+            // Appearance & Accent Swatches (Hairline Grouped)
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SectionOverline(text = strings.settingsAppearanceGroup)
+
+                    EditorialSegmentedControl(
+                        options = AppAppearance.entries.map {
+                            SegmentOption(it, strings.appearanceNames[it] ?: it.name)
+                        },
+                        selected = prefs.appearance,
+                        onSelect = onSetAppearance,
+                        useAccentFill = false,
+                        height = 40.dp
+                    )
+
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = strings.settingsAppearanceGroup,
-                        style = MaterialTheme.typography.labelLarge,
+                        text = strings.paletteTitle,
+                        style = MaterialTheme.typography.labelMedium,
                         color = colors.inkSecondary
                     )
-                    EditorialCard(contentPadding = PaddingValues(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Palette,
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = strings.appearanceTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.ink
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        EditorialSegmentedControl(
-                            options = AppAppearance.entries.map {
-                                SegmentOption(it, strings.appearanceNames[it] ?: it.name)
-                            },
-                            selected = prefs.appearance,
-                            onSelect = onSetAppearance,
-                            useAccentFill = false,
-                            height = 40.dp
-                        )
 
-                        Spacer(modifier = Modifier.height(14.dp))
-                        HorizontalDivider(color = colors.border)
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = strings.paletteTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.inkSecondary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-
+                    // Compact 4-Swatch Horizontal Selector + Active Label
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         AppThemePalette.entries.forEach { pal ->
                             val selected = prefs.palette == pal
                             val swatch = when (pal) {
-                                AppThemePalette.TERRACOTTA -> Color(0xFFD94E28)
-                                AppThemePalette.COBALT -> Color(0xFF2563EB)
-                                AppThemePalette.SAGE -> Color(0xFF1F7A54)
+                                AppThemePalette.TERRACOTTA -> Color(0xFFE04420)
+                                AppThemePalette.COBALT -> Color(0xFF255BE3)
+                                AppThemePalette.SAGE -> Color(0xFF167953)
                                 AppThemePalette.DYNAMIC -> colors.accent
                             }
-                            Row(
+                            Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .clip(RoundedCornerShape(MinabRadius.Control))
+                                    .background(if (selected) colors.surface else colors.surfaceSubtle)
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) colors.accent else colors.border,
+                                        shape = RoundedCornerShape(MinabRadius.Control)
+                                    )
                                     .clickable { onSetPalette(pal) }
-                                    .padding(horizontal = 6.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(swatch)
-                                    )
-                                    Text(
-                                        text = strings.paletteNames[pal] ?: pal.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.ink
-                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                Text(
+                                    text = strings.paletteNames[pal] ?: pal.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) colors.ink else colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
+                HorizontalDivider(color = colors.border)
             }
 
-            // Language
+            // Language Group
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = strings.settingsLanguageGroup,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.inkSecondary
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SectionOverline(text = strings.settingsLanguageGroup)
+                    EditorialSegmentedControl(
+                        options = listOf(
+                            SegmentOption(AppLanguage.FA, strings.languageFaLabel),
+                            SegmentOption(AppLanguage.EN, strings.languageEnLabel)
+                        ),
+                        selected = prefs.language,
+                        onSelect = onSetLanguage,
+                        useAccentFill = true,
+                        height = 40.dp
                     )
-                    EditorialCard(contentPadding = PaddingValues(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Language,
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "${strings.languageFaLabel} / ${strings.languageEnLabel}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.ink
-                                )
-                                Text(
-                                    text = strings.languageNote,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.inkSecondary
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        EditorialSegmentedControl(
-                            options = listOf(
-                                SegmentOption(AppLanguage.FA, strings.languageFaLabel),
-                                SegmentOption(AppLanguage.EN, strings.languageEnLabel)
-                            ),
-                            selected = prefs.language,
-                            onSelect = onSetLanguage,
-                            useAccentFill = true,
-                            height = 40.dp
-                        )
-                    }
+                    Text(
+                        text = strings.languageNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkMuted
+                    )
                 }
+                HorizontalDivider(color = colors.border)
             }
 
-            // Diagnostics & Bug Logs
+            // Diagnostics & Bug Logs Group
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = MinabSpace.Md)
+                ) {
+                    SectionOverline(
                         text = strings.settingsLogsGroup,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.inkSecondary
+                        trailing = strings.bugLogCountBadge(bugCount),
+                        trailingColor = if (bugErrorCount > 0) colors.danger else colors.inkSecondary,
+                        modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 4.dp)
                     )
-                    EditorialCard(contentPadding = PaddingValues(14.dp)) {
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenBugLogs)
+                            .padding(horizontal = MinabSpace.Lg, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.BugReport,
-                                    contentDescription = null,
-                                    tint = if (bugErrorCount > 0) colors.danger else colors.accent,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Text(
-                                    text = strings.bugLogTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.ink
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(MinabRadius.Micro),
-                                color = if (bugErrorCount > 0) colors.danger.copy(alpha = 0.13f) else colors.surfaceSubtle,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (bugErrorCount > 0) colors.danger.copy(alpha = 0.35f) else colors.border
-                                )
-                            ) {
-                                Text(
-                                    text = strings.bugLogCountBadge(bugCount),
-                                    style = MinabMono.bodySmall,
-                                    color = if (bugErrorCount > 0) colors.danger else colors.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            EditorialPrimaryButton(
-                                text = strings.downloadTxtBtn,
-                                icon = Icons.Rounded.Download,
-                                onClick = {
-                                    val res = onDownloadBugLogTxt()
-                                    toastState = res.fold(
-                                        onSuccess = { path -> true to strings.bugLogSavedMsg(path) },
-                                        onFailure = { err -> false to strings.bugLogSaveFailMsg(err.message ?: "Error") }
-                                    )
-                                },
-                                modifier = Modifier.weight(1f),
-                                height = 44.dp
-                            )
-                            EditorialSecondaryButton(
-                                text = strings.openBugLogsBtn,
-                                onClick = onOpenBugLogs,
-                                modifier = Modifier.weight(1f),
-                                height = 44.dp
-                            )
-                        }
-                    }
-                }
-            }
-
-            // General (About & Clear History)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = strings.settingsGeneralGroup,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.inkSecondary
-                    )
-                    EditorialCard(contentPadding = PaddingValues(14.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(MinabRadius.Control))
-                                .clickable { confirmClearHistory = true }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
+                                imageVector = Icons.Rounded.BugReport,
                                 contentDescription = null,
-                                tint = colors.danger,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.clearHistoryLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.danger
-                                )
-                                Text(
-                                    text = strings.clearHistorySub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.inkSecondary
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-                        HorizontalDivider(color = colors.border)
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Info,
-                                contentDescription = null,
-                                tint = colors.inkSecondary,
-                                modifier = Modifier.size(18.dp)
+                                tint = if (bugErrorCount > 0) colors.danger else colors.accent,
+                                modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "${strings.aboutTitle} (${BuildConfig.VERSION_NAME})",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = strings.openBugLogsBtn,
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = colors.ink
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            strings.aboutLines.forEach { line ->
-                                Text(
-                                    text = "• $line",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.inkSecondary
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.inkSecondary
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = colors.border,
+                        modifier = Modifier.padding(horizontal = MinabSpace.Lg)
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val res = onDownloadBugLogTxt()
+                                toastState = res.fold(
+                                    onSuccess = { path -> true to strings.bugLogSavedMsg(path) },
+                                    onFailure = { err -> false to strings.bugLogSaveFailMsg(err.message ?: "Error") }
                                 )
                             }
+                            .padding(horizontal = MinabSpace.Lg, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = strings.downloadTxtBtn,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.accent
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Micro),
+                            color = colors.surfaceSubtle,
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Text(
+                                text = ltrIsolate(".txt"),
+                                style = MinabMono.bodySmall,
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = colors.border)
+            }
+
+            // General & About Group
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = MinabSpace.Md)
+                ) {
+                    SectionOverline(
+                        text = strings.settingsGeneralGroup,
+                        modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 4.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { confirmClearHistory = true }
+                            .padding(horizontal = MinabSpace.Lg, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = colors.danger,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.clearHistoryLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.danger
+                            )
+                            Text(
+                                text = strings.clearHistorySub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.inkSecondary
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = colors.border,
+                        modifier = Modifier.padding(horizontal = MinabSpace.Lg)
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = strings.aboutTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.ink
+                            )
+                            Text(
+                                text = ltrIsolate("v${BuildConfig.VERSION_NAME}"),
+                                style = MinabMono.bodySmall,
+                                color = colors.inkMuted
+                            )
+                        }
+                        strings.aboutLines.forEach { line ->
+                            Text(
+                                text = "• $line",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.inkSecondary
+                            )
                         }
                     }
                 }
             }
-
-            item { Spacer(modifier = Modifier.height(10.dp)) }
         }
     }
 

@@ -45,6 +45,14 @@ object MinabMono {
         lineHeight = 36.sp,
         fontFeatureSettings = "tnum"
     )
+    val displayHero = TextStyle(
+        fontFamily = VazirmatnFontFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 40.sp,
+        lineHeight = 44.sp,
+        letterSpacing = (-1.0).sp,
+        fontFeatureSettings = "tnum"
+    )
 }
 
 val MinabTypography = Typography(

@@ -1,8 +1,12 @@
 package com.pocketbrake.app.ui.components
 
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -25,6 +29,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -60,11 +65,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -84,6 +92,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
@@ -100,10 +109,143 @@ import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabMotion
 import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+@Composable
+fun MinabBrandMark(
+    modifier: Modifier = Modifier,
+    containerSize: Dp = 32.dp
+) {
+    val colors = LocalMinabColors.current
+    Box(
+        modifier = modifier
+            .size(containerSize)
+            .clip(RoundedCornerShape(MinabRadius.Control))
+            .background(colors.accent),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(containerSize * 0.56f)) {
+            val s = 1.75.dp.toPx()
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(size.width * 0.1f, size.height * 0.16f),
+                size = Size(size.width * 0.8f, size.height * 0.68f),
+                cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+                style = Stroke(width = s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            val tri = Path().apply {
+                moveTo(size.width * 0.42f, size.height * 0.35f)
+                lineTo(size.width * 0.65f, size.height * 0.50f)
+                lineTo(size.width * 0.42f, size.height * 0.65f)
+                close()
+            }
+            drawPath(tri, Color.White)
+        }
+    }
+}
+
+@Composable
+fun SectionOverline(
+    text: String,
+    modifier: Modifier = Modifier,
+    trailing: String? = null,
+    trailingColor: Color? = null
+) {
+    val colors = LocalMinabColors.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!trailing.isNullOrBlank()) {
+            Text(
+                text = trailing,
+                style = MinabMono.bodySmall,
+                color = trailingColor ?: colors.inkSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private object ThumbnailMemoryCache {
+    val cache = LruCache<String, Bitmap>(24)
+}
+
+@Composable
+fun rememberVideoThumbnail(
+    primaryUri: String,
+    fallbackUri: String? = null
+): Bitmap? {
+    val context = LocalContext.current
+    val cacheKey = remember(primaryUri, fallbackUri) { "$primaryUri|$fallbackUri" }
+    val thumb by produceState<Bitmap?>(
+        initialValue = ThumbnailMemoryCache.cache.get(cacheKey),
+        key1 = cacheKey
+    ) {
+        if (value != null) return@produceState
+        val decoded = withContext(Dispatchers.IO) {
+            val candidates = listOfNotNull(
+                primaryUri.takeIf { it.isNotBlank() },
+                fallbackUri?.takeIf { it.isNotBlank() && it != primaryUri }
+            )
+            var result: Bitmap? = null
+            for (uriStr in candidates) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, Uri.parse(uriStr))
+                    val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                    val timeUs = ((durMs.coerceAtLeast(1000L) * 1000L) * 0.25f).toLong()
+                    val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (raw != null) {
+                        val minSide = minOf(raw.width, raw.height).coerceAtLeast(1)
+                        val x = ((raw.width - minSide) / 2).coerceAtLeast(0)
+                        val y = ((raw.height - minSide) / 2).coerceAtLeast(0)
+                        val square = if (raw.width == minSide && raw.height == minSide) {
+                            raw
+                        } else {
+                            Bitmap.createBitmap(raw, x, y, minSide, minSide).also {
+                                if (it != raw) raw.recycle()
+                            }
+                        }
+                        result = if (square.width != 160 || square.height != 160) {
+                            Bitmap.createScaledBitmap(square, 160, 160, true).also {
+                                if (it != square) square.recycle()
+                            }
+                        } else {
+                            square
+                        }
+                        break
+                    }
+                } catch (_: Throwable) {
+                    // Fallback to next URI candidate cleanly
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }
+            result
+        }
+        if (decoded != null) {
+            ThumbnailMemoryCache.cache.put(cacheKey, decoded)
+            value = decoded
+        }
+    }
+    return thumb
+}
 
 @Composable
 fun MinabCanvas(
@@ -750,7 +892,7 @@ fun CompressionApertureCanvas(
             val arcTopLeft = Offset(arcInset, arcInset)
 
             drawCircle(
-                color = colors.surface,
+                color = colors.canvas,
                 radius = (size.minDimension / 2f) - arcInset - strokePx * 0.65f,
                 center = center
             )
@@ -798,14 +940,14 @@ fun CompressionApertureCanvas(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             val pct = (smoothProgress * 100f).toInt().coerceIn(0, 100)
             AnimatedRollingText(
-                text = "$pct%",
-                style = MinabMono.heroMetric.copy(fontSize = 32.sp),
+                text = ltrIsolate("$pct%"),
+                style = MinabMono.displayHero,
                 color = colors.ink
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = statusLabel,
-                style = MinabMono.bodySmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = arcColor
             )
             if (etaText.isNotBlank()) {
@@ -876,23 +1018,51 @@ fun BeforeAfterSplitSlider(
     compressedBitmap: Bitmap,
     originalLabel: String,
     compressedLabel: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 0.dp
 ) {
     val colors = LocalMinabColors.current
     var splitFraction by remember { mutableFloatStateOf(0.5f) }
+    var zoomed by remember(originalBitmap, compressedBitmap) { mutableStateOf(false) }
+
+    val zoomScale by animateFloatAsState(
+        targetValue = if (zoomed) 2f else 1f,
+        animationSpec = tween(MinabMotion.MEDIUM, easing = MinabMotion.EaseOutExpo),
+        label = "split_zoom"
+    )
+    val origAlpha by animateFloatAsState(
+        targetValue = if (splitFraction < 0.22f) 0f else 1f,
+        animationSpec = tween(MinabMotion.FAST),
+        label = "orig_label_alpha"
+    )
+    val compAlpha by animateFloatAsState(
+        targetValue = if (splitFraction > 0.78f) 0f else 1f,
+        animationSpec = tween(MinabMotion.FAST),
+        label = "comp_label_alpha"
+    )
+
+    val aspectRatio = remember(originalBitmap) {
+        (originalBitmap.width.toFloat() / originalBitmap.height.coerceAtLeast(1).toFloat())
+            .coerceIn(0.85f, 1.78f)
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(MinabRadius.Media))
-                .background(Color.Black)
+                .aspectRatio(aspectRatio)
+                .clip(RoundedCornerShape(cornerRadius))
+                .background(Color(0xFF0A0B0D))
+                .pointerInput(originalBitmap, compressedBitmap) {
+                    detectTapGestures(
+                        onDoubleTap = { zoomed = !zoomed }
+                    )
+                }
                 .pointerInput(originalBitmap, compressedBitmap) {
                     detectHorizontalDragGestures { change, dragAmount ->
                         change.consume()
                         val w = size.width.toFloat().coerceAtLeast(1f)
-                        splitFraction = (splitFraction + dragAmount / w).coerceIn(0.06f, 0.94f)
+                        splitFraction = (splitFraction + dragAmount / w).coerceIn(0.05f, 0.95f)
                     }
                 }
         ) {
@@ -900,15 +1070,20 @@ fun BeforeAfterSplitSlider(
             Image(
                 bitmap = originalBitmap.asImageBitmap(),
                 contentDescription = originalLabel,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoomScale
+                        scaleY = zoomScale
+                    }
             )
 
             // Right / Clipped overlay: Compressed frame
             Image(
                 bitmap = compressedBitmap.asImageBitmap(),
                 contentDescription = compressedLabel,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
                     .drawWithContent {
@@ -916,6 +1091,10 @@ fun BeforeAfterSplitSlider(
                         clipRect(left = splitX) {
                             this@drawWithContent.drawContent()
                         }
+                    }
+                    .graphicsLayer {
+                        scaleX = zoomScale
+                        scaleY = zoomScale
                     }
             )
 
@@ -948,19 +1127,20 @@ fun BeforeAfterSplitSlider(
                 }
             }
 
-            // Corner mono labels
+            // Corner mono labels (auto-fade when divider gets close)
             Surface(
                 shape = RoundedCornerShape(MinabRadius.Micro),
                 color = Color.Black.copy(alpha = 0.68f),
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(8.dp)
+                    .padding(10.dp)
+                    .graphicsLayer { alpha = origAlpha }
             ) {
                 Text(
                     text = originalLabel,
                     style = MinabMono.bodySmall,
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
 
@@ -969,14 +1149,32 @@ fun BeforeAfterSplitSlider(
                 color = Color.Black.copy(alpha = 0.68f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
+                    .padding(10.dp)
+                    .graphicsLayer { alpha = compAlpha }
             ) {
                 Text(
                     text = compressedLabel,
                     style = MinabMono.bodySmall,
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
+            }
+
+            if (zoomed) {
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Micro),
+                    color = colors.accent.copy(alpha = 0.9f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = ltrIsolate("2× ZOOM"),
+                        style = MinabMono.bodySmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
     }
@@ -1164,43 +1362,69 @@ fun AnimatedRollingText(
     AnimatedContent(
         targetState = text,
         transitionSpec = {
-            (slideInVertically(tween(MinabMotion.FAST)) { it / 2 } + fadeIn(tween(MinabMotion.FAST)))
-                .togetherWith(slideOutVertically(tween(MinabMotion.FAST)) { -it / 2 } + fadeOut(tween(MinabMotion.FAST)))
+            (slideInVertically(tween(130, easing = MinabMotion.EaseOutExpo)) { it / 3 } +
+                fadeIn(tween(110)))
+                .togetherWith(
+                    slideOutVertically(tween(110)) { -it / 3 } +
+                        fadeOut(tween(90))
+                )
+                .using(SizeTransform(clip = true))
         },
         label = "rolling_text",
-        modifier = modifier
+        modifier = modifier.clipToBounds()
     ) { value ->
-        Text(text = value, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = value,
+            style = style,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
+fun ltrIsolate(text: String): String = "\u2066$text\u2069"
+
+fun formatSizeArrow(fromMb: Float, toMb: Float): String {
+    val from = if (fromMb >= 100f) String.format(Locale.US, "%.0f MB", fromMb) else String.format(Locale.US, "%.1f MB", fromMb)
+    val to = if (toMb >= 100f) String.format(Locale.US, "%.0f MB", toMb) else String.format(Locale.US, "%.1f MB", toMb)
+    return ltrIsolate("$from → $to")
+}
+
+fun formatPercentDelta(percent: Int): String = ltrIsolate("-${percent.coerceAtLeast(0)}%")
+
+fun formatFpsLabel(fps: Int): String = ltrIsolate("$fps fps")
+
 fun formatBytesReadable(bytes: Long): String {
     val mb = bytes / (1024f * 1024f)
-    return if (mb >= 1024f) {
+    val raw = if (mb >= 1024f) {
         String.format(Locale.US, "%.2f GB", mb / 1024f)
     } else {
         String.format(Locale.US, "%.1f MB", mb)
     }
+    return ltrIsolate(raw)
 }
 
 fun formatMb(mb: Float): String {
-    return if (mb >= 100f) {
+    val raw = if (mb >= 100f) {
         String.format(Locale.US, "%.0f MB", mb)
     } else {
         String.format(Locale.US, "%.1f MB", mb)
     }
+    return ltrIsolate(raw)
 }
 
 fun formatClockMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     val m = totalSec / 60L
     val s = totalSec % 60L
-    return String.format(Locale.US, "%02d:%02d", m, s)
+    return ltrIsolate(String.format(Locale.US, "%02d:%02d", m, s))
 }
 
 fun formatEtaDuration(seconds: Int): String {
     val s = seconds.coerceAtLeast(0)
     val m = s / 60
     val rem = s % 60
-    return if (m > 0) "${m}m ${rem}s" else "${rem}s"
+    val raw = if (m > 0) "${m}m ${rem}s" else "${rem}s"
+    return ltrIsolate(raw)
 }

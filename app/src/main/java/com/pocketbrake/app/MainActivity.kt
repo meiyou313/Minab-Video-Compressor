@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
             val progress by viewModel.compressionProgress.collectAsStateWithLifecycle()
             val activeResult by viewModel.activeResult.collectAsStateWithLifecycle()
             val comparisonFrames by viewModel.comparisonFrames.collectAsStateWithLifecycle()
+            val comparisonFraction by viewModel.comparisonFraction.collectAsStateWithLifecycle()
             val bugLogs by viewModel.bugLogs.collectAsStateWithLifecycle()
 
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
@@ -210,6 +211,7 @@ class MainActivity : ComponentActivity() {
                                         onBack = { viewModel.navigateTo(AppRoute.HOME) },
                                         onUpdateConfig = { viewModel.updateConfig(it) },
                                         onSelectPreset = { viewModel.selectPreset(it) },
+                                        onResetConfig = { viewModel.resetConfig() },
                                         onRun5sTest = { viewModel.run5sPreview() },
                                         onDismiss5sTest = { viewModel.dismiss5sPreview() },
                                         onStartCompression = {
@@ -244,6 +246,8 @@ class MainActivity : ComponentActivity() {
                                         ResultScreen(
                                             record = rec,
                                             comparisonFrames = comparisonFrames,
+                                            comparisonFraction = comparisonFraction,
+                                            onSelectComparisonFraction = { viewModel.setComparisonFrameFraction(it) },
                                             onShare = {
                                                 startActivity(viewModel.buildShareIntent(rec))
                                             },
