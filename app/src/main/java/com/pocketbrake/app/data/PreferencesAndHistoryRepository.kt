@@ -32,7 +32,7 @@ private val Context.pocketBrakeDataStore by preferencesDataStore(name = "pocketb
 data class UserPreferencesState(
     val palette: AppThemePalette = AppThemePalette.TERRACOTTA,
     val appearance: AppAppearance = AppAppearance.LIGHT,
-    val language: AppLanguage = AppLanguage.FA,
+    val language: AppLanguage = AppLanguage.EN,
     val totalBytesSaved: Long = 0L,
     val totalCompressedCount: Int = 0,
     val recentRecords: List<CompressionRecord> = emptyList(),
@@ -60,7 +60,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val appearance = AppAppearance.entries.find { it.id == prefs[Keys.APPEARANCE] }
             ?: AppAppearance.LIGHT
         val language = AppLanguage.entries.find { it.code == prefs[Keys.LANGUAGE] }
-            ?: AppLanguage.FA
+            ?: AppLanguage.EN
         val totalSaved = prefs[Keys.TOTAL_SAVED] ?: 0L
         val records = decodeRecords(prefs[Keys.HISTORY_JSON])
         val totalCount = prefs[Keys.TOTAL_COUNT] ?: records.size

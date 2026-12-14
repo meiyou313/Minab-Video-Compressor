@@ -57,17 +57,19 @@ data class MinabColors(
 )
 
 val LocalMinabColors = staticCompositionLocalOf {
-    buildMinabColors(AppThemePalette.TERRACOTTA, isDark = false, isAmoled = false, dynamicScheme = null)
+    buildMinabColors(AppThemePalette.TERRACOTTA, isDark = false, isAmoled = false, isGold = false, dynamicScheme = null)
 }
 
 private fun buildMinabColors(
     palette: AppThemePalette,
     isDark: Boolean,
     isAmoled: Boolean,
+    isGold: Boolean,
     dynamicScheme: ColorScheme?
 ): MinabColors {
     val accentColor = when {
         palette == AppThemePalette.DYNAMIC && dynamicScheme != null -> dynamicScheme.primary
+        isGold && palette == AppThemePalette.TERRACOTTA -> Color(0xFFB68328)
         palette == AppThemePalette.COBALT -> if (isDark) Color(0xFF5388FF) else Color(0xFF255BE3)
         palette == AppThemePalette.SAGE -> if (isDark) Color(0xFF34B37E) else Color(0xFF167953)
         else -> if (isDark) Color(0xFFF25C3B) else Color(0xFFE04420) // Signal Vermilion
@@ -76,40 +78,54 @@ private fun buildMinabColors(
     val canvas = when {
         isAmoled -> Color(0xFF000000)
         isDark -> Color(0xFF0C0D0F)
+        isGold -> Color(0xFFFAF6EC)
         else -> Color(0xFFF8F9FA)
     }
 
     val surface = when {
         isAmoled -> Color(0xFF0D0E10)
         isDark -> Color(0xFF141619)
+        isGold -> Color(0xFFFFFDF7)
         else -> Color(0xFFFFFFFF)
     }
 
     val surfaceSubtle = when {
         isAmoled -> Color(0xFF16181C)
         isDark -> Color(0xFF1C1F24)
+        isGold -> Color(0xFFF3EBDA)
         else -> Color(0xFFEFF1F4)
     }
 
     val border = when {
         isAmoled -> Color(0xFF1E2128)
         isDark -> Color(0xFF242830)
+        isGold -> Color(0xFFE6D9BE)
         else -> Color(0xFFE4E7EC)
     }
 
     val borderStrong = when {
         isAmoled -> Color(0xFF2F343E)
         isDark -> Color(0xFF363C47)
+        isGold -> Color(0xFFD2BE96)
         else -> Color(0xFFCDD3DC)
     }
 
     val ink = when {
         isAmoled -> Color(0xFFFFFFFF)
         isDark -> Color(0xFFF4F5F7)
+        isGold -> Color(0xFF231D14)
         else -> Color(0xFF101216)
     }
-    val inkSecondary = if (isDark) Color(0xFF9AA2B1) else Color(0xFF5A616E)
-    val inkMuted = if (isDark) Color(0xFF636B7A) else Color(0xFF8C94A3)
+    val inkSecondary = when {
+        isDark -> Color(0xFF9AA2B1)
+        isGold -> Color(0xFF6B5D47)
+        else -> Color(0xFF5A616E)
+    }
+    val inkMuted = when {
+        isDark -> Color(0xFF636B7A)
+        isGold -> Color(0xFF9A8B71)
+        else -> Color(0xFF8C94A3)
+    }
 
     return MinabColors(
         isDark = isDark,
@@ -141,9 +157,10 @@ fun MinabTheme(
     val isDark = when (appearance) {
         AppAppearance.SYSTEM -> systemDark
         AppAppearance.DARK, AppAppearance.AMOLED -> true
-        AppAppearance.LIGHT -> false
+        AppAppearance.LIGHT, AppAppearance.GOLD -> false
     }
     val isAmoled = appearance == AppAppearance.AMOLED
+    val isGold = appearance == AppAppearance.GOLD
 
     val dynamicScheme = if (palette == AppThemePalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -151,7 +168,7 @@ fun MinabTheme(
         null
     }
 
-    val raw = buildMinabColors(palette, isDark, isAmoled, dynamicScheme)
+    val raw = buildMinabColors(palette, isDark, isAmoled, isGold, dynamicScheme)
     val animSpec = tween<Color>(durationMillis = MinabMotion.STANDARD, easing = MinabMotion.EaseInOut)
 
     val canvas by animateColorAsState(raw.canvas, animSpec, label = "minab_canvas")

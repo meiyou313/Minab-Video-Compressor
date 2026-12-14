@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -38,14 +41,17 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -63,12 +69,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.BuildConfig
 import com.pocketbrake.app.R
+import com.pocketbrake.app.data.UpdateCheckResult
 import com.pocketbrake.app.data.UserPreferencesState
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
 import com.pocketbrake.app.model.AppAppearance
@@ -80,9 +89,14 @@ import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.SavedUserPreset
+import com.pocketbrake.app.model.SubtitleMode
 import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
+import com.pocketbrake.app.ui.MainViewModel
 import com.pocketbrake.app.ui.components.CountryFlagIcon
+import com.pocketbrake.app.ui.components.EditorialPrimaryButton
+import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
 import com.pocketbrake.app.ui.components.MinabToastBanner
 import com.pocketbrake.app.ui.components.SectionOverline
@@ -108,6 +122,7 @@ fun SettingsScreen(
     onOpenAppearance: () -> Unit,
     onOpenLanguage: () -> Unit,
     onOpenDefaultQuality: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     onOpenBugLogs: () -> Unit,
     onOpenAbout: () -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
@@ -177,14 +192,14 @@ fun SettingsScreen(
                     iconTint = colors.accent,
                     title = strings.settingsDefaultQualityTitle,
                     subtitle = ltrIsolate(
-                        "${prefs.defaultConfig.codec.label} · ${strings.resLabel[prefs.defaultConfig.resolution] ?: "1080p"} · RF ${prefs.defaultConfig.rf}"
+                        "${prefs.defaultConfig.codec.label} · ${strings.resLabel[prefs.defaultConfig.resolution] ?: "1080p"} · RF ${prefs.defaultConfig.rf} · ${prefs.savedPresets.size} profiles"
                     ),
                     onClick = onOpenDefaultQuality
                 )
                 HorizontalDivider(color = colors.border)
             }
 
-            // Behavior & Diagnostics
+            // Behavior, Updates & Diagnostics
             item {
                 SectionOverline(
                     text = strings.settingsLogsGroup,
@@ -221,6 +236,17 @@ fun SettingsScreen(
                         onCheckedChange = onSetKeepScreenOn
                     )
                 }
+                HorizontalDivider(
+                    color = colors.border,
+                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
+                )
+                SettingsNavRow(
+                    icon = Icons.Rounded.SystemUpdate,
+                    iconTint = colors.accent,
+                    title = strings.checkUpdatesTitle,
+                    subtitle = ltrIsolate("${strings.versionLabel} v${BuildConfig.VERSION_NAME}"),
+                    onClick = onCheckForUpdates
+                )
                 HorizontalDivider(
                     color = colors.border,
                     modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
@@ -399,20 +425,31 @@ fun AppearanceSettingsScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.appearanceTitle, style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary)
-                EditorialSegmentedControl(
-                    options = listOf(
-                        AppAppearance.LIGHT,
-                        AppAppearance.DARK,
-                        AppAppearance.AMOLED,
-                        AppAppearance.SYSTEM
-                    ).map {
-                        SegmentOption(it, strings.appearanceNames[it] ?: it.name)
-                    },
-                    selected = prefs.appearance,
-                    onSelect = onSetAppearance,
-                    useAccentFill = false,
-                    height = 42.dp
-                )
+
+                // Row 1: Light, Dark, Gold
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(AppAppearance.LIGHT, AppAppearance.DARK, AppAppearance.GOLD).forEach { app ->
+                        TactileChip(
+                            text = strings.appearanceNames[app] ?: app.name,
+                            selected = prefs.appearance == app,
+                            onClick = { onSetAppearance(app) },
+                            modifier = Modifier.weight(1f),
+                            height = 42.dp
+                        )
+                    }
+                }
+                // Row 2: AMOLED, System
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(AppAppearance.AMOLED, AppAppearance.SYSTEM).forEach { app ->
+                        TactileChip(
+                            text = strings.appearanceNames[app] ?: app.name,
+                            selected = prefs.appearance == app,
+                            onClick = { onSetAppearance(app) },
+                            modifier = Modifier.weight(1f),
+                            height = 42.dp
+                        )
+                    }
+                }
             }
 
             HorizontalDivider(color = colors.border)
@@ -426,7 +463,7 @@ fun AppearanceSettingsScreen(
                     AppThemePalette.entries.forEach { pal ->
                         val selected = prefs.palette == pal
                         val swatch = when (pal) {
-                            AppThemePalette.TERRACOTTA -> Color(0xFFE04420)
+                            AppThemePalette.TERRACOTTA -> if (prefs.appearance == AppAppearance.GOLD) Color(0xFFB68328) else Color(0xFFE04420)
                             AppThemePalette.COBALT -> Color(0xFF255BE3)
                             AppThemePalette.SAGE -> Color(0xFF167953)
                             AppThemePalette.DYNAMIC -> colors.accent
@@ -552,11 +589,15 @@ fun LanguageSettingsScreen(
 @Composable
 fun DefaultQualitySettingsScreen(
     defaultConfig: CompressionConfig,
+    savedPresets: List<SavedUserPreset>,
     onBack: () -> Unit,
-    onUpdateDefaultConfig: (CompressionConfig) -> Unit
+    onUpdateDefaultConfig: (CompressionConfig) -> Unit,
+    onSaveProfile: (String) -> Unit,
+    onDeleteProfile: (String) -> Unit
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
+    var showCreateProfileDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -574,6 +615,66 @@ fun DefaultQualitySettingsScreen(
                 .padding(MinabSpace.Lg),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            // Saved Profiles Manager (Requirement #18)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = strings.profilesSectionTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.inkSecondary
+                    )
+                    TextButton(onClick = { showCreateProfileDialog = true }) {
+                        Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.createProfileBtn, style = MaterialTheme.typography.labelMedium, color = colors.accent)
+                    }
+                }
+
+                if (savedPresets.isEmpty()) {
+                    Text(
+                        text = strings.presetNameHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkMuted
+                    )
+                } else {
+                    savedPresets.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Control),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(MinabRadius.Control))
+                                .clickable { onUpdateDefaultConfig(preset.config) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(preset.name, style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                                    Text(
+                                        text = ltrIsolate("${preset.config.codec.label} · ${strings.resLabel[preset.config.resolution] ?: ""} · RF ${preset.config.rf} · ${strings.audioLabelMap[preset.config.audioMode] ?: ""}"),
+                                        style = MinabMono.bodySmall,
+                                        color = colors.inkSecondary
+                                    )
+                                }
+                                IconButton(onClick = { onDeleteProfile(preset.id) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colors.danger, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colors.border)
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.engineSection, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                 EditorialSegmentedControl(
@@ -658,7 +759,7 @@ fun DefaultQualitySettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.codecLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                 EditorialSegmentedControl(
-                    options = VideoCodec.entries.map { SegmentOption(it, it.label) },
+                    options = VideoCodec.entries.map { SegmentOption(it, if (it == VideoCodec.H265) "HEVC" else it.label) },
                     selected = defaultConfig.codec,
                     onSelect = { onUpdateDefaultConfig(defaultConfig.copy(codec = it)) },
                     height = 38.dp
@@ -671,7 +772,8 @@ fun DefaultQualitySettingsScreen(
                     options = OutputContainer.entries.map { SegmentOption(it, it.label) },
                     selected = defaultConfig.container,
                     onSelect = { onUpdateDefaultConfig(defaultConfig.copy(container = it)) },
-                    height = 38.dp
+                    height = 38.dp,
+                    compact = true
                 )
             }
 
@@ -710,6 +812,20 @@ fun DefaultQualitySettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Text(strings.subtitleDefaultLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = defaultConfig.subtitleMode != SubtitleMode.NONE,
+                    onCheckedChange = { keep ->
+                        onUpdateDefaultConfig(defaultConfig.copy(subtitleMode = if (keep) SubtitleMode.COPY else SubtitleMode.NONE))
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(strings.autoCropLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink, modifier = Modifier.weight(1f))
                 Switch(
                     checked = defaultConfig.autoCrop,
@@ -730,14 +846,50 @@ fun DefaultQualitySettingsScreen(
             }
         }
     }
+
+    if (showCreateProfileDialog) {
+        var profileName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreateProfileDialog = false },
+            containerColor = colors.surface,
+            title = { Text(strings.createProfileBtn, color = colors.ink) },
+            text = {
+                OutlinedTextField(
+                    value = profileName,
+                    onValueChange = { profileName = it.take(30) },
+                    placeholder = { Text(strings.presetNameHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = profileName.isNotBlank(),
+                    onClick = {
+                        onSaveProfile(profileName.trim())
+                        showCreateProfileDialog = false
+                    }
+                ) {
+                    Text(strings.savePresetBtn, color = colors.accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateProfileDialog = false }) {
+                    Text(strings.close, color = colors.ink)
+                }
+            }
+        )
+    }
 }
 
 @Composable
 fun AboutSettingsScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onCheckForUpdates: () -> Unit
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
+    val uriHandler = LocalUriHandler.current
 
     Column(
         modifier = Modifier
@@ -756,41 +908,240 @@ fun AboutSettingsScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Full Golden Bird Logo + "Minab video compressor" Wordmark
-            Image(
-                painter = painterResource(id = R.drawable.ic_minab_logo_full),
-                contentDescription = strings.appName,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(164.dp)
-            )
-
-            // Version written ONLY inside About (Requirement #3)
+            // Hero row: Logo alongside Memorial Dedication (Requirement #1)
             Surface(
-                shape = RoundedCornerShape(MinabRadius.Control),
-                color = colors.surfaceSubtle,
-                border = BorderStroke(1.dp, colors.border)
+                shape = RoundedCornerShape(MinabRadius.Card),
+                color = colors.surface,
+                border = BorderStroke(1.dp, Color(0xFFD2B46C).copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = ltrIsolate("${strings.versionLabel}: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${strings.gplBadge}"),
-                    style = MinabMono.label,
-                    color = colors.ink,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_minab_logo_full),
+                        contentDescription = strings.appName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(92.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = ltrIsolate(strings.appName),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.ink
+                        )
+                        Text(
+                            text = strings.memorialText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = Color(0xFF9C7222)
+                        )
+                    }
+                }
+            }
+
+            // Version pill & Check for Updates CTA
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Control),
+                    color = colors.surfaceSubtle,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(strings.versionLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                        Text(
+                            text = ltrIsolate("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"),
+                            style = MinabMono.label,
+                            color = colors.ink
+                        )
+                    }
+                }
+
+                EditorialPrimaryButton(
+                    text = strings.checkUpdatesTitle,
+                    icon = Icons.Rounded.SystemUpdate,
+                    onClick = onCheckForUpdates,
+                    modifier = Modifier.weight(1.3f),
+                    height = 48.dp
                 )
             }
 
             HorizontalDivider(color = colors.border)
 
+            // Engines & License Details
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 strings.aboutLines.forEach { line ->
                     Text(
                         text = "• $line",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.inkSecondary
+                    )
+                }
+            }
+
+            HorizontalDivider(color = colors.border)
+
+            // Offline Privacy Guarantee Card
+            Surface(
+                shape = RoundedCornerShape(MinabRadius.Card),
+                color = colors.surfaceSubtle,
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(strings.privacyNoteTitle, style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                    Text(strings.privacyNoteBody, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                }
+            }
+
+            EditorialSecondaryButton(
+                text = strings.openGithubBtn,
+                onClick = {
+                    runCatching { uriHandler.openUri("https://github.com/meiyou313/Minab-Video-Compressor") }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                height = 46.dp
+            )
+        }
+    }
+}
+
+@Composable
+fun UpdateCheckDialog(
+    updateState: MainViewModel.UpdateUiState,
+    onDismiss: () -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val colors = LocalMinabColors.current
+    val strings = LocalAppStrings.current
+
+    when (updateState) {
+        MainViewModel.UpdateUiState.Idle -> Unit
+        MainViewModel.UpdateUiState.Checking -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                containerColor = colors.surface,
+                title = { Text(strings.checkUpdatesTitle, color = colors.ink) },
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(26.dp))
+                        Text(strings.checkingUpdatesMsg, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary)
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = onDismiss) { Text(strings.close) } }
+            )
+        }
+        is MainViewModel.UpdateUiState.Result -> {
+            when (val res = updateState.result) {
+                is UpdateCheckResult.Error -> {
+                    AlertDialog(
+                        onDismissRequest = onDismiss,
+                        containerColor = colors.surface,
+                        title = { Text(strings.checkUpdatesTitle, color = colors.danger) },
+                        text = {
+                            Text(
+                                text = "${strings.updateCheckFailedMsg}\n\n${res.message}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.inkSecondary
+                            )
+                        },
+                        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close, color = colors.ink) } }
+                    )
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    AlertDialog(
+                        onDismissRequest = onDismiss,
+                        containerColor = colors.surface,
+                        title = { Text(strings.upToDateTitle, color = colors.success) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = strings.upToDateBody(res.currentVersion),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.ink
+                                )
+                                if (res.changelog.isNotBlank()) {
+                                    Text(strings.whatsNewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 180.dp)
+                                            .clip(RoundedCornerShape(MinabRadius.Control))
+                                            .background(colors.surfaceSubtle)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(10.dp)
+                                    ) {
+                                        Text(res.changelog, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.doneBtn, color = colors.accent) } }
+                    )
+                }
+                is UpdateCheckResult.UpdateAvailable -> {
+                    AlertDialog(
+                        onDismissRequest = onDismiss,
+                        containerColor = colors.surface,
+                        title = { Text(strings.updateAvailableTitle(res.latestVersion), color = colors.accent) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = ltrIsolate("v${res.currentVersion} → v${res.latestVersion}"),
+                                    style = MinabMono.metric,
+                                    color = colors.ink
+                                )
+                                if (res.changelog.isNotBlank()) {
+                                    Text(strings.whatsNewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 220.dp)
+                                            .clip(RoundedCornerShape(MinabRadius.Control))
+                                            .background(colors.surfaceSubtle)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(10.dp)
+                                    ) {
+                                        Text(res.changelog, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                onDismiss()
+                                onOpenUrl(res.downloadUrl)
+                            }) {
+                                Text(strings.updateDownloadBtn, color = colors.accent, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = onDismiss) { Text(strings.close, color = colors.ink) }
+                        }
                     )
                 }
             }

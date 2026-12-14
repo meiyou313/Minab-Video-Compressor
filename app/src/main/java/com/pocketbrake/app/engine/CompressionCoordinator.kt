@@ -163,7 +163,7 @@ object CompressionCoordinator {
                 } else {
                     for ((index, video) in videos.withIndex()) {
                         activeVideoName = video.displayName
-                        val needsSoftware = HandBrakeCommandBuilder.requiresSoftwareEngine(config)
+                        val needsSoftware = HandBrakeCommandBuilder.requiresSoftwareEngine(config, video)
                         var currentEngine = if (needsSoftware) CompressionEngine.SOFTWARE_FFMPEG else config.engine
                         var fallbackTriggered = false
 

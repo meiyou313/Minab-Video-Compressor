@@ -603,7 +603,8 @@ fun <T> EditorialSegmentedControl(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     useAccentFill: Boolean = true,
-    height: Dp = 42.dp
+    height: Dp = 42.dp,
+    compact: Boolean = false
 ) {
     if (options.isEmpty()) return
     val colors = LocalMinabColors.current
@@ -678,8 +679,8 @@ fun <T> EditorialSegmentedControl(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(horizontal = 6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp),
+                        modifier = Modifier.padding(horizontal = if (compact) 2.dp else 6.dp)
                     ) {
                         if (opt.icon != null) {
                             Icon(
@@ -692,11 +693,13 @@ fun <T> EditorialSegmentedControl(
                         Text(
                             text = opt.label,
                             style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = if (compact) 11.sp else 12.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = contentColor,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            overflow = TextOverflow.Clip
                         )
                     }
                 }

@@ -61,6 +61,7 @@ import com.pocketbrake.app.ui.screens.ProcessingScreen
 import com.pocketbrake.app.ui.screens.ResultScreen
 import com.pocketbrake.app.ui.screens.SettingsScreen
 import com.pocketbrake.app.ui.screens.StudioScreen
+import com.pocketbrake.app.ui.screens.UpdateCheckDialog
 import com.pocketbrake.app.ui.theme.MinabMotion
 import com.pocketbrake.app.ui.theme.MinabTheme
 
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
             val comparisonFrames by viewModel.comparisonFrames.collectAsStateWithLifecycle()
             val comparisonFraction by viewModel.comparisonFraction.collectAsStateWithLifecycle()
             val bugLogs by viewModel.bugLogs.collectAsStateWithLifecycle()
+            val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
 
@@ -97,7 +99,7 @@ class MainActivity : ComponentActivity() {
             val isDark = when (prefs.appearance) {
                 AppAppearance.SYSTEM -> systemDark
                 AppAppearance.DARK, AppAppearance.AMOLED -> true
-                AppAppearance.LIGHT -> false
+                AppAppearance.LIGHT, AppAppearance.GOLD -> false
             }
 
             val view = LocalView.current
@@ -331,6 +333,7 @@ class MainActivity : ComponentActivity() {
                                         onOpenAppearance = { viewModel.navigateTo(AppRoute.SETTINGS_APPEARANCE) },
                                         onOpenLanguage = { viewModel.navigateTo(AppRoute.SETTINGS_LANGUAGE) },
                                         onOpenDefaultQuality = { viewModel.navigateTo(AppRoute.SETTINGS_DEFAULT_QUALITY) },
+                                        onCheckForUpdates = { viewModel.checkForUpdates() },
                                         onOpenBugLogs = { viewModel.openBugLogs() },
                                         onOpenAbout = { viewModel.navigateTo(AppRoute.SETTINGS_ABOUT) },
                                         onSetKeepScreenOn = { viewModel.setKeepScreenOn(it) },
@@ -360,14 +363,18 @@ class MainActivity : ComponentActivity() {
                                 AppRoute.SETTINGS_DEFAULT_QUALITY -> {
                                     DefaultQualitySettingsScreen(
                                         defaultConfig = prefs.defaultConfig,
+                                        savedPresets = prefs.savedPresets,
                                         onBack = { viewModel.navigateTo(AppRoute.SETTINGS) },
-                                        onUpdateDefaultConfig = { viewModel.updateDefaultConfig(it) }
+                                        onUpdateDefaultConfig = { viewModel.updateDefaultConfig(it) },
+                                        onSaveProfile = { name -> viewModel.saveUserPreset(name, prefs.defaultConfig) },
+                                        onDeleteProfile = { id -> viewModel.deleteUserPreset(id) }
                                     )
                                 }
 
                                 AppRoute.SETTINGS_ABOUT -> {
                                     AboutSettingsScreen(
-                                        onBack = { viewModel.navigateTo(AppRoute.SETTINGS) }
+                                        onBack = { viewModel.navigateTo(AppRoute.SETTINGS) },
+                                        onCheckForUpdates = { viewModel.checkForUpdates() }
                                     )
                                 }
 
@@ -383,6 +390,16 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+
+                        UpdateCheckDialog(
+                            updateState = updateState,
+                            onDismiss = { viewModel.dismissUpdateDialog() },
+                            onOpenUrl = { url ->
+                                runCatching {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            }
+                        )
                     }
                 }
             }

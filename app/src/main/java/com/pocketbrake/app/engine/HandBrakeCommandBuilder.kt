@@ -892,7 +892,7 @@ object HandBrakeCommandBuilder {
     }
 
     fun formatDisplayCommand(video: VideoInfo, config: CompressionConfig): String {
-        val usesSw = requiresSoftwareEngine(config)
+        val usesSw = requiresSoftwareEngine(config, video)
         return if (!usesSw && config.engine == CompressionEngine.HARDWARE_MEDIACODEC && config.container == OutputContainer.MP4) {
             val est = estimate(video, config)
             val mime = when (config.codec) {
@@ -913,7 +913,9 @@ object HandBrakeCommandBuilder {
         }
     }
 
-    fun requiresSoftwareEngine(config: CompressionConfig): Boolean {
+    fun requiresSoftwareEngine(config: CompressionConfig, video: VideoInfo? = null): Boolean {
+        val hasSubtitleBurnOrCopy = config.subtitleMode == SubtitleMode.BURN_SRT ||
+            (config.subtitleMode == SubtitleMode.COPY && (video?.subtitleTrackCount ?: 0) > 0)
         return config.container != OutputContainer.MP4 ||
             config.outputMode != OutputMode.COMPRESS_VIDEO ||
             config.allowUpscale ||
@@ -939,7 +941,7 @@ object HandBrakeCommandBuilder {
             config.audioNormalize ||
             config.audioSampleRate != AudioSampleRate.AUTO ||
             config.audioTrackIndex > 0 ||
-            config.subtitleMode != SubtitleMode.NONE ||
+            hasSubtitleBurnOrCopy ||
             !config.keepChapters ||
             config.stripMetadata ||
             config.watermarkText.isNotBlank() ||

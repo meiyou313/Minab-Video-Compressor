@@ -1,5 +1,8 @@
 package com.pocketbrake.app.ui.screens
 
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -17,16 +21,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BookmarkAdd
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Preview
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,6 +51,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,12 +61,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
@@ -62,6 +81,7 @@ import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.AudioSampleRate
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
+import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderProfile
@@ -77,10 +97,15 @@ import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.model.VideoRotation
 import com.pocketbrake.app.model.WatermarkPosition
+import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
 import com.pocketbrake.app.ui.components.SegmentOption
 import com.pocketbrake.app.ui.components.TactileChip
+import com.pocketbrake.app.ui.components.formatClockMs
+import com.pocketbrake.app.ui.components.formatEtaDuration
+import com.pocketbrake.app.ui.components.formatMb
+import com.pocketbrake.app.ui.components.formatPercentDelta
 import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalMinabColors
@@ -88,6 +113,8 @@ import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.MinabSpace
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -95,60 +122,76 @@ fun StudioProSheetContent(
     primaryVideo: VideoInfo,
     videoCount: Int,
     config: CompressionConfig,
+    initialSnapshot: CompressionConfig,
     savedPresets: List<SavedUserPreset>,
-    targetVideoBitrateKbps: Int,
+    estimate: CompressionEstimate,
     onUpdateConfig: (CompressionConfig) -> Unit,
     onSelectPreset: (CompressionPreset) -> Unit,
     onReset: () -> Unit,
+    onDiscardAndClose: () -> Unit,
+    onApplyAndClose: () -> Unit,
     onSaveCustomPreset: (String) -> Unit,
     onDeleteCustomPreset: (String) -> Unit,
     onPickSrtFile: () -> Unit,
     onPickWatermarkImage: () -> Unit,
     onRun5sTest: () -> Unit,
-    onClose: () -> Unit
+    onCompressNow: () -> Unit
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
     var activeTab by remember { mutableIntStateOf(0) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+    var previewSpeedPlayer by remember { mutableStateOf(false) }
 
+    val hasChanges = config != initialSnapshot
     val isHw = config.engine == CompressionEngine.HARDWARE_MEDIACODEC &&
-        !HandBrakeCommandBuilder.requiresSoftwareEngine(config)
+        !HandBrakeCommandBuilder.requiresSoftwareEngine(config, primaryVideo)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
     ) {
-        // Sticky Header
+        // Req #11: Clean Top Bar with Back / Save / single-line Reset
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = MinabSpace.Lg, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = strings.advancedSheetTitle,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = colors.ink
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                IconButton(onClick = {
+                    previewSpeedPlayer = false
+                    if (hasChanges) showDiscardDialog = true else onApplyAndClose()
+                }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = colors.ink)
+                }
+                Text(
+                    text = strings.advancedSheetTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { showSavePresetDialog = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.BookmarkAdd,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(strings.savePresetBtn, style = MaterialTheme.typography.labelMedium, color = colors.accent)
+                IconButton(onClick = { showSavePresetDialog = true }) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = strings.savePresetBtn, tint = colors.accent, modifier = Modifier.size(20.dp))
                 }
                 TextButton(onClick = onReset) {
-                    Text(strings.resetDefaultsBtn, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                }
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = colors.inkSecondary)
+                    Text(
+                        text = strings.resetDefaultsBtn,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -171,6 +214,7 @@ fun StudioProSheetContent(
 
         Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
@@ -183,29 +227,15 @@ fun StudioProSheetContent(
                         Text(strings.engineSection, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         EditorialSegmentedControl(
                             options = listOf(
-                                SegmentOption(
-                                    CompressionEngine.SOFTWARE_FFMPEG,
-                                    strings.engineSoftware,
-                                    Icons.Rounded.AutoAwesome,
-                                    colors.accent
-                                ),
-                                SegmentOption(
-                                    CompressionEngine.HARDWARE_MEDIACODEC,
-                                    strings.engineHardware,
-                                    Icons.Rounded.Bolt,
-                                    colors.hardwareAccent
-                                )
+                                SegmentOption(CompressionEngine.SOFTWARE_FFMPEG, strings.engineSoftware, Icons.Rounded.AutoAwesome, colors.accent),
+                                SegmentOption(CompressionEngine.HARDWARE_MEDIACODEC, strings.engineHardware, Icons.Rounded.Bolt, colors.hardwareAccent)
                             ),
                             selected = config.engine,
                             onSelect = { onUpdateConfig(config.copy(engine = it)) },
                             height = 40.dp
                         )
                         Text(
-                            text = if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC) {
-                                strings.engineHardwareHint
-                            } else {
-                                strings.engineSoftwareHint
-                            },
+                            text = if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC) strings.engineHardwareHint else strings.engineSoftwareHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.inkSecondary
                         )
@@ -232,9 +262,7 @@ fun StudioProSheetContent(
                         }
 
                         if (isTargetSize) {
-                            var targetText by remember(config.targetSizeMb) {
-                                mutableStateOf(config.targetSizeMb.toString())
-                            }
+                            var targetText by remember(config.targetSizeMb) { mutableStateOf(config.targetSizeMb.toString()) }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -265,16 +293,8 @@ fun StudioProSheetContent(
                                     )
                                 }
                             }
-                            Text(
-                                text = strings.targetBitrateHint(targetVideoBitrateKbps),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary
-                            )
-                            SheetSwitchRow(
-                                label = strings.twoPassLabel,
-                                checked = config.twoPass,
-                                onCheckedChange = { onUpdateConfig(config.copy(twoPass = it)) }
-                            )
+                            Text(strings.targetBitrateHint(estimate.targetVideoBitrateKbps), style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                            SheetSwitchRow(strings.twoPassLabel, config.twoPass) { onUpdateConfig(config.copy(twoPass = it)) }
                         }
                     }
 
@@ -286,43 +306,28 @@ fun StudioProSheetContent(
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 EncoderSpeed.entries.forEach { sp ->
-                                    TactileChip(
-                                        text = sp.label,
-                                        selected = config.speed == sp,
-                                        onClick = { onUpdateConfig(config.copy(speed = sp)) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    TactileChip(sp.label, config.speed == sp, { onUpdateConfig(config.copy(speed = sp)) }, Modifier.weight(1f))
                                 }
                             }
                         }
                     }
 
-                    // Encoder Tune (HandBrake)
+                    // Tune
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.tuneLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             EncoderTune.entries.forEach { tune ->
-                                TactileChip(
-                                    text = tune.label,
-                                    selected = config.tune == tune,
-                                    onClick = { onUpdateConfig(config.copy(tune = tune)) }
-                                )
+                                TactileChip(tune.label, config.tune == tune, { onUpdateConfig(config.copy(tune = tune)) })
                             }
                         }
                     }
 
-                    // Profile + Framerate + CFR + 10-bit
                     if (config.codec == VideoCodec.H264) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(strings.profileLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 EncoderProfile.entries.forEach { prof ->
-                                    TactileChip(
-                                        text = prof.label,
-                                        selected = config.encoderProfile == prof,
-                                        onClick = { onUpdateConfig(config.copy(encoderProfile = prof)) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    TactileChip(prof.label, config.encoderProfile == prof, { onUpdateConfig(config.copy(encoderProfile = prof)) }, Modifier.weight(1f))
                                 }
                             }
                         }
@@ -342,20 +347,12 @@ fun StudioProSheetContent(
                         }
                     }
 
-                    SheetSwitchRow(
-                        label = strings.cfrLabel,
-                        checked = config.framerateMode == FramerateMode.CFR,
-                        onCheckedChange = { cfr ->
-                            onUpdateConfig(config.copy(framerateMode = if (cfr) FramerateMode.CFR else FramerateMode.VFR))
-                        }
-                    )
+                    SheetSwitchRow(strings.cfrLabel, config.framerateMode == FramerateMode.CFR) { cfr ->
+                        onUpdateConfig(config.copy(framerateMode = if (cfr) FramerateMode.CFR else FramerateMode.VFR))
+                    }
 
                     if (config.codec == VideoCodec.H265 || config.codec == VideoCodec.AV1) {
-                        SheetSwitchRow(
-                            label = strings.tenBitLabel,
-                            checked = config.tenBitColor,
-                            onCheckedChange = { onUpdateConfig(config.copy(tenBitColor = it)) }
-                        )
+                        SheetSwitchRow(strings.tenBitLabel, config.tenBitColor) { onUpdateConfig(config.copy(tenBitColor = it)) }
                     }
 
                     if (savedPresets.isNotEmpty()) {
@@ -367,12 +364,7 @@ fun StudioProSheetContent(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(MinabRadius.Control))
                                     .clickable {
-                                        onUpdateConfig(
-                                            preset.config.copy(
-                                                trimStartMs = config.trimStartMs,
-                                                trimEndMs = config.trimEndMs
-                                            )
-                                        )
+                                        onUpdateConfig(preset.config.copy(trimStartMs = config.trimStartMs, trimEndMs = config.trimEndMs))
                                     }
                                     .padding(vertical = 6.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -416,9 +408,7 @@ fun StudioProSheetContent(
                                     text = HandBrakeCommandBuilder.formatDisplayCommand(primaryVideo, config),
                                     style = MinabMono.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                     color = colors.accent,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp)
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp)
                                 )
                             }
                         }
@@ -426,13 +416,11 @@ fun StudioProSheetContent(
                 }
 
                 1 -> {
-                    // --- TAB 2: EDIT & FILTERS ---
+                    // --- TAB 2: EDIT & FILTERS (with Custom Speed Slider + Live Speed Preview Player!) ---
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.outputModeLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutputMode.entries.filter {
-                                it != OutputMode.MERGE_VIDEOS || videoCount > 1
-                            }.forEach { mode ->
+                            OutputMode.entries.filter { it != OutputMode.MERGE_VIDEOS || videoCount > 1 }.forEach { mode ->
                                 TactileChip(
                                     text = strings.outputModeNames[mode] ?: mode.name,
                                     selected = config.outputMode == mode,
@@ -444,130 +432,184 @@ fun StudioProSheetContent(
 
                     HorizontalDivider(color = colors.border)
 
-                    // Aspect Ratio Crop & Auto-Crop
+                    // Playback Speed: Custom Slider (0.5x..4.0x step 0.05) + +/- 0.1x + Live Duration + Preview Player (Req #15)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val origClipMs = ((config.trimEndMs ?: primaryVideo.durationMs) - config.trimStartMs).coerceAtLeast(1000L)
+                        val newDurMs = (origClipMs / config.speedMultiplier.coerceIn(0.5f, 4f)).toLong()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(strings.speedMultLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                            Text(
+                                text = ltrIsolate("${String.format(Locale.US, "%.2f×", config.speedMultiplier)}  (${formatClockMs(origClipMs)} → ${formatClockMs(newDurMs)})"),
+                                style = MinabMono.label,
+                                color = colors.accent
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.surfaceSubtle,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val next = ((config.speedMultiplier - 0.1f) * 20f).roundToInt() / 20f
+                                        onUpdateConfig(config.copy(speedMultiplier = next.coerceIn(0.5f, 4f)))
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = null, tint = colors.ink, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Slider(
+                                value = config.speedMultiplier,
+                                valueRange = 0.5f..4.0f,
+                                onValueChange = { raw ->
+                                    val snapped = (raw * 20f).roundToInt() / 20f
+                                    onUpdateConfig(config.copy(speedMultiplier = snapped.coerceIn(0.5f, 4f)))
+                                },
+                                colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.surfaceSubtle,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val next = ((config.speedMultiplier + 0.1f) * 20f).roundToInt() / 20f
+                                        onUpdateConfig(config.copy(speedMultiplier = next.coerceIn(0.5f, 4f)))
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.ink, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0.5f, 1.0f, 1.1f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                                TactileChip(
+                                    text = ltrIsolate("${String.format(Locale.US, "%g", spd)}×"),
+                                    selected = abs(config.speedMultiplier - spd) < 0.03f,
+                                    onClick = { onUpdateConfig(config.copy(speedMultiplier = spd)) },
+                                    modifier = Modifier.weight(1f),
+                                    height = 32.dp
+                                )
+                            }
+                        }
+
+                        if (primaryVideo.uri != null) {
+                            EditorialSecondaryButton(
+                                text = if (previewSpeedPlayer) strings.stopPreviewBtn else "${strings.previewSpeedBtn} (${String.format(Locale.US, "%.2fx", config.speedMultiplier)})",
+                                icon = if (previewSpeedPlayer) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                textColor = colors.accent,
+                                borderColor = colors.accent.copy(alpha = 0.4f),
+                                containerColor = colors.accentSoft,
+                                onClick = { previewSpeedPlayer = !previewSpeedPlayer },
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 40.dp
+                            )
+
+                            AnimatedVisibility(visible = previewSpeedPlayer) {
+                                val context = LocalContext.current
+                                val speedExo = remember(primaryVideo.uri) {
+                                    ExoPlayer.Builder(context).build().apply {
+                                        setMediaItem(MediaItem.fromUri(primaryVideo.uri))
+                                        repeatMode = ExoPlayer.REPEAT_MODE_ONE
+                                        prepare()
+                                        playWhenReady = true
+                                    }
+                                }
+                                LaunchedEffect(speedExo, config.speedMultiplier) {
+                                    speedExo.setPlaybackSpeed(config.speedMultiplier.coerceIn(0.5f, 4f))
+                                }
+                                DisposableEffect(speedExo) { onDispose { speedExo.release() } }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(150.dp)
+                                        .clip(RoundedCornerShape(MinabRadius.Control))
+                                        .background(Color.Black)
+                                ) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            PlayerView(ctx).apply {
+                                                player = speedExo
+                                                useController = true
+                                                layoutParams = FrameLayout.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.border)
+
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.aspectCropLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AspectCropPreset.entries.forEach { aspect ->
-                                TactileChip(
-                                    text = ltrIsolate(aspect.label),
-                                    selected = config.aspectCrop == aspect,
-                                    onClick = { onUpdateConfig(config.copy(aspectCrop = aspect)) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                TactileChip(ltrIsolate(aspect.label), config.aspectCrop == aspect, { onUpdateConfig(config.copy(aspectCrop = aspect)) }, Modifier.weight(1f))
                             }
                         }
                     }
 
-                    SheetSwitchRow(
-                        label = strings.autoCropLabel,
-                        checked = config.autoCrop,
-                        onCheckedChange = { onUpdateConfig(config.copy(autoCrop = it)) }
-                    )
+                    SheetSwitchRow(strings.autoCropLabel, config.autoCrop) { onUpdateConfig(config.copy(autoCrop = it)) }
 
-                    // Rotate & Flip
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.rotateLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             VideoRotation.entries.forEach { rot ->
-                                TactileChip(
-                                    text = ltrIsolate("${rot.degrees}°"),
-                                    selected = config.rotation == rot,
-                                    onClick = { onUpdateConfig(config.copy(rotation = rot)) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                TactileChip(ltrIsolate("${rot.degrees}°"), config.rotation == rot, { onUpdateConfig(config.copy(rotation = rot)) }, Modifier.weight(1f))
                             }
                         }
                     }
 
-                    SheetSwitchRow(
-                        label = strings.flipLabel,
-                        checked = config.flipHorizontal,
-                        onCheckedChange = { onUpdateConfig(config.copy(flipHorizontal = it)) }
-                    )
+                    SheetSwitchRow(strings.flipLabel, config.flipHorizontal) { onUpdateConfig(config.copy(flipHorizontal = it)) }
 
-                    // Playback Speed
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(strings.speedMultLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                            Text(ltrIsolate(String.format(Locale.US, "%.2g×", config.speedMultiplier)), style = MinabMono.label, color = colors.accent)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(0.5f, 1.0f, 1.5f, 2.0f, 4.0f).forEach { spd ->
-                                TactileChip(
-                                    text = ltrIsolate(if (spd == 1.0f) "1×" else "${spd}×"),
-                                    selected = kotlin.math.abs(config.speedMultiplier - spd) < 0.05f,
-                                    onClick = { onUpdateConfig(config.copy(speedMultiplier = spd)) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = colors.border)
-
-                    // Denoise, Sharpen, Deinterlace
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.denoiseLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             DenoiseLevel.entries.forEach { dn ->
-                                TactileChip(
-                                    text = strings.denoiseNames[dn] ?: dn.name,
-                                    selected = config.denoise == dn,
-                                    onClick = { onUpdateConfig(config.copy(denoise = dn)) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                TactileChip(strings.denoiseNames[dn] ?: dn.name, config.denoise == dn, { onUpdateConfig(config.copy(denoise = dn)) }, Modifier.weight(1f))
                             }
                         }
                     }
 
-                    SheetSwitchRow(
-                        label = strings.sharpenLabel,
-                        checked = config.sharpen,
-                        onCheckedChange = { onUpdateConfig(config.copy(sharpen = it)) }
-                    )
-                    SheetSwitchRow(
-                        label = strings.deinterlaceLabel,
-                        checked = config.deinterlace,
-                        onCheckedChange = { onUpdateConfig(config.copy(deinterlace = it)) }
-                    )
-                    SheetSwitchRow(
-                        label = strings.grayscaleLabel,
-                        checked = config.grayscale,
-                        onCheckedChange = { onUpdateConfig(config.copy(grayscale = it)) }
-                    )
-                    SheetSwitchRow(
-                        label = strings.hdrToSdrLabel,
-                        checked = config.hdrToSdr,
-                        onCheckedChange = { onUpdateConfig(config.copy(hdrToSdr = it)) }
-                    )
+                    SheetSwitchRow(strings.sharpenLabel, config.sharpen) { onUpdateConfig(config.copy(sharpen = it)) }
+                    SheetSwitchRow(strings.deinterlaceLabel, config.deinterlace) { onUpdateConfig(config.copy(deinterlace = it)) }
+                    SheetSwitchRow(strings.grayscaleLabel, config.grayscale) { onUpdateConfig(config.copy(grayscale = it)) }
+                    SheetSwitchRow(strings.hdrToSdrLabel, config.hdrToSdr) { onUpdateConfig(config.copy(hdrToSdr = it)) }
 
-                    // Color Sliders: Brightness / Contrast / Saturation
-                    CompactFilterSlider(
-                        label = strings.brightnessLabel,
-                        valueText = String.format(Locale.US, "%+.2f", config.brightness),
-                        value = config.brightness,
-                        range = -0.35f..0.35f,
-                        onValueChange = { onUpdateConfig(config.copy(brightness = it)) }
-                    )
-                    CompactFilterSlider(
-                        label = strings.contrastLabel,
-                        valueText = String.format(Locale.US, "%.2f", config.contrast),
-                        value = config.contrast,
-                        range = 0.7f..1.4f,
-                        onValueChange = { onUpdateConfig(config.copy(contrast = it)) }
-                    )
-                    CompactFilterSlider(
-                        label = strings.saturationLabel,
-                        valueText = String.format(Locale.US, "%.2f", config.saturation),
-                        value = config.saturation,
-                        range = 0f..1.6f,
-                        onValueChange = { onUpdateConfig(config.copy(saturation = it)) }
-                    )
+                    CompactFilterSlider(strings.brightnessLabel, String.format(Locale.US, "%+.2f", config.brightness), config.brightness, -0.35f..0.35f) {
+                        onUpdateConfig(config.copy(brightness = it))
+                    }
+                    CompactFilterSlider(strings.contrastLabel, String.format(Locale.US, "%.2f", config.contrast), config.contrast, 0.7f..1.4f) {
+                        onUpdateConfig(config.copy(contrast = it))
+                    }
+                    CompactFilterSlider(strings.saturationLabel, String.format(Locale.US, "%.2f", config.saturation), config.saturation, 0f..1.6f) {
+                        onUpdateConfig(config.copy(saturation = it))
+                    }
 
                     HorizontalDivider(color = colors.border)
 
-                    // Watermark (Text or Image Logo)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(strings.watermarkLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         OutlinedTextField(
@@ -578,29 +620,15 @@ fun StudioProSheetContent(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TactileChip(
-                                text = strings.watermarkPickImage,
-                                selected = !config.watermarkImageUriString.isNullOrBlank(),
-                                onClick = onPickWatermarkImage,
-                                modifier = Modifier.weight(1f)
-                            )
+                            TactileChip(strings.watermarkPickImage, !config.watermarkImageUriString.isNullOrBlank(), onPickWatermarkImage, Modifier.weight(1f))
                             if (config.watermarkText.isNotBlank() || !config.watermarkImageUriString.isNullOrBlank()) {
-                                TactileChip(
-                                    text = strings.watermarkClear,
-                                    selected = false,
-                                    onClick = { onUpdateConfig(config.copy(watermarkText = "", watermarkImageUriString = null)) }
-                                )
+                                TactileChip(strings.watermarkClear, false, { onUpdateConfig(config.copy(watermarkText = "", watermarkImageUriString = null)) })
                             }
                         }
                         if (config.watermarkText.isNotBlank() || !config.watermarkImageUriString.isNullOrBlank()) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 WatermarkPosition.entries.forEach { pos ->
-                                    TactileChip(
-                                        text = pos.label,
-                                        selected = config.watermarkPosition == pos,
-                                        onClick = { onUpdateConfig(config.copy(watermarkPosition = pos)) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    TactileChip(pos.label, config.watermarkPosition == pos, { onUpdateConfig(config.copy(watermarkPosition = pos)) }, Modifier.weight(1f))
                                 }
                             }
                         }
@@ -608,27 +636,17 @@ fun StudioProSheetContent(
                 }
 
                 else -> {
-                    // --- TAB 3: AUDIO, SUBTITLES & PRIVACY OUTPUT ---
+                    // --- TAB 3: AUDIO, SUBTITLES & PRIVACY ---
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.audioLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(AudioMode.AAC_128, AudioMode.AAC_96, AudioMode.AAC_192).forEach { mode ->
-                                TactileChip(
-                                    text = ltrIsolate(strings.audioLabelMap[mode] ?: mode.name),
-                                    selected = config.audioMode == mode,
-                                    onClick = { onUpdateConfig(config.copy(audioMode = mode)) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                TactileChip(ltrIsolate(strings.audioLabelMap[mode] ?: mode.name), config.audioMode == mode, { onUpdateConfig(config.copy(audioMode = mode)) }, Modifier.weight(1f))
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(AudioMode.COPY, AudioMode.MUTE).forEach { mode ->
-                                TactileChip(
-                                    text = strings.audioLabelMap[mode] ?: mode.name,
-                                    selected = config.audioMode == mode,
-                                    onClick = { onUpdateConfig(config.copy(audioMode = mode)) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                TactileChip(strings.audioLabelMap[mode] ?: mode.name, config.audioMode == mode, { onUpdateConfig(config.copy(audioMode = mode)) }, Modifier.weight(1f))
                             }
                         }
                     }
@@ -637,12 +655,7 @@ fun StudioProSheetContent(
                         Text(strings.audioCodecLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AudioCodecChoice.entries.forEach { ac ->
-                                TactileChip(
-                                    text = ac.label,
-                                    selected = config.audioCodec == ac,
-                                    onClick = { onUpdateConfig(config.copy(audioCodec = ac)) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                TactileChip(ac.label, config.audioCodec == ac, { onUpdateConfig(config.copy(audioCodec = ac)) }, Modifier.weight(1f))
                             }
                         }
                     }
@@ -656,12 +669,7 @@ fun StudioProSheetContent(
                                     AudioSampleRate.HZ_44100 -> "44.1 kHz"
                                     AudioSampleRate.HZ_48000 -> "48 kHz"
                                 }
-                                TactileChip(
-                                    text = ltrIsolate(lbl),
-                                    selected = config.audioSampleRate == sr,
-                                    onClick = { onUpdateConfig(config.copy(audioSampleRate = sr)) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                TactileChip(ltrIsolate(lbl), config.audioSampleRate == sr, { onUpdateConfig(config.copy(audioSampleRate = sr)) }, Modifier.weight(1f))
                             }
                         }
                     }
@@ -671,67 +679,30 @@ fun StudioProSheetContent(
                             Text(strings.audioTrackLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 for (i in 0 until primaryVideo.audioTrackCount.coerceAtMost(4)) {
-                                    TactileChip(
-                                        text = ltrIsolate("#${i + 1}"),
-                                        selected = config.audioTrackIndex == i,
-                                        onClick = { onUpdateConfig(config.copy(audioTrackIndex = i)) },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    TactileChip(ltrIsolate("#${i + 1}"), config.audioTrackIndex == i, { onUpdateConfig(config.copy(audioTrackIndex = i)) }, Modifier.weight(1f))
                                 }
                             }
                         }
                     }
 
-                    SheetSwitchRow(
-                        label = strings.audioMonoLabel,
-                        checked = config.audioMono,
-                        onCheckedChange = { onUpdateConfig(config.copy(audioMono = it)) }
-                    )
-                    SheetSwitchRow(
-                        label = strings.audioNormalizeLabel,
-                        checked = config.audioNormalize,
-                        onCheckedChange = { onUpdateConfig(config.copy(audioNormalize = it)) }
-                    )
+                    SheetSwitchRow(strings.audioMonoLabel, config.audioMono) { onUpdateConfig(config.copy(audioMono = it)) }
+                    SheetSwitchRow(strings.audioNormalizeLabel, config.audioNormalize) { onUpdateConfig(config.copy(audioNormalize = it)) }
 
                     HorizontalDivider(color = colors.border)
 
-                    // Subtitles
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.subtitleLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TactileChip(
-                                text = strings.subtitleNone,
-                                selected = config.subtitleMode == SubtitleMode.NONE,
-                                onClick = { onUpdateConfig(config.copy(subtitleMode = SubtitleMode.NONE)) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TactileChip(
-                                text = strings.subtitleKeep,
-                                selected = config.subtitleMode == SubtitleMode.COPY,
-                                onClick = { onUpdateConfig(config.copy(subtitleMode = SubtitleMode.COPY)) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TactileChip(
-                                text = strings.subtitlePickSrt,
-                                selected = config.subtitleMode == SubtitleMode.BURN_SRT,
-                                onClick = onPickSrtFile,
-                                modifier = Modifier.weight(1f)
-                            )
+                            TactileChip(strings.subtitleKeep, config.subtitleMode == SubtitleMode.COPY, { onUpdateConfig(config.copy(subtitleMode = SubtitleMode.COPY)) }, Modifier.weight(1f))
+                            TactileChip(strings.subtitleNone, config.subtitleMode == SubtitleMode.NONE, { onUpdateConfig(config.copy(subtitleMode = SubtitleMode.NONE)) }, Modifier.weight(1f))
+                            TactileChip(strings.subtitlePickSrt, config.subtitleMode == SubtitleMode.BURN_SRT, onPickSrtFile, Modifier.weight(1f))
                         }
                     }
 
                     HorizontalDivider(color = colors.border)
 
-                    SheetSwitchRow(
-                        label = strings.keepChaptersLabel,
-                        checked = config.keepChapters,
-                        onCheckedChange = { onUpdateConfig(config.copy(keepChapters = it)) }
-                    )
-                    SheetSwitchRow(
-                        label = strings.stripMetadataLabel,
-                        checked = config.stripMetadata,
-                        onCheckedChange = { onUpdateConfig(config.copy(stripMetadata = it)) }
-                    )
+                    SheetSwitchRow(strings.keepChaptersLabel, config.keepChapters) { onUpdateConfig(config.copy(keepChapters = it)) }
+                    SheetSwitchRow(strings.stripMetadataLabel, config.stripMetadata) { onUpdateConfig(config.copy(stripMetadata = it)) }
                     SheetSwitchRow(
                         label = strings.fastStartLabel,
                         checked = config.fastStart && (config.container == OutputContainer.MP4 || config.container == OutputContainer.MOV),
@@ -740,9 +711,97 @@ fun StudioProSheetContent(
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
         }
+
+        // Req #14: Sticky Live Size Readout + Apply + Compress Bottom Bar inside Pro Sheet!
+        Surface(
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MinabSpace.Lg, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = ltrIsolate("${formatMb(estimate.effectiveSourceMb)} → ~${formatMb(estimate.estimatedOutputMb)}"),
+                        style = MinabMono.metric,
+                        color = colors.ink
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (estimate.savingsPercent > 0) {
+                            Surface(shape = RoundedCornerShape(MinabRadius.Micro), color = colors.success.copy(alpha = 0.14f)) {
+                                Text(
+                                    text = formatPercentDelta(estimate.savingsPercent),
+                                    style = MinabMono.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.success,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = ltrIsolate("~${formatEtaDuration(estimate.estimatedTimeSec)}"),
+                            style = MinabMono.bodySmall,
+                            color = colors.inkSecondary
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EditorialSecondaryButton(
+                        text = strings.applyChangesBtn,
+                        icon = Icons.Rounded.Check,
+                        onClick = {
+                            previewSpeedPlayer = false
+                            onApplyAndClose()
+                        },
+                        modifier = Modifier.weight(0.9f),
+                        height = 46.dp
+                    )
+                    EditorialPrimaryButton(
+                        text = strings.startCompression,
+                        icon = Icons.Rounded.PlayArrow,
+                        accentOverride = if (isHw) colors.hardwareAccent else colors.accent,
+                        onClick = {
+                            previewSpeedPlayer = false
+                            onCompressNow()
+                        },
+                        modifier = Modifier.weight(1.3f),
+                        height = 46.dp
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            containerColor = colors.surface,
+            title = { Text(strings.discardChangesTitle, color = colors.ink) },
+            text = { Text(strings.discardChangesBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDiscardDialog = false
+                    onApplyAndClose()
+                }) { Text(strings.applyChangesBtn, color = colors.accent, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showDiscardDialog = false
+                    onDiscardAndClose()
+                }) { Text(strings.discardChangesBtn, color = colors.danger) }
+            }
+        )
     }
 
     if (showSavePresetDialog) {
@@ -767,14 +826,10 @@ fun StudioProSheetContent(
                         onSaveCustomPreset(presetName.trim())
                         showSavePresetDialog = false
                     }
-                ) {
-                    Text(strings.savePresetBtn, color = colors.accent, fontWeight = FontWeight.Bold)
-                }
+                ) { Text(strings.savePresetBtn, color = colors.accent, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showSavePresetDialog = false }) {
-                    Text(strings.close, color = colors.ink)
-                }
+                TextButton(onClick = { showSavePresetDialog = false }) { Text(strings.close, color = colors.ink) }
             }
         )
     }
@@ -799,11 +854,7 @@ private fun SheetSwitchRow(
             color = if (enabled) colors.ink else colors.inkMuted,
             modifier = Modifier.weight(1f)
         )
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onCheckedChange
-        )
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -825,11 +876,7 @@ private fun CompactFilterSlider(
             value = value,
             valueRange = range,
             onValueChange = onValueChange,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.accent,
-                activeTrackColor = colors.accent,
-                inactiveTrackColor = colors.surfaceSubtle
-            )
+            colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent, inactiveTrackColor = colors.surfaceSubtle)
         )
     }
 }

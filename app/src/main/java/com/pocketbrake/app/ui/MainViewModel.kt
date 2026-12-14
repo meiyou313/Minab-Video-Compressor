@@ -6,9 +6,12 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pocketbrake.app.BuildConfig
 import com.pocketbrake.app.data.AppBugLogger
 import com.pocketbrake.app.data.BugLogEntry
 import com.pocketbrake.app.data.PreferencesAndHistoryRepository
+import com.pocketbrake.app.data.UpdateCheckResult
+import com.pocketbrake.app.data.UpdateChecker
 import com.pocketbrake.app.data.UserPreferencesState
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
@@ -353,6 +356,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateDefaultConfig(config: CompressionConfig) {
         viewModelScope.launch { prefsRepo.setDefaultConfig(config) }
+    }
+
+    sealed interface UpdateUiState {
+        data object Idle : UpdateUiState
+        data object Checking : UpdateUiState
+        data class Result(val result: UpdateCheckResult) : UpdateUiState
+    }
+
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    fun checkForUpdates() {
+        if (_updateState.value is UpdateUiState.Checking) return
+        _updateState.value = UpdateUiState.Checking
+        viewModelScope.launch {
+            val res = UpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+            _updateState.value = UpdateUiState.Result(res)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateState.value = UpdateUiState.Idle
     }
 
     fun saveUserPreset(name: String, config: CompressionConfig) {

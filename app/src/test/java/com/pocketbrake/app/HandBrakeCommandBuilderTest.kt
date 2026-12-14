@@ -1,5 +1,6 @@
 package com.pocketbrake.app.engine
 
+import com.pocketbrake.app.data.UpdateChecker
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
@@ -13,6 +14,7 @@ import com.pocketbrake.app.model.FramerateMode
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ResolutionTierState
+import com.pocketbrake.app.model.SubtitleMode
 import com.pocketbrake.app.model.TargetFramerate
 import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
@@ -308,5 +310,23 @@ class HandBrakeCommandBuilderTest {
         )
         assertTrue(gifArgs.contains("-loop"))
         assertTrue(gifArgs.joinToString(" ").contains("palettegen"))
+    }
+
+    @Test
+    fun defaultConfigPreservesOriginalSubtitlesAndDoesNotForceSwWithoutSubtitleStream() {
+        val cfg = CompressionConfig()
+        assertEquals(SubtitleMode.COPY, cfg.subtitleMode)
+        val noSubVideo = sample4k().copy(subtitleTrackCount = 0)
+        val withSubVideo = sample4k().copy(subtitleTrackCount = 1)
+        assertFalse(HandBrakeCommandBuilder.requiresSoftwareEngine(cfg, noSubVideo))
+        assertTrue(HandBrakeCommandBuilder.requiresSoftwareEngine(cfg, withSubVideo))
+    }
+
+    @Test
+    fun updateCheckerComparesSemverTagsAccurately() {
+        assertTrue(UpdateChecker.isRemoteVersionNewer("v0.2.1", "0.2.0"))
+        assertTrue(UpdateChecker.isRemoteVersionNewer("v1.0.0", "0.9.9"))
+        assertFalse(UpdateChecker.isRemoteVersionNewer("v0.2.0", "0.2.0"))
+        assertFalse(UpdateChecker.isRemoteVersionNewer("v0.1.9", "0.2.0"))
     }
 }

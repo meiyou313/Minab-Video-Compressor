@@ -168,10 +168,11 @@ enum class AppThemePalette(val id: String) {
 }
 
 enum class AppAppearance(val id: String) {
-    SYSTEM("system"),
-    DARK("dark"),
     LIGHT("light"),
-    AMOLED("amoled")
+    DARK("dark"),
+    GOLD("gold"),
+    AMOLED("amoled"),
+    SYSTEM("system")
 }
 
 enum class AppLanguage(val code: String) {
@@ -260,7 +261,7 @@ data class CompressionConfig(
     val audioNormalize: Boolean = false,
     val audioSampleRate: AudioSampleRate = AudioSampleRate.AUTO,
     val audioTrackIndex: Int = 0,
-    val subtitleMode: SubtitleMode = SubtitleMode.NONE,
+    val subtitleMode: SubtitleMode = SubtitleMode.COPY,
     val externalSrtUriString: String? = null,
     val keepChapters: Boolean = true,
     val stripMetadata: Boolean = false,

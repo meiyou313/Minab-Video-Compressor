@@ -181,21 +181,12 @@ fun HomeScreen(
                             color = colors.inkSecondary
                         )
                     } else {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        MinabBrandMark(containerSize = 64.dp)
-                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = strings.dropZoneTitle,
                             style = MaterialTheme.typography.headlineMedium,
                             color = colors.ink
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = strings.dropZoneSub,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.inkSecondary
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
             }
