@@ -1,6 +1,7 @@
 package com.pocketbrake.app.engine
 
 import com.pocketbrake.app.data.UpdateChecker
+import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
@@ -20,6 +21,9 @@ import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.model.VideoRotation
+import com.pocketbrake.app.ui.i18n.AppStrings
+import com.pocketbrake.app.ui.i18n.AppUiExtras
+import com.pocketbrake.app.ui.i18n.stringsFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -365,5 +369,32 @@ class HandBrakeCommandBuilderTest {
             CompressionConfig(outputMode = OutputMode.EXTRACT_AUDIO_MP3, audioMode = AudioMode.AAC_96)
         )
         assertTrue(extractMp3.contains("256k"))
+    }
+
+    @Test
+    fun appStringsStaysBelowDex255ParameterLimitAndLoadsAllLanguages() {
+        for (ctor in AppStrings::class.java.declaredConstructors) {
+            assertTrue(
+                "AppStrings constructor exceeded DEX safe param ceiling: ${ctor.parameterCount}",
+                ctor.parameterCount <= 245
+            )
+        }
+        for (method in AppStrings::class.java.declaredMethods) {
+            assertTrue(
+                "AppStrings method ${method.name} exceeded DEX safe param ceiling: ${method.parameterCount}",
+                method.parameterCount <= 245
+            )
+        }
+        for (ctor in AppUiExtras::class.java.declaredConstructors) {
+            assertTrue(
+                "AppUiExtras constructor exceeded DEX safe param ceiling: ${ctor.parameterCount}",
+                ctor.parameterCount <= 245
+            )
+        }
+        for (lang in AppLanguage.entries) {
+            val s = stringsFor(lang)
+            assertTrue("Missing appName for $lang", s.appName.isNotBlank())
+            assertTrue("Missing navHome for $lang", s.navHome.isNotBlank())
+        }
     }
 }

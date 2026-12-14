@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val multiGalleryPicker = rememberLauncherForActivityResult(
-                ActivityResultContracts.PickMultipleVisualMedia()
+                ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
             ) { uris ->
                 if (uris.isNotEmpty()) {
                     viewModel.loadPickedVideos(uris)

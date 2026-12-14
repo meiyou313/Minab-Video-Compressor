@@ -53,7 +53,7 @@ private fun localizedCopy(
     presetBalanced: String,
     presetHq: String,
     presetCustom: String
-): AppStrings = EnglishStrings.copy(
+): AppStrings = EnglishStrings.copyLocalized(
     tagline = tagline,
     dropZoneTitle = dropZoneTitle,
     pickVideoBtn = pickVideoBtn,

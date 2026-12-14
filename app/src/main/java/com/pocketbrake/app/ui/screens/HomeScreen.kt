@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,7 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,11 +79,6 @@ import com.pocketbrake.app.ui.theme.MinabSpace
 import com.pocketbrake.app.ui.theme.rememberReducedMotion
 import com.pocketbrake.app.ui.theme.staggeredEntrance
 
-private enum class HomeBottomTab {
-    HOME,
-    OUTPUT_FILES
-}
-
 @Composable
 fun HomeScreen(
     totalBytesSaved: Long,
@@ -102,7 +96,7 @@ fun HomeScreen(
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
     val reducedMotion = rememberReducedMotion()
-    var activeTab by rememberSaveable { mutableStateOf(HomeBottomTab.HOME) }
+    var activeTabIndex by rememberSaveable { mutableIntStateOf(0) }
 
     Column(
         modifier = Modifier
@@ -209,8 +203,8 @@ fun HomeScreen(
 
         // Active Tab Body
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (activeTab) {
-                HomeBottomTab.HOME -> {
+            when (activeTabIndex) {
+                0 -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -288,14 +282,15 @@ fun HomeScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(IntrinsicSize.Min),
+                                    .height(46.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .fillMaxHeight()
                                         .clickable(onClick = onPickBatchGallery)
-                                        .padding(horizontal = 10.dp, vertical = 13.dp),
+                                        .padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
@@ -317,16 +312,15 @@ fun HomeScreen(
 
                                 VerticalDivider(
                                     color = colors.border,
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .padding(vertical = 8.dp)
+                                    modifier = Modifier.height(24.dp)
                                 )
 
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .fillMaxHeight()
                                         .clickable(onClick = onPickBatchFiles)
-                                        .padding(horizontal = 10.dp, vertical = 13.dp),
+                                        .padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
@@ -350,7 +344,7 @@ fun HomeScreen(
                     }
                 }
 
-                HomeBottomTab.OUTPUT_FILES -> {
+                else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = MinabSpace.Sm, bottom = MinabSpace.Lg)
@@ -454,16 +448,16 @@ fun HomeScreen(
                 HomeNavTabItem(
                     label = strings.navHome,
                     icon = Icons.Rounded.Home,
-                    selected = activeTab == HomeBottomTab.HOME,
-                    onClick = { activeTab = HomeBottomTab.HOME },
+                    selected = activeTabIndex == 0,
+                    onClick = { activeTabIndex = 0 },
                     modifier = Modifier.weight(1f)
                 )
                 HomeNavTabItem(
                     label = strings.navOutputFiles,
                     icon = Icons.Rounded.FolderCopy,
-                    selected = activeTab == HomeBottomTab.OUTPUT_FILES,
+                    selected = activeTabIndex == 1,
                     badgeCount = recentRecords.size,
-                    onClick = { activeTab = HomeBottomTab.OUTPUT_FILES },
+                    onClick = { activeTabIndex = 1 },
                     modifier = Modifier.weight(1f)
                 )
             }
