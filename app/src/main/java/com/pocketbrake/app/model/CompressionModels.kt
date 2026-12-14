@@ -206,7 +206,9 @@ data class VideoInfo(
     val thumbnail: Bitmap? = null,
     val filmstripFrames: List<Bitmap> = emptyList(),
     val audioTrackCount: Int = 1,
-    val subtitleTrackCount: Int = 0
+    val subtitleTrackCount: Int = 0,
+    val audioBitrateKbps: Int = 128,
+    val audioCodec: String = ""
 ) {
     val sizeMb: Float get() = sizeBytes / (1024f * 1024f)
     val durationSec: Float get() = (durationMs / 1000f).coerceAtLeast(1f)
@@ -309,6 +311,7 @@ data class CompressionProgress(
     val speedMultiplier: Float = 0f,
     val elapsedSeconds: Int = 0,
     val targetResolutionLabel: String = "",
+    val sourceResolutionBadge: String = "",
     val outputContainerLabel: String = "MP4",
     val phaseLabel: String = "",
     val outputMode: OutputMode = OutputMode.COMPRESS_VIDEO

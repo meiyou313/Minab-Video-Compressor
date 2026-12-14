@@ -131,7 +131,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val multiVideoPicker = rememberLauncherForActivityResult(
+            val multiGalleryPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.PickMultipleVisualMedia()
+            ) { uris ->
+                if (uris.isNotEmpty()) {
+                    viewModel.loadPickedVideos(uris)
+                }
+            }
+
+            val multiFilesPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenMultipleDocuments()
             ) { uris ->
                 if (uris.isNotEmpty()) {
@@ -236,8 +244,13 @@ class MainActivity : ComponentActivity() {
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                             )
                                         },
-                                        onPickBatchVideos = {
-                                            multiVideoPicker.launch(arrayOf("video/*"))
+                                        onPickBatchGallery = {
+                                            multiGalleryPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                            )
+                                        },
+                                        onPickBatchFiles = {
+                                            multiFilesPicker.launch(arrayOf("video/*"))
                                         },
                                         onResumeProcessingView = {
                                             viewModel.navigateTo(AppRoute.PROCESSING)

@@ -112,6 +112,7 @@ object CompressionCoordinator {
                         sourceMb = totalSourceMb,
                         estimatedOutputMb = est.estimatedOutputMb,
                         targetResolutionLabel = resLabel,
+                        sourceResolutionBadge = primary.resolutionBadge,
                         outputContainerLabel = config.container.label,
                         outputMode = OutputMode.MERGE_VIDEOS
                     )
@@ -197,6 +198,7 @@ object CompressionCoordinator {
                             sourceMb = est.effectiveSourceMb,
                             estimatedOutputMb = est.estimatedOutputMb,
                             targetResolutionLabel = resLabel,
+                            sourceResolutionBadge = video.resolutionBadge,
                             outputContainerLabel = ext.uppercase(),
                             outputMode = effectiveConfig.outputMode
                         )

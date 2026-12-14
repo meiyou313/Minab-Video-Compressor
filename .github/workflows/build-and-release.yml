@@ -76,7 +76,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.2.1"
+            VERSION_TAG="v0.2.2"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -104,8 +104,9 @@ jobs:
             release_assets/SHA256SUMS.txt
           body: |
             ### What's New in ${{ github.ref_name }}
-            - Added Minab School memorial dedication and GitHub Update Checker with changelog in About & Settings
-            - Added soft champagne Gold theme mode alongside Light/Dark and set English as default language
-            - Refined Prepare Studio layout: crisp presets/WebM pills, bitrate direction hints, compact Before/After cards, inline audio quality & target MB controls, and standout Pro Tools card
-            - Added Back/Discard guard, sticky live estimate bar, and real-time ExoPlayer playback speed preview in Pro Studio
-            - Preserved source subtitles by default, surfaced Saved Profiles, and verified shared release signing for seamless upgrades
+            - Added Home and Output Files bottom tabs with circular gallery picker and dual Gallery/File Manager batch selection
+            - Moved Presets to top bar menu, added Target Size above compact green-outlined Optimal resolutions, inline Speed toggle, and clean Before/After summary
+            - Locked Pro Studio sheet against accidental swipes, highlighted tabs, fixed speed chips, added live aspect crop preview, and collapsed Engine Command
+            - Added smart source-based audio defaults while preserving original audio quality during audio extraction
+            - Merged result Split & Play into one live-playing video split view with 2-finger pinch-to-zoom and a larger green Done button
+            - Compacted Encoding screen with source-to-target resolution display, reordered Settings with Background Processing permission, and branded the progress notification with the golden bird logo

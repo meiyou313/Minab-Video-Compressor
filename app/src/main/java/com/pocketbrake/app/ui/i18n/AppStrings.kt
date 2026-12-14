@@ -253,7 +253,25 @@ data class AppStrings(
     val bugLogEmptySub: String,
     val clearLogsDialogTitle: String,
     val clearLogsDialogBody: String,
-    val clearLogsConfirm: String
+    val clearLogsConfirm: String,
+    val navHome: String = "Home",
+    val navOutputFiles: String = "Output Files",
+    val batchGalleryBtn: String = "Gallery (Multi)",
+    val batchFilesBtn: String = "File Manager",
+    val tapToSelectVideo: String = "Tap to pick a video",
+    val presetsBtnLabel: String = "Presets",
+    val speedToggleLabel: String = "Playback Speed",
+    val settingsPreferencesGroup: String = "Preferences",
+    val settingsProcessingGroup: String = "Processing & Background",
+    val settingsStorageGroup: String = "Storage & Data",
+    val settingsSupportGroup: String = "Support & About",
+    val backgroundProcessingLabel: String = "Background Processing",
+    val backgroundProcessingSub: String = "Allow unrestricted encoding while minimized",
+    val bgUnrestrictedBadge: String = "Allowed",
+    val bgOptimizedBadge: String = "Optimized",
+    val pinchZoomHint: String = "Drag split · Pinch to zoom",
+    val resetZoomLabel: String = "Reset zoom",
+    val aspectCropPreviewLabel: String = "Crop Preview"
 )
 
 val PersianStrings = AppStrings(
@@ -547,7 +565,25 @@ val PersianStrings = AppStrings(
     bugLogEmptySub = "خطاهای FFmpeg، Media3 و کرش‌ها اینجا ثبت می‌شوند.",
     clearLogsDialogTitle = "پاک‌سازی گزارش‌ها؟",
     clearLogsDialogBody = "تمام لاگ‌های ذخیره‌شده حذف می‌شوند.",
-    clearLogsConfirm = "پاک‌سازی"
+    clearLogsConfirm = "پاک‌سازی",
+    navHome = "خانه",
+    navOutputFiles = "فایل‌های خروجی",
+    batchGalleryBtn = "چندتایی (گالری)",
+    batchFilesBtn = "فایل منیجر",
+    tapToSelectVideo = "برای انتخاب ویدیو لمس کنید",
+    presetsBtnLabel = "پریست‌ها",
+    speedToggleLabel = "سرعت ویدیو",
+    settingsPreferencesGroup = "ترجیحات",
+    settingsProcessingGroup = "پردازش و پس‌زمینه",
+    settingsStorageGroup = "حافظه و تاریخچه",
+    settingsSupportGroup = "پشتیبانی و درباره برنامه",
+    backgroundProcessingLabel = "پردازش در پس‌زمینه",
+    backgroundProcessingSub = "اجازه فشرده‌سازی بدون وقفه در پس‌زمینه",
+    bgUnrestrictedBadge = "مجاز",
+    bgOptimizedBadge = "محدود",
+    pinchZoomHint = "اسپلیت را بکشید · با دو انگشت زوم کنید",
+    resetZoomLabel = "بازنشانی زوم",
+    aspectCropPreviewLabel = "پیشنمایش برش"
 )
 
 val EnglishStrings = AppStrings(
@@ -841,7 +877,25 @@ val EnglishStrings = AppStrings(
     bugLogEmptySub = "FFmpeg, Media3, warnings & crashes are logged here.",
     clearLogsDialogTitle = "Clear all logs?",
     clearLogsDialogBody = "All saved diagnostic entries will be removed.",
-    clearLogsConfirm = "Clear"
+    clearLogsConfirm = "Clear",
+    navHome = "Home",
+    navOutputFiles = "Output Files",
+    batchGalleryBtn = "Gallery (Multi)",
+    batchFilesBtn = "File Manager",
+    tapToSelectVideo = "Tap to pick a video",
+    presetsBtnLabel = "Presets",
+    speedToggleLabel = "Playback Speed",
+    settingsPreferencesGroup = "Preferences",
+    settingsProcessingGroup = "Processing & Background",
+    settingsStorageGroup = "Storage & Data",
+    settingsSupportGroup = "Support & About",
+    backgroundProcessingLabel = "Background Processing",
+    backgroundProcessingSub = "Allow unrestricted encoding while minimized",
+    bgUnrestrictedBadge = "Allowed",
+    bgOptimizedBadge = "Optimized",
+    pinchZoomHint = "Drag split · Pinch to zoom",
+    resetZoomLabel = "Reset zoom",
+    aspectCropPreviewLabel = "Crop Preview"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { EnglishStrings }

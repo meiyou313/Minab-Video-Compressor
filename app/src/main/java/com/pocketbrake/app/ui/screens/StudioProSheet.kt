@@ -2,9 +2,16 @@ package com.pocketbrake.app.ui.screens
 
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +20,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,14 +38,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +75,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
@@ -70,6 +85,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
@@ -142,11 +158,18 @@ fun StudioProSheetContent(
     var activeTab by remember { mutableIntStateOf(0) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var showEngineCommand by remember { mutableStateOf(false) }
     var previewSpeedPlayer by remember { mutableStateOf(false) }
 
     val hasChanges = config != initialSnapshot
     val isHw = config.engine == CompressionEngine.HARDWARE_MEDIACODEC &&
         !HandBrakeCommandBuilder.requiresSoftwareEngine(config, primaryVideo)
+
+    // Item #13: System back & top-left back share the same guarded dismissal (prevents accidental close)
+    BackHandler(enabled = true) {
+        previewSpeedPlayer = false
+        if (hasChanges) showDiscardDialog = true else onApplyAndClose()
+    }
 
     Column(
         modifier = Modifier
@@ -196,21 +219,27 @@ fun StudioProSheetContent(
             }
         }
 
-        // 3-Tab Segmented Switch
-        Box(modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 6.dp)) {
+        // Item #12: Distinct, high-contrast 3-tab switch with icons
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surfaceSubtle.copy(alpha = 0.55f))
+                .padding(horizontal = MinabSpace.Lg, vertical = 8.dp)
+        ) {
             EditorialSegmentedControl(
                 options = listOf(
-                    SegmentOption(0, strings.tabHandBrake),
-                    SegmentOption(1, strings.tabEditFilters),
-                    SegmentOption(2, strings.tabAudioOutput)
+                    SegmentOption(0, strings.tabHandBrake, Icons.Rounded.Tune, colors.accent),
+                    SegmentOption(1, strings.tabEditFilters, Icons.Rounded.AutoFixHigh, colors.accent),
+                    SegmentOption(2, strings.tabAudioOutput, Icons.Rounded.GraphicEq, colors.accent)
                 ),
                 selected = activeTab,
                 onSelect = { activeTab = it },
                 useAccentFill = true,
-                height = 38.dp
+                height = 42.dp,
+                compact = true
             )
         }
-        HorizontalDivider(color = colors.border)
+        HorizontalDivider(color = colors.borderStrong, thickness = 1.dp)
 
         Column(
             modifier = Modifier
@@ -355,36 +384,6 @@ fun StudioProSheetContent(
                         SheetSwitchRow(strings.tenBitLabel, config.tenBitColor) { onUpdateConfig(config.copy(tenBitColor = it)) }
                     }
 
-                    if (savedPresets.isNotEmpty()) {
-                        HorizontalDivider(color = colors.border)
-                        Text(strings.savedPresetsLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                        savedPresets.forEach { preset ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(MinabRadius.Control))
-                                    .clickable {
-                                        onUpdateConfig(preset.config.copy(trimStartMs = config.trimStartMs, trimEndMs = config.trimEndMs))
-                                    }
-                                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(preset.name, style = MaterialTheme.typography.titleSmall, color = colors.ink)
-                                    Text(
-                                        text = ltrIsolate("${preset.config.codec.label} · RF ${preset.config.rf} · ${strings.resLabel[preset.config.resolution] ?: ""}"),
-                                        style = MinabMono.bodySmall,
-                                        color = colors.inkSecondary
-                                    )
-                                }
-                                IconButton(onClick = { onDeleteCustomPreset(preset.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colors.danger, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-
                     EditorialSecondaryButton(
                         text = strings.test5sBtn,
                         icon = Icons.Rounded.Preview,
@@ -396,20 +395,54 @@ fun StudioProSheetContent(
                         height = 44.dp
                     )
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(strings.commandPreviewLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Surface(
-                                shape = RoundedCornerShape(MinabRadius.Control),
-                                color = colors.surfaceSubtle,
-                                border = BorderStroke(1.dp, colors.border)
+                    // Item #11: Engine Command collapsed by default behind clickable header
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = colors.surfaceSubtle,
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(MinabRadius.Control))
+                            .clickable { showEngineCommand = !showEngineCommand }
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = HandBrakeCommandBuilder.formatDisplayCommand(primaryVideo, config),
-                                    style = MinabMono.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = colors.accent,
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp)
+                                    text = strings.commandPreviewLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.inkSecondary
                                 )
+                                Icon(
+                                    imageVector = if (showEngineCommand) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = colors.inkSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = showEngineCommand,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Column {
+                                        HorizontalDivider(color = colors.border)
+                                        Text(
+                                            text = HandBrakeCommandBuilder.formatDisplayCommand(primaryVideo, config),
+                                            style = MinabMono.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                            color = colors.accent,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(10.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -496,15 +529,37 @@ fun StudioProSheetContent(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Item #6 (Screenshot 40): Compact zero-truncation speed quick pills
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             listOf(0.5f, 1.0f, 1.1f, 1.25f, 1.5f, 2.0f).forEach { spd ->
-                                TactileChip(
-                                    text = ltrIsolate("${String.format(Locale.US, "%g", spd)}×"),
-                                    selected = abs(config.speedMultiplier - spd) < 0.03f,
-                                    onClick = { onUpdateConfig(config.copy(speedMultiplier = spd)) },
-                                    modifier = Modifier.weight(1f),
-                                    height = 32.dp
-                                )
+                                val isSel = abs(config.speedMultiplier - spd) < 0.03f
+                                val lbl = if (spd == 1.0f) "1×" else if (spd == 2.0f) "2×" else "${String.format(Locale.US, "%g", spd)}×"
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Control),
+                                    color = if (isSel) colors.accent else colors.surfaceSubtle,
+                                    border = BorderStroke(1.dp, if (isSel) colors.accent else colors.border),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(MinabRadius.Control))
+                                        .clickable { onUpdateConfig(config.copy(speedMultiplier = spd)) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
+                                        Text(
+                                            text = ltrIsolate(lbl),
+                                            style = MinabMono.bodySmall.copy(
+                                                fontSize = 10.5.sp,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSel) Color.White else colors.ink,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -562,11 +617,84 @@ fun StudioProSheetContent(
 
                     HorizontalDivider(color = colors.border)
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(strings.aspectCropLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AspectCropPreset.entries.forEach { aspect ->
                                 TactileChip(ltrIsolate(aspect.label), config.aspectCrop == aspect, { onUpdateConfig(config.copy(aspectCrop = aspect)) }, Modifier.weight(1f))
+                            }
+                        }
+
+                        // Item #7 (Screenshot 40): Live visual Aspect Crop preview frame
+                        AnimatedVisibility(visible = config.aspectCrop != AspectCropPreset.NONE) {
+                            val srcAspect = (primaryVideo.width.toFloat() / primaryVideo.height.coerceAtLeast(1)).coerceIn(0.45f, 2.2f)
+                            val targetRatio = config.aspectCrop.ratio ?: srcAspect
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "${strings.aspectCropPreviewLabel} (${config.aspectCrop.label})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accent
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(126.dp)
+                                        .clip(RoundedCornerShape(MinabRadius.Control))
+                                        .background(Color(0xFF0A0B0D)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .aspectRatio(srcAspect),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (primaryVideo.thumbnail != null) {
+                                            Image(
+                                                bitmap = primaryVideo.thumbnail.asImageBitmap(),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        // Dimmed outside-crop scrim
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.58f))
+                                        )
+                                        // Bright highlighted live crop viewport
+                                        val cropBoxModifier = if (targetRatio >= srcAspect) {
+                                            Modifier.fillMaxWidth().aspectRatio(targetRatio)
+                                        } else {
+                                            Modifier.fillMaxHeight().aspectRatio(targetRatio)
+                                        }
+                                        Box(
+                                            modifier = cropBoxModifier
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .border(2.dp, colors.accent, RoundedCornerShape(3.dp))
+                                        ) {
+                                            if (primaryVideo.thumbnail != null) {
+                                                Image(
+                                                    bitmap = primaryVideo.thumbnail.asImageBitmap(),
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                            Text(
+                                                text = ltrIsolate(config.aspectCrop.label),
+                                                style = MinabMono.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                color = Color.White,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(4.dp)
+                                                    .background(colors.accent.copy(alpha = 0.85f), RoundedCornerShape(3.dp))
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -1,5 +1,11 @@
 package com.pocketbrake.app.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
@@ -59,6 +66,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,7 +77,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -130,9 +142,31 @@ fun SettingsScreen(
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun isIgnoringBatteryOpt(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+        } else {
+            true
+        }
+    }
 
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var bgUnrestricted by remember { mutableStateOf(isIgnoringBatteryOpt()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                bgUnrestricted = isIgnoringBatteryOpt()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier
@@ -158,10 +192,10 @@ fun SettingsScreen(
                 )
             }
 
-            // Personalization & Video Defaults Hub
+            // 1. Preferences Group
             item {
                 SectionOverline(
-                    text = strings.settingsAppearanceGroup,
+                    text = strings.settingsPreferencesGroup,
                     modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 8.dp)
                 )
                 SettingsNavRow(
@@ -199,11 +233,52 @@ fun SettingsScreen(
                 HorizontalDivider(color = colors.border)
             }
 
-            // Behavior, Updates & Diagnostics
+            // 2. Processing & Background Group (Item #2: Battery / Background unrestricted setting + Keep screen on)
             item {
                 SectionOverline(
-                    text = strings.settingsLogsGroup,
+                    text = strings.settingsProcessingGroup,
                     modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 10.dp)
+                )
+                SettingsNavRow(
+                    icon = Icons.Rounded.BatteryChargingFull,
+                    iconTint = if (bgUnrestricted) colors.success else colors.warning,
+                    title = strings.backgroundProcessingLabel,
+                    subtitle = strings.backgroundProcessingSub,
+                    trailingContent = {
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Micro),
+                            color = (if (bgUnrestricted) colors.success else colors.warning).copy(alpha = 0.14f),
+                            border = BorderStroke(
+                                1.dp,
+                                (if (bgUnrestricted) colors.success else colors.warning).copy(alpha = 0.35f)
+                            )
+                        ) {
+                            Text(
+                                text = if (bgUnrestricted) strings.bgUnrestrictedBadge else strings.bgOptimizedBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (bgUnrestricted) colors.success else colors.warning,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            val reqIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                            runCatching { context.startActivity(reqIntent) }
+                                .onFailure {
+                                    val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.parse("package:${context.packageName}")
+                                    }
+                                    runCatching { context.startActivity(fallback) }
+                                }
+                        }
+                    }
+                )
+                HorizontalDivider(
+                    color = colors.border,
+                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
                 )
                 Row(
                     modifier = Modifier
@@ -236,20 +311,31 @@ fun SettingsScreen(
                         onCheckedChange = onSetKeepScreenOn
                     )
                 }
-                HorizontalDivider(
-                    color = colors.border,
-                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
+                HorizontalDivider(color = colors.border)
+            }
+
+            // 3. Storage & Data Group
+            item {
+                SectionOverline(
+                    text = strings.settingsStorageGroup,
+                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 10.dp)
                 )
                 SettingsNavRow(
-                    icon = Icons.Rounded.SystemUpdate,
-                    iconTint = colors.accent,
-                    title = strings.checkUpdatesTitle,
-                    subtitle = ltrIsolate("${strings.versionLabel} v${BuildConfig.VERSION_NAME}"),
-                    onClick = onCheckForUpdates
+                    icon = Icons.Rounded.DeleteOutline,
+                    iconTint = colors.danger,
+                    titleColor = colors.danger,
+                    title = strings.clearHistoryLabel,
+                    subtitle = "${prefs.recentRecords.size} • ${formatBytesReadable(prefs.totalBytesSaved)}",
+                    onClick = { showClearDialog = true }
                 )
-                HorizontalDivider(
-                    color = colors.border,
-                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
+                HorizontalDivider(color = colors.border)
+            }
+
+            // 4. Support & About Group (Item #1: Open Bug Logs, Check for Updates, About moved cleanly to bottom)
+            item {
+                SectionOverline(
+                    text = strings.settingsSupportGroup,
+                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 10.dp)
                 )
                 SettingsNavRow(
                     icon = Icons.Rounded.BugReport,
@@ -275,22 +361,16 @@ fun SettingsScreen(
                     },
                     onClick = onOpenBugLogs
                 )
-                HorizontalDivider(color = colors.border)
-            }
-
-            // Data & About
-            item {
-                SectionOverline(
-                    text = strings.settingsGeneralGroup,
-                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 10.dp)
+                HorizontalDivider(
+                    color = colors.border,
+                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
                 )
                 SettingsNavRow(
-                    icon = Icons.Rounded.DeleteOutline,
-                    iconTint = colors.danger,
-                    titleColor = colors.danger,
-                    title = strings.clearHistoryLabel,
-                    subtitle = "${prefs.recentRecords.size} • ${formatBytesReadable(prefs.totalBytesSaved)}",
-                    onClick = { showClearDialog = true }
+                    icon = Icons.Rounded.SystemUpdate,
+                    iconTint = colors.accent,
+                    title = strings.checkUpdatesTitle,
+                    subtitle = ltrIsolate("${strings.versionLabel} v${BuildConfig.VERSION_NAME}"),
+                    onClick = onCheckForUpdates
                 )
                 HorizontalDivider(
                     color = colors.border,

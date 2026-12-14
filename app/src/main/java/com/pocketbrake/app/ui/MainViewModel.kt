@@ -22,12 +22,14 @@ import com.pocketbrake.app.engine.VideoProbeRepository
 import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
+import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.service.CompressionForegroundService
 import com.pocketbrake.app.ui.screens.Preview5sState
@@ -127,7 +129,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val first = probed.first()
-            _config.value = HandBrakeCommandBuilder.clampResolutionForSource(_config.value, first)
+            val clamped = HandBrakeCommandBuilder.clampResolutionForSource(_config.value, first)
+            _config.value = if (clamped.audioMode != AudioMode.MUTE && clamped.outputMode == OutputMode.COMPRESS_VIDEO) {
+                clamped.copy(audioMode = HandBrakeCommandBuilder.recommendedAudioMode(first))
+            } else {
+                clamped
+            }
             val firstUri = first.uri
             if (firstUri != null) {
                 filmstripJob = viewModelScope.launch {

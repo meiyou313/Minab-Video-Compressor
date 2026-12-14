@@ -80,14 +80,14 @@ object HandBrakeCommandBuilder {
     }
 
     /**
-     * Requirement #4:
+     * Requirement #4 & #18:
      * - Returns ORIGINAL + concrete tiers <= source + AT MOST ONE tier strictly > source (marked UPSCALE_WARN).
-     * - Marks the optimal resolution as OPTIMAL:
-     *   - >= 1440p -> 1080p
-     *   - 1080p     -> 1080p
-     *   - 720p      -> 720p
-     *   - 480p      -> 480p
-     *   - < 420p    -> ORIGINAL
+     * - Marks optimal resolution(s) as OPTIMAL:
+     *   - >= 1440p    -> 1080p
+     *   - 1000..1439p -> BOTH 1080p (sharpness) and 720p (best compression balance)
+     *   - 720p        -> 720p
+     *   - 480p        -> 480p
+     *   - < 440p      -> ORIGINAL
      */
     fun availableResolutions(video: VideoInfo): List<ResolutionChoice> {
         val src = video.shortSide
@@ -99,11 +99,12 @@ object HandBrakeCommandBuilder {
             TargetResolution.P2160
         )
 
-        val optimalTarget: TargetResolution = when {
-            src >= 1000 -> TargetResolution.P1080
-            src >= 680 -> TargetResolution.P720
-            src >= 440 -> TargetResolution.P480
-            else -> TargetResolution.ORIGINAL
+        val optimalSet: Set<TargetResolution> = when {
+            src >= 1440 -> setOf(TargetResolution.P1080)
+            src >= 1000 -> setOf(TargetResolution.P1080, TargetResolution.P720)
+            src >= 680 -> setOf(TargetResolution.P720)
+            src >= 440 -> setOf(TargetResolution.P480)
+            else -> setOf(TargetResolution.ORIGINAL)
         }
 
         val belowOrEqual = orderedTiers.filter { (it.shortSidePx ?: 0) <= src + 20 }
@@ -113,7 +114,7 @@ object HandBrakeCommandBuilder {
             add(
                 ResolutionChoice(
                     resolution = TargetResolution.ORIGINAL,
-                    state = if (optimalTarget == TargetResolution.ORIGINAL) {
+                    state = if (TargetResolution.ORIGINAL in optimalSet) {
                         ResolutionTierState.OPTIMAL
                     } else {
                         ResolutionTierState.NORMAL
@@ -124,7 +125,7 @@ object HandBrakeCommandBuilder {
                 add(
                     ResolutionChoice(
                         resolution = res,
-                        state = if (res == optimalTarget) {
+                        state = if (res in optimalSet) {
                             ResolutionTierState.OPTIMAL
                         } else {
                             ResolutionTierState.NORMAL
@@ -139,6 +140,19 @@ object HandBrakeCommandBuilder {
     }
 
     /**
+     * Item #8: Recommends audio bitrate one tier below source during video compression,
+     * never degrading already low-bitrate audio (< 110 kbps -> COPY).
+     */
+    fun recommendedAudioMode(video: VideoInfo): AudioMode {
+        val srcKbps = video.audioBitrateKbps
+        return when {
+            srcKbps >= 180 -> AudioMode.AAC_128
+            srcKbps in 110..179 -> AudioMode.AAC_96
+            else -> AudioMode.COPY
+        }
+    }
+
+    /**
      * Adjusts resolution cleanly when a new video is picked so defaults never leave an unintended upscale selected.
      */
     fun clampResolutionForSource(current: CompressionConfig, video: VideoInfo): CompressionConfig {
@@ -147,7 +161,7 @@ object HandBrakeCommandBuilder {
         val chosenChoice = choices.firstOrNull { it.resolution == current.resolution }
         return when {
             current.resolution !in allowed || chosenChoice?.state == ResolutionTierState.UPSCALE_WARN -> {
-                val opt = choices.firstOrNull { it.state == ResolutionTierState.OPTIMAL }?.resolution
+                val opt = choices.lastOrNull { it.state == ResolutionTierState.OPTIMAL }?.resolution
                     ?: TargetResolution.ORIGINAL
                 current.copy(resolution = opt, allowUpscale = false)
             }
@@ -206,7 +220,7 @@ object HandBrakeCommandBuilder {
                 )
             }
             OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> {
-                val kbps = if (config.outputMode == OutputMode.EXTRACT_AUDIO_MP3) 192 else (config.audioMode.bitrateKbps ?: 128)
+                val kbps = video.audioBitrateKbps.coerceIn(128, 320)
                 val outMb = ((kbps * effSec) / 8192f).coerceAtLeast(0.2f)
                 val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(5, 99)
                 return CompressionEstimate(
@@ -566,13 +580,14 @@ object HandBrakeCommandBuilder {
                 }
 
                 OutputMode.EXTRACT_AUDIO_MP3 -> {
+                    val srcKbps = video.audioBitrateKbps.coerceIn(128, 320)
                     args.add("-vn")
                     args.add("-map")
                     args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}")
                     args.add("-c:a")
                     args.add("libmp3lame")
                     args.add("-b:a")
-                    args.add("192k")
+                    args.add("${srcKbps}k")
                     if (config.audioMono) {
                         args.add("-ac")
                         args.add("1")
@@ -582,16 +597,22 @@ object HandBrakeCommandBuilder {
                 }
 
                 OutputMode.EXTRACT_AUDIO_M4A -> {
+                    val srcKbps = video.audioBitrateKbps.coerceIn(128, 320)
                     args.add("-vn")
                     args.add("-map")
                     args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}")
-                    args.add("-c:a")
-                    args.add("aac")
-                    args.add("-b:a")
-                    args.add("${config.audioMode.bitrateKbps ?: 128}k")
-                    if (config.audioMono) {
-                        args.add("-ac")
-                        args.add("1")
+                    if (video.audioCodec.equals("aac", ignoreCase = true) && !config.audioMono) {
+                        args.add("-c:a")
+                        args.add("copy")
+                    } else {
+                        args.add("-c:a")
+                        args.add("aac")
+                        args.add("-b:a")
+                        args.add("${srcKbps}k")
+                        if (config.audioMono) {
+                            args.add("-ac")
+                            args.add("1")
+                        }
                     }
                     args.add(outputPath)
                     return args

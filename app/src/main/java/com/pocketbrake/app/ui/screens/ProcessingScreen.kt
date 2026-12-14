@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionState
@@ -221,8 +222,8 @@ fun ProcessingScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Sm),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item {
@@ -234,7 +235,7 @@ fun ProcessingScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = strings.processingTitle,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             color = colors.ink
                         )
                         if (progress.totalCount > 1) {
@@ -249,13 +250,17 @@ fun ProcessingScreen(
                         }
                     }
 
-                    val resPart = progress.targetResolutionLabel.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+                    val resPart = listOf(progress.sourceResolutionBadge, progress.targetResolutionLabel)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString("→")
+                    val resSuffix = if (resPart.isNotBlank()) " · $resPart" else ""
                     val badgeText = if (progress.outputMode != OutputMode.COMPRESS_VIDEO) {
                         ltrIsolate(progress.outputContainerLabel)
                     } else if (isHw) {
-                        ltrIsolate("HW · ${progress.activeCodec.label}$resPart")
+                        ltrIsolate("HW · ${progress.activeCodec.label}$resSuffix")
                     } else {
-                        ltrIsolate("${progress.activeCodec.label} · RF ${progress.activeRf}$resPart")
+                        ltrIsolate("${progress.activeCodec.label} · RF ${progress.activeRf}$resSuffix")
                     }
                     val badgeTone = if (isHw) colors.hardwareAccent else colors.accent
                     Surface(
@@ -265,20 +270,19 @@ fun ProcessingScreen(
                     ) {
                         Text(
                             text = badgeText,
-                            style = MinabMono.label,
+                            style = MinabMono.bodySmall,
                             color = badgeTone,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
 
-            // Kinetic Aperture Progress
+            // Compact Kinetic Aperture Progress (leaves lower area clean for future mini-game)
             item {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(top = 4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     CompressionApertureCanvas(
                         progressFraction = progress.progressFraction,
@@ -286,33 +290,43 @@ fun ProcessingScreen(
                         isHardware = isHw,
                         statusLabel = statusText,
                         etaText = if (isFinalizing) "" else formatEtaDuration(easedEta),
-                        ringSize = 204.dp
+                        ringSize = 144.dp
                     )
                     Text(
                         text = ltrIsolate(progress.currentFileName),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         color = colors.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    if (progress.sourceMb > 0.1f && progress.estimatedOutputMb > 0.1f) {
-                        val estSavedPct = ((1f - (progress.estimatedOutputMb / progress.sourceMb)) * 100f)
-                            .roundToInt().coerceIn(0, 99)
-                        if (estSavedPct > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(MinabRadius.Micro),
-                                color = colors.success.copy(alpha = 0.12f)
-                            ) {
-                                Text(
-                                    text = ltrIsolate(
-                                        "${formatMb(progress.sourceMb)} → ~${formatMb(progress.estimatedOutputMb)} (${formatPercentDelta(estSavedPct)})"
-                                    ),
-                                    style = MinabMono.bodySmall,
-                                    color = colors.success,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                )
-                            }
+                    val compactResDelta = listOf(progress.sourceResolutionBadge, progress.targetResolutionLabel)
+                        .filter { it.isNotBlank() }
+                        .joinToString("→")
+                    val estSavedPct = if (progress.sourceMb > 0.1f && progress.estimatedOutputMb > 0.1f) {
+                        ((1f - (progress.estimatedOutputMb / progress.sourceMb)) * 100f).roundToInt().coerceIn(0, 99)
+                    } else 0
+                    val summaryLine = buildString {
+                        if (compactResDelta.isNotBlank()) append(compactResDelta)
+                        if (progress.sourceMb > 0.1f && progress.estimatedOutputMb > 0.1f) {
+                            if (isNotEmpty()) append(" · ")
+                            append("${formatMb(progress.sourceMb)} → ~${formatMb(progress.estimatedOutputMb)}")
+                            if (estSavedPct > 0) append(" (${formatPercentDelta(estSavedPct)})")
+                        }
+                    }
+                    if (summaryLine.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Micro),
+                            color = colors.success.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = ltrIsolate(summaryLine),
+                                style = MinabMono.bodySmall.copy(fontSize = 11.sp),
+                                color = colors.success,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
                 }
@@ -345,7 +359,7 @@ fun ProcessingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(IntrinsicSize.Min)
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TelemetryColumn(
@@ -372,7 +386,7 @@ fun ProcessingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(IntrinsicSize.Min)
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val speedStr = when {
@@ -404,50 +418,31 @@ fun ProcessingScreen(
                 }
             }
 
-            // Quiet Thermal + Background Note
+            // Quiet Compact Thermal + Background Note
             item {
                 val (thermColor, thermText) = when (progress.thermalLevel) {
                     ThermalLevel.NORMAL -> colors.success to strings.thermalNormal
                     ThermalLevel.WARM -> colors.warning to strings.thermalWarm
                     ThermalLevel.HOT -> colors.danger to strings.thermalHot
                 }
-                Column(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Thermostat,
-                            contentDescription = null,
-                            tint = thermColor,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = thermText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = thermColor
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = colors.inkSecondary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = strings.bgSafeHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.inkSecondary
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Thermostat,
+                        contentDescription = null,
+                        tint = thermColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "$thermText · ${strings.bgSafeHint}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = colors.inkSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -526,15 +521,15 @@ private fun TelemetryColumn(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
             color = colors.inkSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.height(5.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         AnimatedRollingText(
             text = value,
-            style = MinabMono.label,
+            style = MinabMono.bodySmall.copy(fontSize = 12.5.sp),
             color = colors.ink
         )
     }

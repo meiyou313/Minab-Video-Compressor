@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -18,6 +20,9 @@ import com.pocketbrake.app.R
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.OutputMode
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,10 +36,15 @@ class CompressionForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observerJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var largeIconBitmap: Bitmap? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        largeIconBitmap = runCatching {
+            val decoded = BitmapFactory.decodeResource(resources, R.drawable.ic_minab_bird)
+            decoded?.let { Bitmap.createScaledBitmap(it, 128, 128, true) }
+        }.getOrNull()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -74,6 +84,8 @@ class CompressionForegroundService : Service() {
         observerJob?.cancel()
         serviceScope.cancel()
         releaseWakeLock()
+        runCatching { largeIconBitmap?.recycle() }
+        largeIconBitmap = null
         super.onDestroy()
     }
 
@@ -131,20 +143,45 @@ class CompressionForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (prog.totalCount > 1) {
-            "Minab Video Compressor (${prog.currentIndex + 1}/${prog.totalCount}) • $pct%"
+        val filePart = if (prog.currentFileName.isNotBlank()) {
+            prog.currentFileName
         } else {
-            "Minab Video Compressor • $pct%"
+            "Minab Video Compressor"
+        }
+        val countPart = if (prog.totalCount > 1) " (${prog.currentIndex + 1}/${prog.totalCount})" else ""
+        val title = "$filePart$countPart • $pct%"
+
+        val subText = if (prog.outputMode != OutputMode.COMPRESS_VIDEO) {
+            "Minab Studio · ${prog.outputContainerLabel}"
+        } else {
+            val resSpan = listOf(prog.sourceResolutionBadge, prog.targetResolutionLabel)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(" → ")
+            if (resSpan.isNotBlank()) "$resSpan · ${prog.activeCodec.label}" else "HandBrake · ${prog.activeCodec.label}"
         }
 
-        val text = if (prog.currentFileName.isNotBlank()) {
-            "${prog.currentFileName} • ${prog.currentFps.toInt()} fps"
-        } else {
+        val text = if (pct == 0 && prog.currentFps < 1f) {
             "Preparing compression..."
+        } else {
+            val sizeSpan = if (prog.sourceMb > 0.05f && prog.estimatedOutputMb > 0.05f) {
+                String.format(Locale.US, "%.1f MB → ~%.1f MB", prog.sourceMb, prog.estimatedOutputMb)
+            } else if (prog.writtenMb > 0.05f) {
+                String.format(Locale.US, "%.1f MB written", prog.writtenMb)
+            } else {
+                "Encoding"
+            }
+            val fpsPart = if (prog.currentFps >= 1f) "${prog.currentFps.toInt()} fps" else ""
+            val etaPart = if (prog.etaSeconds > 0 && pct < 99) "ETA ${formatCompactEta(prog.etaSeconds)}" else ""
+            listOf(sizeSpan, fpsPart, etaPart).filter { it.isNotBlank() }.joinToString(" · ")
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_notif_minab_bird)
+            .apply { largeIconBitmap?.let { setLargeIcon(it) } }
+            .setColor(0xFFB68328.toInt())
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setSubText(subText)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -153,6 +190,13 @@ class CompressionForegroundService : Service() {
             .setContentIntent(openPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelPending)
             .build()
+    }
+
+    private fun formatCompactEta(seconds: Int): String {
+        val safe = seconds.coerceAtLeast(0)
+        val m = safe / 60
+        val s = safe % 60
+        return if (m > 0) "${m}m ${s}s" else "${s}s"
     }
 
     private fun acquireWakeLock() {

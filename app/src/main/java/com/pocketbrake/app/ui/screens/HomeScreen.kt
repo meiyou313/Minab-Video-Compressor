@@ -11,9 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,8 +31,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -40,19 +45,26 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
-import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.MinabBrandMark
 import com.pocketbrake.app.ui.components.SectionOverline
 import com.pocketbrake.app.ui.components.formatBytesReadable
@@ -68,6 +80,11 @@ import com.pocketbrake.app.ui.theme.MinabSpace
 import com.pocketbrake.app.ui.theme.rememberReducedMotion
 import com.pocketbrake.app.ui.theme.staggeredEntrance
 
+private enum class HomeBottomTab {
+    HOME,
+    OUTPUT_FILES
+}
+
 @Composable
 fun HomeScreen(
     totalBytesSaved: Long,
@@ -77,265 +94,426 @@ fun HomeScreen(
     bugErrorCount: Int,
     onOpenSettings: () -> Unit,
     onPickSingleVideo: () -> Unit,
-    onPickBatchVideos: () -> Unit,
+    onPickBatchGallery: () -> Unit,
+    onPickBatchFiles: () -> Unit,
     onResumeProcessingView: () -> Unit,
     onOpenRecord: (CompressionRecord) -> Unit
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
     val reducedMotion = rememberReducedMotion()
+    var activeTab by rememberSaveable { mutableStateOf(HomeBottomTab.HOME) }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = MinabSpace.Sm,
-                bottom = 116.dp
-            )
+        // Masthead: Golden Bird Logo + English "Minab Video Compressor" + Settings
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Sm)
+                .staggeredEntrance(0, reducedMotion),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Masthead: Always Golden Bird Logo + English "Minab Video Compressor" + Settings (no version badge here!)
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Sm)
-                        .staggeredEntrance(0, reducedMotion),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        MinabBrandMark(containerSize = 38.dp)
-                        Column {
-                            Text(
-                                text = ltrIsolate(strings.appName),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = strings.tagline,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    IconButton(onClick = onOpenSettings) {
-                        Box {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = strings.settingsTitle,
-                                tint = colors.inkSecondary
-                            )
-                            if (bugErrorCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 2.dp, y = (-2).dp)
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.danger)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Borderless Typographic Hero
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Lg)
-                        .staggeredEntrance(1, reducedMotion)
-                ) {
-                    if (totalBytesSaved > 0L || totalCompressedCount > 0) {
-                        Text(
-                            text = strings.totalSavedLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.inkSecondary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = formatBytesReadable(totalBytesSaved),
-                            style = MinabMono.displayHero,
-                            color = colors.ink
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = strings.videosCountLabel(maxOf(totalCompressedCount, recentRecords.size)),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.inkSecondary
-                        )
-                    } else {
-                        Text(
-                            text = strings.dropZoneTitle,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = colors.ink
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                }
-            }
-
-            // Inline Active Job Strip (when running in background)
-            item {
-                AnimatedVisibility(
-                    visible = activeProgress.state == CompressionState.RUNNING ||
-                        activeProgress.state == CompressionState.PROBING,
-                    enter = fadeIn() + slideInVertically()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onResumeProcessingView)
-                            .background(colors.accentSoft)
-                            .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.bgRunningBanner,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.ink
-                                )
-                                Text(
-                                    text = "${ltrIsolate(activeProgress.currentFileName)} · ${strings.bgTapReturn}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.accent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = ltrIsolate("${(activeProgress.progressFraction * 100).toInt()}%"),
-                                style = MinabMono.metric,
-                                color = colors.accent
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { activeProgress.progressFraction.coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            color = colors.accent,
-                            trackColor = colors.surface
-                        )
-                    }
-                }
-            }
-
-            // Recent Compressions Ledger
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = MinabSpace.Lg)
-                        .padding(top = MinabSpace.Sm, bottom = MinabSpace.Sm)
-                        .staggeredEntrance(2, reducedMotion)
-                ) {
-                    SectionOverline(
-                        text = strings.recentTitle,
-                        trailing = if (recentRecords.isNotEmpty()) ltrIsolate("${recentRecords.size}") else null
-                    )
-                }
-                HorizontalDivider(
-                    color = colors.border,
-                    modifier = Modifier.padding(horizontal = MinabSpace.Lg)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                MinabBrandMark(containerSize = 36.dp)
+                Text(
+                    text = ltrIsolate(strings.appName),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            if (recentRecords.isEmpty()) {
-                item {
-                    Text(
-                        text = strings.emptyRecentNote,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.inkMuted,
-                        modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Lg)
+            IconButton(onClick = onOpenSettings) {
+                Box {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = strings.settingsTitle,
+                        tint = colors.inkSecondary
                     )
-                }
-            } else {
-                itemsIndexed(recentRecords, key = { _, rec -> rec.id }) { index, rec ->
-                    RecentCompressionRow(
-                        record = rec,
-                        onClick = { onOpenRecord(rec) }
-                    )
-                    if (index < recentRecords.lastIndex) {
-                        HorizontalDivider(
-                            color = colors.border,
-                            modifier = Modifier.padding(start = 80.dp, end = MinabSpace.Lg)
+                    if (bugErrorCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 2.dp, y = (-2).dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(colors.danger)
                         )
                     }
                 }
             }
         }
 
-        // One-Handed Floating Bottom Thumb Dock
+        // Inline Active Job Strip (when running in background)
+        AnimatedVisibility(
+            visible = activeProgress.state == CompressionState.RUNNING ||
+                activeProgress.state == CompressionState.PROBING,
+            enter = fadeIn() + slideInVertically()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onResumeProcessingView)
+                    .background(colors.accentSoft)
+                    .padding(horizontal = MinabSpace.Lg, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.bgRunningBanner,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.ink
+                        )
+                        Text(
+                            text = "${ltrIsolate(activeProgress.currentFileName)} · ${strings.bgTapReturn}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = ltrIsolate("${(activeProgress.progressFraction * 100).toInt()}%"),
+                        style = MinabMono.metric,
+                        color = colors.accent
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { activeProgress.progressFraction.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = colors.accent,
+                    trackColor = colors.surface
+                )
+            }
+        }
+
+        // Active Tab Body
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (activeTab) {
+                HomeBottomTab.HOME -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        // Centered large circular '+' button to pick single video from Gallery (Screenshot 22)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.staggeredEntrance(1, reducedMotion)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(116.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accent.copy(alpha = 0.10f))
+                                    .border(1.5.dp, colors.accent.copy(alpha = 0.28f), CircleShape)
+                                    .clickable(onClick = onPickSingleVideo)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.accent,
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.size(84.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = strings.pickVideoBtn,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = strings.tapToSelectVideo,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.ink
+                            )
+
+                            if (totalBytesSaved > 0L || totalCompressedCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surfaceSubtle,
+                                    border = BorderStroke(1.dp, colors.border)
+                                ) {
+                                    Text(
+                                        text = "${strings.totalSavedLabel}: ${formatBytesReadable(totalBytesSaved)} (${maxOf(totalCompressedCount, recentRecords.size)})",
+                                        style = MinabMono.bodySmall,
+                                        color = colors.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.weight(1.1f))
+
+                        // Dual Batch Picker Bar directly above the Bottom Nav Bar (Screenshot 22)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .staggeredEntrance(2, reducedMotion)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable(onClick = onPickBatchGallery)
+                                        .padding(horizontal = 10.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.batchGalleryBtn,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                        color = colors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                VerticalDivider(
+                                    color = colors.border,
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(vertical = 8.dp)
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable(onClick = onPickBatchFiles)
+                                        .padding(horizontal = 10.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.batchFilesBtn,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                        color = colors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HomeBottomTab.OUTPUT_FILES -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = MinabSpace.Sm, bottom = MinabSpace.Lg)
+                    ) {
+                        if (totalBytesSaved > 0L || totalCompressedCount > 0) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Card),
+                                    color = colors.surface,
+                                    border = BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Sm)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = strings.totalSavedLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.inkSecondary
+                                            )
+                                            Text(
+                                                text = formatBytesReadable(totalBytesSaved),
+                                                style = MinabMono.metric.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold),
+                                                color = colors.success
+                                            )
+                                        }
+                                        Text(
+                                            text = ltrIsolate("${maxOf(totalCompressedCount, recentRecords.size)}"),
+                                            style = MinabMono.metric.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.ink
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MinabSpace.Lg)
+                                    .padding(top = MinabSpace.Sm, bottom = MinabSpace.Sm)
+                            ) {
+                                SectionOverline(
+                                    text = strings.navOutputFiles,
+                                    trailing = if (recentRecords.isNotEmpty()) ltrIsolate("${recentRecords.size}") else null
+                                )
+                            }
+                            HorizontalDivider(
+                                color = colors.border,
+                                modifier = Modifier.padding(horizontal = MinabSpace.Lg)
+                            )
+                        }
+
+                        if (recentRecords.isEmpty()) {
+                            item {
+                                Text(
+                                    text = strings.emptyRecentNote,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.inkMuted,
+                                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Lg)
+                                )
+                            }
+                        } else {
+                            itemsIndexed(recentRecords, key = { _, rec -> rec.id }) { index, rec ->
+                                RecentCompressionRow(
+                                    record = rec,
+                                    onClick = { onOpenRecord(rec) }
+                                )
+                                if (index < recentRecords.lastIndex) {
+                                    HorizontalDivider(
+                                        color = colors.border,
+                                        modifier = Modifier.padding(start = 80.dp, end = MinabSpace.Lg)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sleek 2-Tab Bottom Navigation Bar (Home | Output Files) matching Screenshot 11
         Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
-            shape = RoundedCornerShape(18.dp),
             color = colors.surface,
-            border = BorderStroke(1.dp, colors.border),
-            shadowElevation = 6.dp
+            border = BorderStroke(1.dp, colors.border)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .height(58.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                EditorialPrimaryButton(
-                    text = strings.pickVideoBtn,
-                    icon = Icons.Rounded.Add,
-                    onClick = onPickSingleVideo,
-                    modifier = Modifier.weight(1f),
-                    height = 50.dp
+                HomeNavTabItem(
+                    label = strings.navHome,
+                    icon = Icons.Rounded.Home,
+                    selected = activeTab == HomeBottomTab.HOME,
+                    onClick = { activeTab = HomeBottomTab.HOME },
+                    modifier = Modifier.weight(1f)
                 )
-
-                Surface(
-                    shape = RoundedCornerShape(MinabRadius.Card),
-                    color = colors.surfaceSubtle,
-                    border = BorderStroke(1.dp, colors.border),
-                    modifier = Modifier
-                        .size(50.dp)
-                        .clip(RoundedCornerShape(MinabRadius.Card))
-                        .clickable(onClick = onPickBatchVideos)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.LibraryAdd,
-                            contentDescription = strings.pickBatchShort,
-                            tint = colors.ink,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
+                HomeNavTabItem(
+                    label = strings.navOutputFiles,
+                    icon = Icons.Rounded.FolderCopy,
+                    selected = activeTab == HomeBottomTab.OUTPUT_FILES,
+                    badgeCount = recentRecords.size,
+                    onClick = { activeTab = HomeBottomTab.OUTPUT_FILES },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun HomeNavTabItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    badgeCount: Int = 0,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMinabColors.current
+    val tint = if (selected) colors.accent else colors.inkSecondary
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (selected) colors.accent.copy(alpha = 0.14f) else Color.Transparent)
+                .padding(horizontal = 16.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = if (badgeCount > 0 && !selected) ltrIsolate("$label ($badgeCount)") else label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp
+            ),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

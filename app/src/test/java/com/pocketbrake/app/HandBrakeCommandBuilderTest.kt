@@ -329,4 +329,41 @@ class HandBrakeCommandBuilderTest {
         assertFalse(UpdateChecker.isRemoteVersionNewer("v0.2.0", "0.2.0"))
         assertFalse(UpdateChecker.isRemoteVersionNewer("v0.1.9", "0.2.0"))
     }
+
+    @Test
+    fun optimalResolutionsFor1080pMarksBoth1080pAnd720pAsOptimal() {
+        val v1080 = samplePortrait()
+        val choices = HandBrakeCommandBuilder.availableResolutions(v1080)
+        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P1080 }.state)
+        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P720 }.state)
+        assertEquals(ResolutionTierState.UPSCALE_WARN, choices.first { it.resolution == TargetResolution.P2160 }.state)
+    }
+
+    @Test
+    fun smartAudioRecommendsOneStepLowerForCompressAndPreservesOriginalForExtract() {
+        val highAudio = sample4k().copy(audioBitrateKbps = 256, audioCodec = "aac")
+        val midAudio = sample4k().copy(audioBitrateKbps = 128, audioCodec = "aac")
+        val lowAudio = sample4k().copy(audioBitrateKbps = 64, audioCodec = "aac")
+
+        assertEquals(AudioMode.AAC_128, HandBrakeCommandBuilder.recommendedAudioMode(highAudio))
+        assertEquals(AudioMode.AAC_96, HandBrakeCommandBuilder.recommendedAudioMode(midAudio))
+        assertEquals(AudioMode.COPY, HandBrakeCommandBuilder.recommendedAudioMode(lowAudio))
+
+        val extractM4a = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4",
+            "/out.m4a",
+            highAudio,
+            CompressionConfig(outputMode = OutputMode.EXTRACT_AUDIO_M4A, audioMode = AudioMode.AAC_96)
+        )
+        assertTrue(extractM4a.contains("-c:a"))
+        assertTrue(extractM4a.contains("copy"))
+
+        val extractMp3 = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4",
+            "/out.mp3",
+            highAudio,
+            CompressionConfig(outputMode = OutputMode.EXTRACT_AUDIO_MP3, audioMode = AudioMode.AAC_96)
+        )
+        assertTrue(extractMp3.contains("256k"))
+    }
 }
