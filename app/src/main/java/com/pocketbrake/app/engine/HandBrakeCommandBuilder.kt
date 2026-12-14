@@ -8,6 +8,8 @@ import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.DenoiseLevel
+import com.pocketbrake.app.model.EncoderProfile
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.EncoderTune
 import com.pocketbrake.app.model.FramerateMode

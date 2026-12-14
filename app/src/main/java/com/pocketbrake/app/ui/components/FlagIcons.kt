@@ -68,14 +68,14 @@ fun CountryFlagIcon(
         val w = size.width
         val h = size.height
 
-        fun hStripes(vararg stripeColors: Color) {
+        fun hStripes(stripeColors: List<Color>) {
             val bandH = h / stripeColors.size
             stripeColors.forEachIndexed { idx, col ->
                 drawRect(col, Offset(0f, idx * bandH), Size(w, bandH + 0.5f))
             }
         }
 
-        fun vStripes(vararg stripeColors: Color) {
+        fun vStripes(stripeColors: List<Color>) {
             val bandW = w / stripeColors.size
             stripeColors.forEachIndexed { idx, col ->
                 drawRect(col, Offset(idx * bandW, 0f), Size(bandW + 0.5f, h))
@@ -84,7 +84,7 @@ fun CountryFlagIcon(
 
         when (language) {
             AppLanguage.FA -> {
-                hStripes(Color(0xFF239F40), Color.White, Color(0xFFDA0000))
+                hStripes(listOf(Color(0xFF239F40), Color.White, Color(0xFFDA0000)))
                 drawCircle(Color(0xFFDA0000), radius = h * 0.12f, center = Offset(w * 0.5f, h * 0.5f))
             }
             AppLanguage.EN -> {
@@ -126,9 +126,9 @@ fun CountryFlagIcon(
                 drawRect(Color(0xFFAA151B), Offset(0f, h * 0.75f), Size(w, h * 0.25f))
                 drawCircle(Color(0xFFAA151B), radius = h * 0.12f, center = Offset(w * 0.30f, h * 0.5f))
             }
-            AppLanguage.FR -> vStripes(Color(0xFF0055A4), Color.White, Color(0xFFEF4135))
-            AppLanguage.DE -> hStripes(Color(0xFF121212), Color(0xFFDD0000), Color(0xFFFFCE00))
-            AppLanguage.RU -> hStripes(Color.White, Color(0xFF0039A6), Color(0xFFD52B1E))
+            AppLanguage.FR -> vStripes(listOf(Color(0xFF0055A4), Color.White, Color(0xFFEF4135)))
+            AppLanguage.DE -> hStripes(listOf(Color(0xFF121212), Color(0xFFDD0000), Color(0xFFFFCE00)))
+            AppLanguage.RU -> hStripes(listOf(Color.White, Color(0xFF0039A6), Color(0xFFD52B1E)))
             AppLanguage.ZH -> {
                 drawRect(Color(0xFFDE2910), Offset.Zero, size)
                 val starYellow = Color(0xFFFFDE00)
@@ -139,7 +139,7 @@ fun CountryFlagIcon(
                 drawCircle(starYellow, radius = h * 0.055f, center = Offset(w * 0.38f, h * 0.52f))
             }
             AppLanguage.HI -> {
-                hStripes(Color(0xFFFF9933), Color.White, Color(0xFF138808))
+                hStripes(listOf(Color(0xFFFF9933), Color.White, Color(0xFF138808)))
                 drawCircle(Color(0xFF000080), radius = h * 0.13f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(1.3.dp.toPx()))
             }
             AppLanguage.PT -> {
@@ -147,7 +147,7 @@ fun CountryFlagIcon(
                 drawCircle(Color(0xFFFFDF00), radius = h * 0.32f, center = Offset(w * 0.5f, h * 0.5f))
                 drawCircle(Color(0xFF002776), radius = h * 0.18f, center = Offset(w * 0.5f, h * 0.5f))
             }
-            AppLanguage.IT -> vStripes(Color(0xFF009246), Color.White, Color(0xFFCE2B37))
+            AppLanguage.IT -> vStripes(listOf(Color(0xFF009246), Color.White, Color(0xFFCE2B37)))
             AppLanguage.JA -> {
                 drawRect(Color.White, Offset.Zero, size)
                 drawCircle(Color(0xFFBC002D), radius = h * 0.28f, center = Offset(w * 0.5f, h * 0.5f))
@@ -161,7 +161,7 @@ fun CountryFlagIcon(
                 drawRect(Color(0xFF111111), Offset(w * 0.14f, h * 0.73f), Size(w * 0.12f, h * 0.09f))
                 drawRect(Color(0xFF111111), Offset(w * 0.74f, h * 0.73f), Size(w * 0.12f, h * 0.09f))
             }
-            AppLanguage.ID -> hStripes(Color(0xFFCE1126), Color.White)
+            AppLanguage.ID -> hStripes(listOf(Color(0xFFCE1126), Color.White))
         }
     }
 }
