@@ -6,7 +6,6 @@ import android.net.Uri
 import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -739,30 +738,31 @@ private fun LiveVideoSplitCompareStage(
             }
 
             // Zoom Pill Overlay when zoomed > 1.05x
-            AnimatedVisibility(
-                visible = zoom > 1.05f,
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            zoom = 1f
-                            panX = 0f
-                            panY = 0f
-                        }
-                ) {
-                    Text(
-                        text = ltrIsolate("${String.format(Locale.US, "%.1f×", zoom)} · $resetZoomLabel"),
-                        style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                androidx.compose.animation.AnimatedVisibility(visible = zoom > 1.05f) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                zoom = 1f
+                                panX = 0f
+                                panY = 0f
+                            }
+                    ) {
+                        Text(
+                            text = ltrIsolate("${String.format(Locale.US, "%.1f×", zoom)} · $resetZoomLabel"),
+                            style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
