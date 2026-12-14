@@ -839,8 +839,8 @@ fun StudioProSheetContent(
 private fun SheetSwitchRow(
     label: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
 ) {
     val colors = LocalMinabColors.current
     Row(
