@@ -1,13 +1,23 @@
 package com.pocketbrake.app.engine
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegKitConfig
 import com.arthenica.ffmpegkit.FFmpegSession
 import com.arthenica.ffmpegkit.ReturnCode
 import com.pocketbrake.app.data.AppBugLogger
+import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
+import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMode
+import com.pocketbrake.app.model.SubtitleMode
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
 import kotlinx.coroutines.CancellationException
@@ -64,10 +74,19 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             is ResolvedInput.SafSupplier -> "saf_fresh"
         }
 
+        val watermarkFile = prepareWatermarkPng(config)
+        val srtFile = prepareExternalSrt(config)
+        val passPrefix = File(context.cacheDir, "minab_pass_${System.currentTimeMillis()}").absolutePath
+
         try {
             val useAom = if (config.codec == VideoCodec.AV1) detectShouldUseAom() else false
 
-            val detectedCrop = if (config.autoCrop && !preview5s) {
+            val shouldAutoCrop = config.autoCrop &&
+                !preview5s &&
+                config.outputMode == OutputMode.COMPRESS_VIDEO &&
+                config.aspectCrop.ratio == null
+
+            val detectedCrop = if (shouldAutoCrop) {
                 val cropInput = when (resolved) {
                     is ResolvedInput.DirectPath -> resolved.path
                     is ResolvedInput.SafSupplier -> resolved.openFresh()
@@ -89,119 +108,220 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                 null
             }
 
-            // Never reuse a SAF descriptor across FFmpeg sessions: open a fresh SAF handle if not staged.
-            val encodeInputPath = when (resolved) {
-                is ResolvedInput.DirectPath -> resolved.path
-                is ResolvedInput.SafSupplier -> resolved.openFresh()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: error("Cannot open input video SAF descriptor")
-            }
-
-            val args = HandBrakeCommandBuilder.buildFfmpegArguments(
-                inputPath = encodeInputPath,
-                outputPath = outputFile.absolutePath,
-                video = video,
-                config = config,
-                preview5s = preview5s,
-                detectedCrop = detectedCrop,
-                maxThreads = maxThreads,
-                useAomForAv1 = useAom
-            )
-
             val targetDurationMs = if (preview5s) {
                 5000f
             } else {
                 HandBrakeCommandBuilder.effectiveDurationSec(
                     video.durationMs,
                     config.trimStartMs,
-                    config.trimEndMs
+                    config.trimEndMs,
+                    if (config.outputMode == OutputMode.COMPRESS_VIDEO) config.speedMultiplier else 1f
                 ) * 1000f
             }.coerceAtLeast(1000f)
 
-            val recentLogLines = ArrayDeque<String>(42)
+            val runTwoPass = !preview5s &&
+                config.outputMode == OutputMode.COMPRESS_VIDEO &&
+                config.twoPass &&
+                config.preset == CompressionPreset.TARGET_SIZE &&
+                config.container != OutputContainer.WEBM
 
-            suspendCancellableCoroutine<File> { cont ->
-                val session = FFmpegKit.executeWithArgumentsAsync(
-                    args.toTypedArray(),
-                    { completedSession ->
-                        activeSession.compareAndSet(completedSession, null)
-                        val rc = completedSession.returnCode
-                        when {
-                            ReturnCode.isSuccess(rc) && outputFile.exists() && outputFile.length() > 0L -> {
-                                if (cont.isActive) cont.resume(outputFile)
-                            }
-                            ReturnCode.isCancel(rc) -> {
-                                if (cont.isActive) cont.resumeWithException(CompressionCancelledException())
-                            }
-                            else -> {
-                                val capturedTail = synchronized(recentLogLines) { recentLogLines.toList() }
-                                val sessionLogs = completedSession.allLogsAsString
-                                    ?.lineSequence()
-                                    ?.map { it.trim() }
-                                    ?.filter { it.isNotEmpty() }
-                                    ?.toList()
-                                    .orEmpty()
-                                val combinedLines = (if (sessionLogs.isNotEmpty()) sessionLogs else capturedTail)
-                                    .takeLast(40)
-
-                                val conciseSummary = extractConciseError(combinedLines)
-                                    .ifBlank { completedSession.failStackTrace ?: "FFmpeg exited with code ${rc?.value}" }
-
-                                val details = buildString {
-                                    appendLine("File: ${video.displayName} (${video.width}x${video.height}, ${video.sizeMb.toInt()} MB, codec=${video.videoCodec})")
-                                    appendLine("Input Mode: $inputMode | Preview5s: $preview5s | Container: ${config.container.label}")
-                                    appendLine("Return Code: ${rc?.value}")
-                                    appendLine("Command: ffmpeg ${args.joinToString(" ")}")
-                                    if (!completedSession.failStackTrace.isNullOrBlank()) {
-                                        appendLine("FailStackTrace: ${completedSession.failStackTrace}")
-                                    }
-                                    appendLine("--- FFmpeg Output (last ${combinedLines.size} lines) ---")
-                                    append(combinedLines.joinToString("\n"))
-                                }
-                                AppBugLogger.logError(
-                                    category = "FFMPEG",
-                                    title = "HandBrake encode failed: ${video.displayName}",
-                                    details = details
-                                )
-
-                                if (cont.isActive) cont.resumeWithException(IllegalStateException(conciseSummary))
-                            }
-                        }
-                    },
-                    { log ->
-                        val text = log?.message?.trim()
-                        if (!text.isNullOrEmpty()) {
-                            synchronized(recentLogLines) {
-                                if (recentLogLines.size >= 40) recentLogLines.removeFirst()
-                                recentLogLines.addLast(text)
-                            }
-                        }
-                    },
-                    { stats ->
-                        if (stats != null) {
-                            val timeMs = stats.time.toFloat().coerceAtLeast(0f)
-                            val frac = (timeMs / targetDurationMs).coerceIn(0f, 0.99f)
-                            val written = maxOf(stats.size, if (outputFile.exists()) outputFile.length() else 0L)
-                            onUpdate(
-                                EncodeUpdate(
-                                    progress = frac,
-                                    writtenBytes = written,
-                                    fps = stats.videoFps.coerceAtLeast(0f),
-                                    speed = stats.speed.toFloat().coerceAtLeast(0f)
-                                )
-                            )
-                        }
+            if (runTwoPass) {
+                val pass1Input = openInputPath(resolved)
+                val pass1Args = HandBrakeCommandBuilder.buildFfmpegArguments(
+                    inputPath = pass1Input,
+                    outputPath = "/dev/null",
+                    video = video,
+                    config = config,
+                    preview5s = false,
+                    detectedCrop = detectedCrop,
+                    maxThreads = maxThreads,
+                    useAomForAv1 = useAom,
+                    passNumber = 1,
+                    passLogPrefix = passPrefix,
+                    watermarkPngPath = null,
+                    externalSrtPath = null
+                )
+                executeFfmpegSession(
+                    args = pass1Args,
+                    video = video,
+                    inputMode = "$inputMode(pass1)",
+                    preview5s = false,
+                    containerLabel = config.container.label,
+                    targetDurationMs = targetDurationMs,
+                    outputFileForSize = null,
+                    requireNonEmptyOutput = false,
+                    onProgress = { upd ->
+                        onUpdate(upd.copy(progress = (upd.progress * 0.45f).coerceIn(0f, 0.45f)))
                     }
                 )
-                activeSession.set(session)
-                cont.invokeOnCancellation {
-                    activeSession.getAndSet(null)?.let {
-                        runCatching { FFmpegKit.cancel(it.sessionId) }
+
+                val pass2Input = openInputPath(resolved)
+                val pass2Args = HandBrakeCommandBuilder.buildFfmpegArguments(
+                    inputPath = pass2Input,
+                    outputPath = outputFile.absolutePath,
+                    video = video,
+                    config = config,
+                    preview5s = false,
+                    detectedCrop = detectedCrop,
+                    maxThreads = maxThreads,
+                    useAomForAv1 = useAom,
+                    passNumber = 2,
+                    passLogPrefix = passPrefix,
+                    watermarkPngPath = watermarkFile?.absolutePath,
+                    externalSrtPath = srtFile?.absolutePath
+                )
+                executeFfmpegSession(
+                    args = pass2Args,
+                    video = video,
+                    inputMode = "$inputMode(pass2)",
+                    preview5s = false,
+                    containerLabel = config.container.label,
+                    targetDurationMs = targetDurationMs,
+                    outputFileForSize = outputFile,
+                    requireNonEmptyOutput = true,
+                    onProgress = { upd ->
+                        onUpdate(upd.copy(progress = (0.45f + upd.progress * 0.54f).coerceIn(0.45f, 0.99f)))
                     }
-                }
+                )
+            } else {
+                val encodeInputPath = openInputPath(resolved)
+                val args = HandBrakeCommandBuilder.buildFfmpegArguments(
+                    inputPath = encodeInputPath,
+                    outputPath = outputFile.absolutePath,
+                    video = video,
+                    config = config,
+                    preview5s = preview5s,
+                    detectedCrop = detectedCrop,
+                    maxThreads = maxThreads,
+                    useAomForAv1 = useAom,
+                    passNumber = null,
+                    passLogPrefix = null,
+                    watermarkPngPath = if (preview5s) null else watermarkFile?.absolutePath,
+                    externalSrtPath = if (preview5s) null else srtFile?.absolutePath
+                )
+                executeFfmpegSession(
+                    args = args,
+                    video = video,
+                    inputMode = inputMode,
+                    preview5s = preview5s,
+                    containerLabel = config.container.label,
+                    targetDurationMs = targetDurationMs,
+                    outputFileForSize = outputFile,
+                    requireNonEmptyOutput = true,
+                    onProgress = onUpdate
+                )
             }
+
+            outputFile
         } finally {
             runCatching { tempCopy?.delete() }
+            runCatching { watermarkFile?.delete() }
+            runCatching { srtFile?.delete() }
+            runCatching {
+                context.cacheDir.listFiles { f -> f.name.startsWith("minab_pass_") }?.forEach { it.delete() }
+            }
+        }
+    }
+
+    suspend fun mergeVideos(
+        videos: List<VideoInfo>,
+        config: CompressionConfig,
+        outputFile: File,
+        maxThreads: Int? = null,
+        onUpdate: (EncodeUpdate) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        if (videos.size < 2) {
+            return@withContext encode(videos.first(), config, outputFile, false, maxThreads, onUpdate)
+        }
+
+        val resolvedList = mutableListOf<ResolvedInput>()
+        val tempFiles = mutableListOf<File>()
+        try {
+            videos.forEach { v ->
+                val uri = requireNotNull(v.uri) { "Missing URI for merge item ${v.displayName}" }
+                val res = stageOrResolveInput(uri, v)
+                resolvedList.add(res)
+                if (res is ResolvedInput.DirectPath && res.tempFile != null) {
+                    tempFiles.add(res.tempFile)
+                }
+            }
+
+            val first = videos.first()
+            val targetShort = (config.resolution.shortSidePx ?: first.shortSide).coerceAtMost(1080)
+            val isLandscape = first.width >= first.height
+            val outW = if (isLandscape) ((targetShort * 16f / 9f).toInt() / 2) * 2 else (targetShort / 2) * 2
+            val outH = if (isLandscape) (targetShort / 2) * 2 else ((targetShort * 16f / 9f).toInt() / 2) * 2
+
+            val args = mutableListOf("-y")
+            resolvedList.forEach { res ->
+                args.add("-i")
+                args.add(openInputPath(res))
+            }
+
+            val n = videos.size
+            val filterGraph = buildString {
+                for (i in 0 until n) {
+                    append("[$i:v:0]scale=$outW:$outH:force_original_aspect_ratio=decrease,pad=$outW:$outH:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v$i];")
+                    if (config.audioMode != AudioMode.MUTE) {
+                        append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
+                    }
+                }
+                for (i in 0 until n) {
+                    append("[v$i]")
+                    if (config.audioMode != AudioMode.MUTE) append("[a$i]")
+                }
+                append("concat=n=$n:v=1:a=")
+                append(if (config.audioMode != AudioMode.MUTE) "1[vout][aout]" else "0[vout]")
+            }
+
+            args.add("-filter_complex")
+            args.add(filterGraph)
+            args.add("-map")
+            args.add("[vout]")
+            if (config.audioMode != AudioMode.MUTE) {
+                args.add("-map")
+                args.add("[aout]")
+                args.add("-c:a")
+                args.add("aac")
+                args.add("-b:a")
+                args.add("${config.audioMode.bitrateKbps ?: 128}k")
+            } else {
+                args.add("-an")
+            }
+
+            args.add("-c:v")
+            args.add("libx264")
+            args.add("-crf")
+            args.add(config.rf.toString())
+            args.add("-preset")
+            args.add(config.speed.ffmpegPreset)
+            args.add("-pix_fmt")
+            args.add("yuv420p")
+            if (maxThreads != null && maxThreads > 0) {
+                args.add("-threads")
+                args.add(maxThreads.toString())
+            }
+            if (config.fastStart && config.container != OutputContainer.MKV) {
+                args.add("-movflags")
+                args.add("+faststart")
+            }
+            args.add(outputFile.absolutePath)
+
+            val totalDurMs = videos.sumOf { it.durationMs.coerceAtLeast(1000L) }.toFloat().coerceAtLeast(1000f)
+            executeFfmpegSession(
+                args = args,
+                video = first,
+                inputMode = "merge_${videos.size}",
+                preview5s = false,
+                containerLabel = config.container.label,
+                targetDurationMs = totalDurMs,
+                outputFileForSize = outputFile,
+                requireNonEmptyOutput = true,
+                onProgress = onUpdate
+            )
+            outputFile
+        } finally {
+            tempFiles.forEach { runCatching { it.delete() } }
         }
     }
 
@@ -209,6 +329,196 @@ class SoftwareFfmpegCompressor(private val context: Context) {
         activeSession.getAndSet(null)?.let { session ->
             runCatching { FFmpegKit.cancel(session.sessionId) }
         }
+    }
+
+    private fun openInputPath(resolved: ResolvedInput): String {
+        return when (resolved) {
+            is ResolvedInput.DirectPath -> resolved.path
+            is ResolvedInput.SafSupplier -> resolved.openFresh()
+                ?.takeIf { it.isNotBlank() }
+                ?: error("Cannot open input video SAF descriptor")
+        }
+    }
+
+    private suspend fun executeFfmpegSession(
+        args: List<String>,
+        video: VideoInfo,
+        inputMode: String,
+        preview5s: Boolean,
+        containerLabel: String,
+        targetDurationMs: Float,
+        outputFileForSize: File?,
+        requireNonEmptyOutput: Boolean,
+        onProgress: (EncodeUpdate) -> Unit
+    ) {
+        val recentLogLines = ArrayDeque<String>(42)
+        suspendCancellableCoroutine<Unit> { cont ->
+            val session = FFmpegKit.executeWithArgumentsAsync(
+                args.toTypedArray(),
+                { completedSession ->
+                    activeSession.compareAndSet(completedSession, null)
+                    val rc = completedSession.returnCode
+                    val okFile = !requireNonEmptyOutput ||
+                        (outputFileForSize != null && outputFileForSize.exists() && outputFileForSize.length() > 0L)
+                    when {
+                        ReturnCode.isSuccess(rc) && okFile -> {
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+                        ReturnCode.isCancel(rc) -> {
+                            if (cont.isActive) cont.resumeWithException(CompressionCancelledException())
+                        }
+                        else -> {
+                            val capturedTail = synchronized(recentLogLines) { recentLogLines.toList() }
+                            val sessionLogs = completedSession.allLogsAsString
+                                ?.lineSequence()
+                                ?.map { it.trim() }
+                                ?.filter { it.isNotEmpty() }
+                                ?.toList()
+                                .orEmpty()
+                            val combinedLines = (if (sessionLogs.isNotEmpty()) sessionLogs else capturedTail)
+                                .takeLast(40)
+
+                            val conciseSummary = extractConciseError(combinedLines)
+                                .ifBlank { completedSession.failStackTrace ?: "FFmpeg exited with code ${rc?.value}" }
+
+                            val details = buildString {
+                                appendLine("File: ${video.displayName} (${video.width}x${video.height}, ${video.sizeMb.toInt()} MB, codec=${video.videoCodec})")
+                                appendLine("Input Mode: $inputMode | Preview5s: $preview5s | Container: $containerLabel")
+                                appendLine("Return Code: ${rc?.value}")
+                                appendLine("Command: ffmpeg ${args.joinToString(" ")}")
+                                if (!completedSession.failStackTrace.isNullOrBlank()) {
+                                    appendLine("FailStackTrace: ${completedSession.failStackTrace}")
+                                }
+                                appendLine("--- FFmpeg Output (last ${combinedLines.size} lines) ---")
+                                append(combinedLines.joinToString("\n"))
+                            }
+                            AppBugLogger.logError(
+                                category = "FFMPEG",
+                                title = "HandBrake encode failed: ${video.displayName}",
+                                details = details
+                            )
+
+                            if (cont.isActive) cont.resumeWithException(IllegalStateException(conciseSummary))
+                        }
+                    }
+                },
+                { log ->
+                    val text = log?.message?.trim()
+                    if (!text.isNullOrEmpty()) {
+                        synchronized(recentLogLines) {
+                            if (recentLogLines.size >= 40) recentLogLines.removeFirst()
+                            recentLogLines.addLast(text)
+                        }
+                    }
+                },
+                { stats ->
+                    if (stats != null) {
+                        val timeMs = stats.time.toFloat().coerceAtLeast(0f)
+                        val frac = (timeMs / targetDurationMs).coerceIn(0f, 0.99f)
+                        val fileLen = outputFileForSize?.let { if (it.exists()) it.length() else 0L } ?: 0L
+                        val written = maxOf(stats.size, fileLen)
+                        onProgress(
+                            EncodeUpdate(
+                                progress = frac,
+                                writtenBytes = written,
+                                fps = stats.videoFps.coerceAtLeast(0f),
+                                speed = stats.speed.toFloat().coerceAtLeast(0f)
+                            )
+                        )
+                    }
+                }
+            )
+            activeSession.set(session)
+            cont.invokeOnCancellation {
+                activeSession.getAndSet(null)?.let {
+                    runCatching { FFmpegKit.cancel(it.sessionId) }
+                }
+            }
+        }
+    }
+
+    private fun prepareWatermarkPng(config: CompressionConfig): File? {
+        val uriStr = config.watermarkImageUriString?.takeIf { it.isNotBlank() }
+        if (uriStr != null) {
+            return runCatching {
+                val bmp = context.contentResolver.openInputStream(Uri.parse(uriStr))?.use {
+                    BitmapFactory.decodeStream(it)
+                } ?: return null
+                val maxSide = 160f
+                val scale = minOf(maxSide / bmp.width.coerceAtLeast(1), maxSide / bmp.height.coerceAtLeast(1), 1f)
+                val sw = (bmp.width * scale).toInt().coerceAtLeast(16)
+                val sh = (bmp.height * scale).toInt().coerceAtLeast(16)
+                val outBmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(outBmp)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    alpha = (config.watermarkOpacity.coerceIn(0.15f, 1f) * 255).toInt()
+                }
+                val scaled = if (bmp.width != sw || bmp.height != sh) {
+                    Bitmap.createScaledBitmap(bmp, sw, sh, true).also { bmp.recycle() }
+                } else {
+                    bmp
+                }
+                canvas.drawBitmap(scaled, 0f, 0f, paint)
+                scaled.recycle()
+                File(context.cacheDir, "minab_wm_${System.currentTimeMillis()}.png").also { f ->
+                    f.outputStream().use { out -> outBmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                    outBmp.recycle()
+                }
+            }.getOrNull()
+        }
+
+        val text = config.watermarkText.trim()
+        if (text.isBlank()) return null
+
+        return runCatching {
+            val alphaInt = (config.watermarkOpacity.coerceIn(0.2f, 1f) * 255).toInt()
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                alpha = alphaInt
+                textSize = 34f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setShadowLayer(4f, 1f, 2f, android.graphics.Color.argb((alphaInt * 0.75f).toInt(), 0, 0, 0))
+            }
+            val textW = textPaint.measureText(text).toInt().coerceAtLeast(32)
+            val padX = 24
+            val padY = 16
+            val fm = textPaint.fontMetrics
+            val textH = (fm.descent - fm.ascent).toInt().coerceAtLeast(24)
+            val bmp = Bitmap.createBitmap(textW + padX * 2, textH + padY * 2, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb((alphaInt * 0.38f).toInt(), 0, 0, 0)
+            }
+            canvas.drawRoundRect(
+                0f,
+                0f,
+                bmp.width.toFloat(),
+                bmp.height.toFloat(),
+                14f,
+                14f,
+                bgPaint
+            )
+            canvas.drawText(text, padX.toFloat(), padY - fm.ascent, textPaint)
+            File(context.cacheDir, "minab_wm_${System.currentTimeMillis()}.png").also { f ->
+                f.outputStream().use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                bmp.recycle()
+            }
+        }.getOrNull()
+    }
+
+    private fun prepareExternalSrt(config: CompressionConfig): File? {
+        if (config.subtitleMode != SubtitleMode.BURN_SRT) return null
+        val uriStr = config.externalSrtUriString?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            val out = File(context.cacheDir, "minab_sub_${System.currentTimeMillis()}.srt")
+            context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { inp ->
+                out.outputStream().use { dst -> inp.copyTo(dst) }
+            } ?: return null
+            if (out.exists() && out.length() > 0L) out else {
+                out.delete()
+                null
+            }
+        }.getOrNull()
     }
 
     private suspend fun stageOrResolveInput(uri: Uri, video: VideoInfo): ResolvedInput {
@@ -273,7 +583,6 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             )
         }
 
-        // Verify SAF is obtainable before proceeding
         val testSaf = runCatching { FFmpegKitConfig.getSafParameterForRead(context, uri) }.getOrNull()
         if (testSaf.isNullOrBlank()) {
             val msg = "Cannot read input video URI ($uri)"
@@ -330,7 +639,6 @@ class SoftwareFfmpegCompressor(private val context: Context) {
         val last = matches.lastOrNull() ?: return null
         val cw = last.groupValues[1].toIntOrNull() ?: return null
         val ch = last.groupValues[2].toIntOrNull() ?: return null
-        // Only apply crop if it meaningfully trims black bars (>= 16px) and preserves most of the frame.
         val trimsEnough = (video.width - cw >= 16) || (video.height - ch >= 16)
         val saneSize = cw >= video.width * 0.55f && ch >= video.height * 0.55f
         return if (trimsEnough && saneSize) last.value else null

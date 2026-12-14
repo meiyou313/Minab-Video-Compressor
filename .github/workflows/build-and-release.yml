@@ -65,7 +65,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.1.2"
+            VERSION_TAG="v0.2.0"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -92,18 +92,17 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            ## Minab Video Compressor ${{ github.ref_name }} — Monochrome Studio UI Redesign
+            ## Minab Video Compressor ${{ github.ref_name }}
 
-            **Supports Android 7.0+ (API 24 – API 36) • 16 KB Page Size Compliant • Open-Source GPLv3**
+            **Android 7.0+ (API 24 – API 36) • 16 KB Page Size Compliant • Open-Source GPLv3**
 
-            > Installs directly over `v0.0.1`, `v0.1.0`, and `v0.1.1` (`com.pocketbrake.app`) with the same release signing certificate so your history and preferences stay intact.
-
-            ### Which APK should I install?
-            - **`MinabVideoCompressor-${{ github.ref_name }}-arm64-v8a.apk`** — Recommended for almost all modern Android phones (smallest download).
-            - **`MinabVideoCompressor-${{ github.ref_name }}-universal.apk`** — Includes both `arm64-v8a` and `x86_64` binaries.
+            ### Downloads
+            - **`MinabVideoCompressor-${{ github.ref_name }}-arm64-v8a.apk`** — Recommended for modern Android phones.
+            - **`MinabVideoCompressor-${{ github.ref_name }}-universal.apk`** — Supports `arm64-v8a` and `x86_64`.
 
             ### What's New in ${{ github.ref_name }}
-            - **Complete Monochrome Studio UI Redesign:** Zero card-itis across all 6 screens with neutral achromatic surfaces, crisp `1dp` hairline dividers, floating one-handed Home thumb dock, real `48dp` video thumbnails in recent history, and Linear-style Settings & Bug Logs.
-            - **Edge-to-Edge Studio & Encoding Inspector Sheet:** Full-bleed video stage, live Before→After size ruler, smart `Custom` preset state when customized, remembered session config across consecutive videos, and a dedicated `ModalBottomSheet` Inspector with `− / +` RF steppers to eliminate accidental scroll drags.
-            - **Full Persian RTL / BiDi Fix:** Strict Unicode LTR isolation on filenames, file sizes (`63.1 MB → 2.6 MB`), `-95%` deltas, `fps` telemetry, and FFmpeg commands, plus clipped non-overlapping rolling counters and `Finalizing...` feedback at `99%`.
-            - **Smarter Split Compare:** Adaptive framing for `9:16` portrait videos, smart 30% comparison frame + seekable position chips (`20% / 35% / 55% / 75%`), double-tap `2×` zoom, and auto-fading corner labels.
+            - Replaced app icon and branding with the new golden Minab logo across launcher and screens.
+            - Redesigned Prepare Studio after modern mobile controls with green Optimal tier, single dimmed Upscale warning popup, Sound switch, and Before/After cards.
+            - Added 3-tab Pro HandBrake & Edit tools (Tune, Profile, CFR, 10-bit, 2-Pass, Denoise, Sharpen, Rotate/Flip, Aspect Crop, Color filters, Speed 0.5x–4x, Watermark, Mono/Opus audio, Subtitles, Privacy metadata strip, Lossless Trim, MP3/M4A extract, GIF/WebP export, Video Merge).
+            - Multi-page Settings (Theme/Light default, 15 languages with vector flags and fixed layout, Default Quality, dual Clear History confirmation, and About with version).
+            - Expanded live telemetry on the Processing screen (Original, Estimated, Live Size, Speed/fps, Elapsed, Remaining).

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +26,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -42,15 +44,19 @@ import com.pocketbrake.app.data.BugLogLevel
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.model.AppAppearance
-import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.SubtitleMode
 import com.pocketbrake.app.ui.AppRoute
 import com.pocketbrake.app.ui.MainViewModel
 import com.pocketbrake.app.ui.components.MinabCanvas
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.i18n.stringsFor
+import com.pocketbrake.app.ui.screens.AboutSettingsScreen
+import com.pocketbrake.app.ui.screens.AppearanceSettingsScreen
 import com.pocketbrake.app.ui.screens.BugLogScreen
+import com.pocketbrake.app.ui.screens.DefaultQualitySettingsScreen
 import com.pocketbrake.app.ui.screens.HomeScreen
+import com.pocketbrake.app.ui.screens.LanguageSettingsScreen
 import com.pocketbrake.app.ui.screens.ProcessingScreen
 import com.pocketbrake.app.ui.screens.ResultScreen
 import com.pocketbrake.app.ui.screens.SettingsScreen
@@ -103,6 +109,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val keepAwake = route == AppRoute.PROCESSING && prefs.keepScreenOn
+            DisposableEffect(keepAwake) {
+                if (keepAwake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
             val singleVideoPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.PickVisualMedia()
             ) { uri ->
@@ -116,6 +134,29 @@ class MainActivity : ComponentActivity() {
             ) { uris ->
                 if (uris.isNotEmpty()) {
                     viewModel.loadPickedVideos(uris)
+                }
+            }
+
+            val srtPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.updateConfig(
+                        config.copy(
+                            subtitleMode = SubtitleMode.BURN_SRT,
+                            externalSrtUriString = uri.toString()
+                        )
+                    )
+                }
+            }
+
+            val watermarkImagePicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.PickVisualMedia()
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.updateConfig(
+                        config.copy(watermarkImageUriString = uri.toString())
+                    )
                 }
             }
 
@@ -146,21 +187,25 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = route != AppRoute.HOME && route != AppRoute.PROCESSING) {
                 when (route) {
                     AppRoute.STUDIO, AppRoute.SETTINGS -> viewModel.navigateTo(AppRoute.HOME)
+                    AppRoute.SETTINGS_APPEARANCE,
+                    AppRoute.SETTINGS_LANGUAGE,
+                    AppRoute.SETTINGS_DEFAULT_QUALITY,
+                    AppRoute.SETTINGS_ABOUT -> viewModel.navigateTo(AppRoute.SETTINGS)
                     AppRoute.BUG_LOGS -> viewModel.closeBugLogs()
                     AppRoute.RESULT -> viewModel.finishResultAndReturnHome()
                     else -> Unit
                 }
             }
 
-            val layoutDir = if (prefs.language == AppLanguage.FA) LayoutDirection.Rtl else LayoutDirection.Ltr
-
             MinabTheme(
                 palette = prefs.palette,
                 appearance = prefs.appearance
             ) {
+                // Requirement #2: Layout direction stays consistently LTR across all 15 languages so
+                // switching language never mirrors or scrambles menus/icons.
                 CompositionLocalProvider(
                     LocalAppStrings provides stringsFor(prefs.language),
-                    LocalLayoutDirection provides layoutDir
+                    LocalLayoutDirection provides LayoutDirection.Ltr
                 ) {
                     MinabCanvas {
                         AnimatedContent(
@@ -178,12 +223,11 @@ class MainActivity : ComponentActivity() {
                             when (activeRoute) {
                                 AppRoute.HOME -> {
                                     HomeScreen(
-                                        language = prefs.language,
                                         totalBytesSaved = prefs.totalBytesSaved,
+                                        totalCompressedCount = prefs.totalCompressedCount,
                                         recentRecords = prefs.recentRecords,
                                         activeProgress = progress,
                                         bugErrorCount = bugErrorCount,
-                                        onToggleLanguage = { viewModel.toggleLanguage() },
                                         onOpenSettings = { viewModel.navigateTo(AppRoute.SETTINGS) },
                                         onPickSingleVideo = {
                                             singleVideoPicker.launch(
@@ -207,11 +251,20 @@ class MainActivity : ComponentActivity() {
                                         videos = selectedVideos,
                                         isProbing = isProbing,
                                         config = config,
+                                        savedPresets = prefs.savedPresets,
                                         previewState = previewState,
                                         onBack = { viewModel.navigateTo(AppRoute.HOME) },
                                         onUpdateConfig = { viewModel.updateConfig(it) },
                                         onSelectPreset = { viewModel.selectPreset(it) },
                                         onResetConfig = { viewModel.resetConfig() },
+                                        onSaveCustomPreset = { name -> viewModel.saveUserPreset(name, config) },
+                                        onDeleteCustomPreset = { id -> viewModel.deleteUserPreset(id) },
+                                        onPickSrtFile = { srtPicker.launch(arrayOf("*/*")) },
+                                        onPickWatermarkImage = {
+                                            watermarkImagePicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
                                         onRun5sTest = { viewModel.run5sPreview() },
                                         onDismiss5sTest = { viewModel.dismiss5sPreview() },
                                         onStartCompression = {
@@ -275,12 +328,46 @@ class MainActivity : ComponentActivity() {
                                         bugCount = bugLogs.size,
                                         bugErrorCount = bugErrorCount,
                                         onBack = { viewModel.navigateTo(AppRoute.HOME) },
-                                        onSetAppearance = { viewModel.setAppearance(it) },
-                                        onSetPalette = { viewModel.setPalette(it) },
-                                        onSetLanguage = { viewModel.setLanguage(it) },
+                                        onOpenAppearance = { viewModel.navigateTo(AppRoute.SETTINGS_APPEARANCE) },
+                                        onOpenLanguage = { viewModel.navigateTo(AppRoute.SETTINGS_LANGUAGE) },
+                                        onOpenDefaultQuality = { viewModel.navigateTo(AppRoute.SETTINGS_DEFAULT_QUALITY) },
                                         onOpenBugLogs = { viewModel.openBugLogs() },
-                                        onDownloadBugLogTxt = { viewModel.downloadBugLogTxt() },
-                                        onClearHistory = { viewModel.clearHistory() }
+                                        onOpenAbout = { viewModel.navigateTo(AppRoute.SETTINGS_ABOUT) },
+                                        onSetKeepScreenOn = { viewModel.setKeepScreenOn(it) },
+                                        onClearHistoryParts = { videos, stats ->
+                                            viewModel.clearHistoryParts(videos, stats)
+                                        }
+                                    )
+                                }
+
+                                AppRoute.SETTINGS_APPEARANCE -> {
+                                    AppearanceSettingsScreen(
+                                        prefs = prefs,
+                                        onBack = { viewModel.navigateTo(AppRoute.SETTINGS) },
+                                        onSetAppearance = { viewModel.setAppearance(it) },
+                                        onSetPalette = { viewModel.setPalette(it) }
+                                    )
+                                }
+
+                                AppRoute.SETTINGS_LANGUAGE -> {
+                                    LanguageSettingsScreen(
+                                        currentLanguage = prefs.language,
+                                        onBack = { viewModel.navigateTo(AppRoute.SETTINGS) },
+                                        onSelectLanguage = { viewModel.setLanguage(it) }
+                                    )
+                                }
+
+                                AppRoute.SETTINGS_DEFAULT_QUALITY -> {
+                                    DefaultQualitySettingsScreen(
+                                        defaultConfig = prefs.defaultConfig,
+                                        onBack = { viewModel.navigateTo(AppRoute.SETTINGS) },
+                                        onUpdateDefaultConfig = { viewModel.updateDefaultConfig(it) }
+                                    )
+                                }
+
+                                AppRoute.SETTINGS_ABOUT -> {
+                                    AboutSettingsScreen(
+                                        onBack = { viewModel.navigateTo(AppRoute.SETTINGS) }
                                     )
                                 }
 

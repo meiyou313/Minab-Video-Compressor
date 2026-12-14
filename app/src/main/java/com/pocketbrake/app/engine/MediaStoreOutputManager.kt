@@ -13,6 +13,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -23,22 +24,49 @@ class MediaStoreOutputManager(private val context: Context) {
         tempFile: File,
         originalDisplayName: String,
         container: OutputContainer = OutputContainer.MP4
+    ): Uri = saveOutputFile(
+        tempFile = tempFile,
+        originalDisplayName = originalDisplayName,
+        ext = container.ext,
+        mimeType = container.mimeType,
+        outputMode = OutputMode.COMPRESS_VIDEO
+    )
+
+    suspend fun saveOutputFile(
+        tempFile: File,
+        originalDisplayName: String,
+        ext: String,
+        mimeType: String,
+        outputMode: OutputMode
     ): Uri = withContext(Dispatchers.IO) {
         val baseName = originalDisplayName.substringBeforeLast(".")
             .replace(Regex("""[^\w\u0600-\u06FF\- ]"""), "_")
             .take(48)
-            .ifBlank { "video" }
-        val outName = "${baseName}_Minab_${System.currentTimeMillis() % 100000}.${container.ext}"
+            .ifBlank { "minab" }
+        val outName = "${baseName}_Minab_${System.currentTimeMillis() % 100000}.$ext"
+
+        val isAudio = outputMode == OutputMode.EXTRACT_AUDIO_MP3 || outputMode == OutputMode.EXTRACT_AUDIO_M4A
+        val isImage = outputMode == OutputMode.EXPORT_GIF || outputMode == OutputMode.EXPORT_WEBP
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val baseDir = when {
+                isAudio -> Environment.DIRECTORY_MUSIC
+                isImage -> Environment.DIRECTORY_PICTURES
+                else -> Environment.DIRECTORY_MOVIES
+            }
+            val collection = when {
+                isAudio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                isImage -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                else -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            }
             val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, outName)
-                put(MediaStore.Video.Media.MIME_TYPE, container.mimeType)
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/MinabVideoCompressor")
-                put(MediaStore.Video.Media.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, outName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$baseDir/MinabVideoCompressor")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            val uri = resolver.insert(collection, values)
                 ?: error("Failed to create MediaStore output entry")
 
             try {
@@ -47,7 +75,7 @@ class MediaStoreOutputManager(private val context: Context) {
                 } ?: error("Failed to open output stream")
 
                 val doneValues = ContentValues().apply {
-                    put(MediaStore.Video.Media.IS_PENDING, 0)
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
                 resolver.update(uri, doneValues, null, null)
                 uri
@@ -56,19 +84,24 @@ class MediaStoreOutputManager(private val context: Context) {
                 throw t
             }
         } else {
+            val baseDir = when {
+                isAudio -> Environment.DIRECTORY_MUSIC
+                isImage -> Environment.DIRECTORY_PICTURES
+                else -> Environment.DIRECTORY_MOVIES
+            }
             @Suppress("DEPRECATION")
-            val moviesDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+            val destFolder = File(
+                Environment.getExternalStoragePublicDirectory(baseDir),
                 "MinabVideoCompressor"
             )
-            if (!moviesDir.exists()) moviesDir.mkdirs()
-            val destFile = File(moviesDir, outName)
+            if (!destFolder.exists()) destFolder.mkdirs()
+            val destFile = File(destFolder, outName)
             tempFile.copyTo(destFile, overwrite = true)
 
             MediaScannerConnection.scanFile(
                 context,
                 arrayOf(destFile.absolutePath),
-                arrayOf(container.mimeType),
+                arrayOf(mimeType),
                 null
             )
             FileProvider.getUriForFile(
@@ -116,7 +149,6 @@ class MediaStoreOutputManager(private val context: Context) {
                 DeleteResult.Failed
             }
         } catch (_: Exception) {
-            // Try fallback lookup if picker returned a MediaStore document URI
             try {
                 val id = ContentUris.parseId(sourceUri)
                 val mediaUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)

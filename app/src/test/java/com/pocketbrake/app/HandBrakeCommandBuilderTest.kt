@@ -1,15 +1,23 @@
 package com.pocketbrake.app.engine
 
+import com.pocketbrake.app.model.AspectCropPreset
+import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderSpeed
+import com.pocketbrake.app.model.EncoderTune
+import com.pocketbrake.app.model.FramerateMode
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMode
+import com.pocketbrake.app.model.ResolutionTierState
 import com.pocketbrake.app.model.TargetFramerate
 import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
+import com.pocketbrake.app.model.VideoRotation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -215,5 +223,90 @@ class HandBrakeCommandBuilderTest {
         assertTrue(hevcSame.estimatedOutputMb < x264Mid.estimatedOutputMb)
         assertTrue(hwMid.estimatedSpeedFps > x264Mid.estimatedSpeedFps * 2)
         assertTrue(hwMid.estimatedOutputMb > x264Mid.estimatedOutputMb)
+    }
+
+    @Test
+    fun availableResolutionsMarksOptimalGreenAndLimitsUpscaleToOneStep() {
+        val v720 = sample4k().copy(width = 1280, height = 720)
+        val choices = HandBrakeCommandBuilder.availableResolutions(v720)
+        assertEquals(
+            listOf(
+                TargetResolution.ORIGINAL,
+                TargetResolution.P360,
+                TargetResolution.P480,
+                TargetResolution.P720,
+                TargetResolution.P1080
+            ),
+            choices.map { it.resolution }
+        )
+        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P720 }.state)
+        assertEquals(ResolutionTierState.UPSCALE_WARN, choices.first { it.resolution == TargetResolution.P1080 }.state)
+        assertFalse(choices.any { it.resolution == TargetResolution.P2160 })
+    }
+
+    @Test
+    fun buildFfmpegArgsSupportsHandBrakeTuneDenoiseRotateSpeedAndPrivacyMetadata() {
+        val v = sample4k()
+        val cfg = CompressionConfig(
+            tune = EncoderTune.ANIMATION,
+            denoise = DenoiseLevel.MEDIUM,
+            sharpen = true,
+            rotation = VideoRotation.R90,
+            flipHorizontal = true,
+            aspectCrop = AspectCropPreset.R9_16,
+            speedMultiplier = 3.0f,
+            framerateMode = FramerateMode.CFR,
+            audioCodec = AudioCodecChoice.OPUS,
+            audioMono = true,
+            audioNormalize = true,
+            stripMetadata = true
+        )
+        val args = HandBrakeCommandBuilder.buildFfmpegArguments("/in.mp4", "/out.mkv", v, cfg)
+        val vf = args[args.indexOf("-vf") + 1]
+        val af = args[args.indexOf("-af") + 1]
+        assertTrue(vf.contains("transpose=1"))
+        assertTrue(vf.contains("hflip"))
+        assertTrue(vf.contains("hqdn3d="))
+        assertTrue(vf.contains("unsharp="))
+        assertTrue(vf.contains("setpts="))
+        assertTrue(af.contains("atempo=2.0"))
+        assertTrue(af.contains("dynaudnorm"))
+        assertTrue(args.contains("-tune"))
+        assertTrue(args.contains("animation"))
+        assertTrue(args.contains("cfr"))
+        assertTrue(args.contains("libopus"))
+        assertTrue(args.contains("-map_metadata"))
+        assertTrue(args.contains("-1"))
+    }
+
+    @Test
+    fun buildFfmpegArgsSupportsLosslessTrimAudioExtractAndGif() {
+        val v = sample4k()
+        val losslessArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4",
+            "/out.mp4",
+            v,
+            CompressionConfig(outputMode = OutputMode.LOSSLESS_TRIM, trimStartMs = 5_000L, trimEndMs = 15_000L)
+        )
+        assertTrue(losslessArgs.contains("-c"))
+        assertTrue(losslessArgs.contains("copy"))
+
+        val mp3Args = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4",
+            "/out.mp3",
+            v,
+            CompressionConfig(outputMode = OutputMode.EXTRACT_AUDIO_MP3)
+        )
+        assertTrue(mp3Args.contains("-vn"))
+        assertTrue(mp3Args.contains("libmp3lame"))
+
+        val gifArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4",
+            "/out.gif",
+            v,
+            CompressionConfig(outputMode = OutputMode.EXPORT_GIF)
+        )
+        assertTrue(gifArgs.contains("-loop"))
+        assertTrue(gifArgs.joinToString(" ").contains("palettegen"))
     }
 }

@@ -7,10 +7,11 @@ import com.pocketbrake.app.data.AppBugLogger
 import com.pocketbrake.app.data.PreferencesAndHistoryRepository
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
+import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
-import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ThermalLevel
 import com.pocketbrake.app.model.VideoInfo
 import kotlinx.coroutines.CancellationException
@@ -28,7 +29,7 @@ import kotlin.math.roundToInt
 
 /**
  * Process-scoped compression coordinator shared between UI ViewModels and ForegroundService.
- * Keeps live progress synchronized even if the user minimizes or closes the Activity.
+ * Keeps live progress and rich telemetry synchronized even if the user minimizes the Activity.
  */
 object CompressionCoordinator {
 
@@ -79,91 +80,78 @@ object CompressionCoordinator {
             var activeEngine = config.engine
 
             try {
-                for ((index, video) in videos.withIndex()) {
-                    activeVideoName = video.displayName
-                    val tempOut = File(
-                        appCtx.cacheDir,
-                        "minab_work_${System.currentTimeMillis()}.${config.container.ext}"
+                if (config.outputMode == OutputMode.MERGE_VIDEOS && videos.size > 1) {
+                    val primary = videos.first()
+                    activeVideoName = "${primary.displayName} (+${videos.size - 1})"
+                    activeEngine = CompressionEngine.SOFTWARE_FFMPEG
+                    val ext = HandBrakeCommandBuilder.outputExtension(config)
+                    val mime = HandBrakeCommandBuilder.outputMimeType(config)
+                    val tempOut = File(appCtx.cacheDir, "minab_merge_${System.currentTimeMillis()}.$ext")
+                    val totalSourceBytes = videos.sumOf { it.sizeBytes }
+                    val totalSourceMb = totalSourceBytes / (1024f * 1024f)
+                    val est = HandBrakeCommandBuilder.estimate(
+                        primary.copy(sizeBytes = totalSourceBytes, durationMs = videos.sumOf { it.durationMs }),
+                        config.copy(outputMode = OutputMode.COMPRESS_VIDEO)
                     )
-                    val startTimeMs = System.currentTimeMillis()
-                    var currentEngine = config.engine
-                    var fallbackTriggered = false
-
-                    // Media3 Transformer outputs MP4; non-MP4 containers route cleanly to FFmpeg
-                    val effectiveConfig = if (currentEngine == CompressionEngine.HARDWARE_MEDIACODEC &&
-                        config.container != OutputContainer.MP4
-                    ) {
-                        currentEngine = CompressionEngine.SOFTWARE_FFMPEG
-                        AppBugLogger.logInfo(
-                            category = "COORDINATOR",
-                            title = "Routed ${video.displayName} to HandBrake engine for ${config.container.label}",
-                            details = "Media3 Transformer muxes MP4 only; using FFmpeg for ${config.container.label} container."
-                        )
-                        config.copy(engine = CompressionEngine.SOFTWARE_FFMPEG)
-                    } else {
-                        config
-                    }
-                    activeEngine = currentEngine
+                    val resLabel = config.resolution.shortSidePx?.let { "${it}p" } ?: primary.resolutionBadge
+                    val startMs = System.currentTimeMillis()
 
                     _progress.value = CompressionProgress(
                         state = CompressionState.RUNNING,
-                        currentFileName = video.displayName,
-                        currentIndex = index,
-                        totalCount = videos.size,
+                        currentFileName = activeVideoName,
+                        currentIndex = 0,
+                        totalCount = 1,
                         progressFraction = 0f,
                         writtenMb = 0f,
                         currentFps = 0f,
-                        etaSeconds = HandBrakeCommandBuilder.estimate(video, effectiveConfig).estimatedTimeSec,
+                        etaSeconds = est.estimatedTimeSec,
                         thermalLevel = readThermalLevel(appCtx),
-                        activeEngine = currentEngine,
-                        activeCodec = effectiveConfig.codec,
-                        activeRf = effectiveConfig.rf
+                        activeEngine = CompressionEngine.SOFTWARE_FFMPEG,
+                        activeCodec = config.codec,
+                        activeRf = config.rf,
+                        sourceMb = totalSourceMb,
+                        estimatedOutputMb = est.estimatedOutputMb,
+                        targetResolutionLabel = resLabel,
+                        outputContainerLabel = config.container.label,
+                        outputMode = OutputMode.MERGE_VIDEOS
                     )
 
-                    val encodedFile = try {
-                        if (currentEngine == CompressionEngine.HARDWARE_MEDIACODEC) {
-                            runHardwareEncode(appCtx, hw, video, effectiveConfig, tempOut, index, videos.size)
+                    val encodedFile = sw.mergeVideos(
+                        videos = videos,
+                        config = config.copy(engine = CompressionEngine.SOFTWARE_FFMPEG),
+                        outputFile = tempOut,
+                        maxThreads = threadCapFor(readThermalLevel(appCtx))
+                    ) { upd ->
+                        val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000f).coerceAtLeast(0.5f)
+                        val eta = if (upd.progress > 0.02f) {
+                            ((elapsedSec / upd.progress) * (1f - upd.progress)).roundToInt().coerceAtLeast(1)
                         } else {
-                            runSoftwareEncode(appCtx, sw, video, effectiveConfig, tempOut, index, videos.size, false)
+                            est.estimatedTimeSec
                         }
-                    } catch (e: Throwable) {
-                        if (e is CancellationException || e is CompressionCancelledException) {
-                            tempOut.delete()
-                            throw e
-                        }
-                        // Seamless fallback to HandBrake x264 software engine if hardware rejects stream
-                        if (currentEngine == CompressionEngine.HARDWARE_MEDIACODEC) {
-                            tempOut.delete()
-                            currentEngine = CompressionEngine.SOFTWARE_FFMPEG
-                            activeEngine = currentEngine
-                            fallbackTriggered = true
-                            AppBugLogger.logWarn(
-                                category = "MEDIA3_FALLBACK",
-                                title = "Hardware fallback to HandBrake x264 for ${video.displayName}",
-                                details = "${e.javaClass.simpleName}: ${e.message ?: "(none)"}\n${e.stackTraceToString().take(1500)}"
-                            )
-                            val fallbackCfg = effectiveConfig.copy(engine = CompressionEngine.SOFTWARE_FFMPEG)
-                            runSoftwareEncode(appCtx, sw, video, fallbackCfg, tempOut, index, videos.size, true)
-                        } else {
-                            tempOut.delete()
-                            throw e
-                        }
+                        _progress.value = _progress.value.copy(
+                            progressFraction = upd.progress,
+                            writtenMb = upd.writtenBytes / (1024f * 1024f),
+                            currentFps = upd.fps,
+                            speedMultiplier = upd.speed,
+                            elapsedSeconds = elapsedSec.roundToInt(),
+                            etaSeconds = eta,
+                            thermalLevel = readThermalLevel(appCtx)
+                        )
                     }
 
-                    val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1000L)
+                    val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1000L)
                     val compressedBytes = encodedFile.length()
-                    val galleryUri = outputManager.saveToGallery(encodedFile, video.displayName, config.container)
+                    val galleryUri = outputManager.saveOutputFile(encodedFile, activeVideoName, ext, mime, OutputMode.MERGE_VIDEOS)
                     encodedFile.delete()
 
-                    val resLabel = config.resolution.shortSidePx?.let { "${it}p" } ?: video.resolutionBadge
                     val record = CompressionRecord(
                         id = UUID.randomUUID().toString(),
-                        fileName = video.displayName,
-                        sourceUriString = video.uri?.toString().orEmpty(),
+                        fileName = activeVideoName,
+                        sourceUriString = primary.uri?.toString().orEmpty(),
                         outputUriString = galleryUri.toString(),
-                        originalBytes = video.sizeBytes,
+                        originalBytes = totalSourceBytes,
                         compressedBytes = compressedBytes,
-                        engine = currentEngine,
+                        engine = CompressionEngine.SOFTWARE_FFMPEG,
                         codec = config.codec,
                         resolutionLabel = resLabel,
                         elapsedMs = elapsedMs,
@@ -172,6 +160,104 @@ object CompressionCoordinator {
                     )
                     prefsRepo.addCompressionRecord(record)
                     latestCompleted = record
+                } else {
+                    for ((index, video) in videos.withIndex()) {
+                        activeVideoName = video.displayName
+                        val needsSoftware = HandBrakeCommandBuilder.requiresSoftwareEngine(config)
+                        var currentEngine = if (needsSoftware) CompressionEngine.SOFTWARE_FFMPEG else config.engine
+                        var fallbackTriggered = false
+
+                        val effectiveConfig = if (currentEngine != config.engine) {
+                            config.copy(engine = currentEngine)
+                        } else {
+                            config
+                        }
+                        activeEngine = currentEngine
+
+                        val ext = HandBrakeCommandBuilder.outputExtension(effectiveConfig)
+                        val mime = HandBrakeCommandBuilder.outputMimeType(effectiveConfig)
+                        val tempOut = File(appCtx.cacheDir, "minab_work_${System.currentTimeMillis()}.$ext")
+                        val startTimeMs = System.currentTimeMillis()
+                        val est = HandBrakeCommandBuilder.estimate(video, effectiveConfig)
+                        val resLabel = effectiveConfig.resolution.shortSidePx?.let { "${it}p" } ?: video.resolutionBadge
+
+                        _progress.value = CompressionProgress(
+                            state = CompressionState.RUNNING,
+                            currentFileName = video.displayName,
+                            currentIndex = index,
+                            totalCount = videos.size,
+                            progressFraction = 0f,
+                            writtenMb = 0f,
+                            currentFps = 0f,
+                            etaSeconds = est.estimatedTimeSec,
+                            thermalLevel = readThermalLevel(appCtx),
+                            activeEngine = currentEngine,
+                            activeCodec = effectiveConfig.codec,
+                            activeRf = effectiveConfig.rf,
+                            sourceMb = est.effectiveSourceMb,
+                            estimatedOutputMb = est.estimatedOutputMb,
+                            targetResolutionLabel = resLabel,
+                            outputContainerLabel = ext.uppercase(),
+                            outputMode = effectiveConfig.outputMode
+                        )
+
+                        val encodedFile = try {
+                            if (currentEngine == CompressionEngine.HARDWARE_MEDIACODEC) {
+                                runHardwareEncode(appCtx, hw, video, effectiveConfig, tempOut, index, videos.size, est, resLabel)
+                            } else {
+                                runSoftwareEncode(appCtx, sw, video, effectiveConfig, tempOut, index, videos.size, false, est, resLabel)
+                            }
+                        } catch (e: Throwable) {
+                            if (e is CancellationException || e is CompressionCancelledException) {
+                                tempOut.delete()
+                                throw e
+                            }
+                            if (currentEngine == CompressionEngine.HARDWARE_MEDIACODEC) {
+                                tempOut.delete()
+                                currentEngine = CompressionEngine.SOFTWARE_FFMPEG
+                                activeEngine = currentEngine
+                                fallbackTriggered = true
+                                AppBugLogger.logWarn(
+                                    category = "MEDIA3_FALLBACK",
+                                    title = "Hardware fallback to HandBrake x264 for ${video.displayName}",
+                                    details = "${e.javaClass.simpleName}: ${e.message ?: "(none)"}\n${e.stackTraceToString().take(1500)}"
+                                )
+                                val fallbackCfg = effectiveConfig.copy(engine = CompressionEngine.SOFTWARE_FFMPEG)
+                                runSoftwareEncode(appCtx, sw, video, fallbackCfg, tempOut, index, videos.size, true, est, resLabel)
+                            } else {
+                                tempOut.delete()
+                                throw e
+                            }
+                        }
+
+                        val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1000L)
+                        val compressedBytes = encodedFile.length()
+                        val galleryUri = outputManager.saveOutputFile(
+                            tempFile = encodedFile,
+                            originalDisplayName = video.displayName,
+                            ext = ext,
+                            mimeType = mime,
+                            outputMode = effectiveConfig.outputMode
+                        )
+                        encodedFile.delete()
+
+                        val record = CompressionRecord(
+                            id = UUID.randomUUID().toString(),
+                            fileName = video.displayName,
+                            sourceUriString = video.uri?.toString().orEmpty(),
+                            outputUriString = galleryUri.toString(),
+                            originalBytes = video.sizeBytes,
+                            compressedBytes = compressedBytes,
+                            engine = currentEngine,
+                            codec = effectiveConfig.codec,
+                            resolutionLabel = resLabel,
+                            elapsedMs = elapsedMs,
+                            timestampMs = System.currentTimeMillis(),
+                            outputContainer = effectiveConfig.container
+                        )
+                        prefsRepo.addCompressionRecord(record)
+                        latestCompleted = record
+                    }
                 }
 
                 _progress.value = _progress.value.copy(
@@ -195,7 +281,7 @@ object CompressionCoordinator {
                     category = "COORDINATOR",
                     title = "Compression queue failed on $activeVideoName",
                     details = buildString {
-                        appendLine("Engine: $activeEngine | Codec: ${config.codec} | Container: ${config.container}")
+                        appendLine("Engine: $activeEngine | Codec: ${config.codec} | Container: ${config.container} | Mode: ${config.outputMode}")
                         appendLine("Resolution: ${config.resolution} | RF: ${config.rf} | Preset: ${config.preset}")
                         appendLine("Error: ${t.javaClass.simpleName}: ${t.message}")
                         append(t.stackTraceToString())
@@ -220,15 +306,13 @@ object CompressionCoordinator {
         outputFile: File,
         index: Int,
         totalCount: Int,
-        fallbackTriggered: Boolean
+        fallbackTriggered: Boolean,
+        est: CompressionEstimate,
+        resLabel: String
     ): File {
         val startMs = System.currentTimeMillis()
         val thermal = readThermalLevel(context)
-        val threadCap = when (thermal) {
-            ThermalLevel.HOT -> 4
-            ThermalLevel.WARM -> 6
-            ThermalLevel.NORMAL -> null
-        }
+        val threadCap = threadCapFor(thermal)
 
         return sw.encode(
             video = video,
@@ -242,7 +326,7 @@ object CompressionCoordinator {
             val eta = if (upd.progress > 0.02f) {
                 ((elapsedSec / upd.progress) * (1f - upd.progress)).roundToInt().coerceAtLeast(1)
             } else {
-                HandBrakeCommandBuilder.estimate(video, config).estimatedTimeSec
+                est.estimatedTimeSec
             }
 
             _progress.value = CompressionProgress(
@@ -253,12 +337,19 @@ object CompressionCoordinator {
                 progressFraction = upd.progress,
                 writtenMb = upd.writtenBytes / (1024f * 1024f),
                 currentFps = upd.fps,
+                speedMultiplier = upd.speed,
+                elapsedSeconds = elapsedSec.roundToInt(),
                 etaSeconds = eta,
                 thermalLevel = curThermal,
                 activeEngine = CompressionEngine.SOFTWARE_FFMPEG,
                 activeCodec = config.codec,
                 activeRf = config.rf,
-                fallbackNotice = fallbackTriggered
+                fallbackNotice = fallbackTriggered,
+                sourceMb = est.effectiveSourceMb,
+                estimatedOutputMb = est.estimatedOutputMb,
+                targetResolutionLabel = resLabel,
+                outputContainerLabel = HandBrakeCommandBuilder.outputExtension(config).uppercase(),
+                outputMode = config.outputMode
             )
         }
     }
@@ -270,10 +361,11 @@ object CompressionCoordinator {
         config: CompressionConfig,
         outputFile: File,
         index: Int,
-        totalCount: Int
+        totalCount: Int,
+        est: CompressionEstimate,
+        resLabel: String
     ): File {
         val startMs = System.currentTimeMillis()
-        val est = HandBrakeCommandBuilder.estimate(video, config)
         return hw.encode(video, config, outputFile, preview5s = false) { upd ->
             val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000f).coerceAtLeast(0.5f)
             val eta = if (upd.progress > 0.02f) {
@@ -289,13 +381,26 @@ object CompressionCoordinator {
                 progressFraction = upd.progress,
                 writtenMb = upd.writtenBytes / (1024f * 1024f),
                 currentFps = est.estimatedSpeedFps.toFloat(),
+                speedMultiplier = (est.estimatedSpeedFps / video.fps.coerceAtLeast(24f)),
+                elapsedSeconds = elapsedSec.roundToInt(),
                 etaSeconds = eta,
                 thermalLevel = readThermalLevel(context),
                 activeEngine = CompressionEngine.HARDWARE_MEDIACODEC,
                 activeCodec = config.codec,
-                activeRf = config.rf
+                activeRf = config.rf,
+                sourceMb = est.effectiveSourceMb,
+                estimatedOutputMb = est.estimatedOutputMb,
+                targetResolutionLabel = resLabel,
+                outputContainerLabel = config.container.label,
+                outputMode = config.outputMode
             )
         }
+    }
+
+    private fun threadCapFor(thermal: ThermalLevel): Int? = when (thermal) {
+        ThermalLevel.HOT -> 4
+        ThermalLevel.WARM -> 6
+        ThermalLevel.NORMAL -> null
     }
 
     fun cancel() {

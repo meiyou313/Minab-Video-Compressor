@@ -17,7 +17,18 @@ enum class VideoCodec(val label: String) {
 enum class OutputContainer(val ext: String, val mimeType: String, val label: String) {
     MP4("mp4", "video/mp4", "MP4"),
     MOV("mov", "video/quicktime", "MOV"),
-    MKV("mkv", "video/x-matroska", "MKV")
+    MKV("mkv", "video/x-matroska", "MKV"),
+    WEBM("webm", "video/webm", "WebM")
+}
+
+enum class OutputMode {
+    COMPRESS_VIDEO,
+    LOSSLESS_TRIM,
+    EXTRACT_AUDIO_MP3,
+    EXTRACT_AUDIO_M4A,
+    EXPORT_GIF,
+    EXPORT_WEBP,
+    MERGE_VIDEOS
 }
 
 enum class CompressionPreset {
@@ -34,13 +45,91 @@ enum class EncoderSpeed(val ffmpegPreset: String, val svtPreset: Int, val label:
     SLOW("slow", 4, "Slow")
 }
 
+enum class EncoderTune(val ffmpegValue: String?, val label: String) {
+    NONE(null, "Default"),
+    FILM("film", "Film"),
+    ANIMATION("animation", "Animation"),
+    GRAIN("grain", "Grain"),
+    FAST_DECODE("fastdecode", "Fast Decode")
+}
+
+enum class FramerateMode {
+    VFR,
+    CFR
+}
+
+enum class EncoderProfile(val ffmpegValue: String, val label: String) {
+    HIGH("high", "High"),
+    MAIN("main", "Main"),
+    BASELINE("baseline", "Baseline")
+}
+
+enum class DenoiseLevel(val filterArgs: String?) {
+    OFF(null),
+    LIGHT("hqdn3d=2:1.5:3:2"),
+    MEDIUM("hqdn3d=4:3:6:4.5"),
+    STRONG("hqdn3d=7:5:8:6")
+}
+
+enum class VideoRotation(val degrees: Int) {
+    R0(0),
+    R90(90),
+    R180(180),
+    R270(270)
+}
+
+enum class AspectCropPreset(val ratio: Float?, val label: String) {
+    NONE(null, "Off"),
+    R16_9(16f / 9f, "16:9"),
+    R9_16(9f / 16f, "9:16"),
+    R1_1(1f, "1:1"),
+    R4_5(4f / 5f, "4:5")
+}
+
+enum class SubtitleMode {
+    NONE,
+    COPY,
+    BURN_SRT
+}
+
+enum class AudioCodecChoice(val ffmpegName: String, val label: String) {
+    AAC("aac", "AAC"),
+    OPUS("libopus", "Opus")
+}
+
+enum class AudioSampleRate(val hz: Int?) {
+    AUTO(null),
+    HZ_44100(44100),
+    HZ_48000(48000)
+}
+
+enum class WatermarkPosition(val label: String) {
+    BOTTOM_RIGHT("BR"),
+    BOTTOM_LEFT("BL"),
+    TOP_RIGHT("TR"),
+    TOP_LEFT("TL"),
+    CENTER("C")
+}
+
 enum class TargetResolution(val shortSidePx: Int?) {
     ORIGINAL(null),
+    P2160(2160),
     P1080(1080),
     P720(720),
     P480(480),
     P360(360)
 }
+
+enum class ResolutionTierState {
+    NORMAL,
+    OPTIMAL,
+    UPSCALE_WARN
+}
+
+data class ResolutionChoice(
+    val resolution: TargetResolution,
+    val state: ResolutionTierState
+)
 
 enum class TargetFramerate(val fps: Int?) {
     VFR_ORIGINAL(null),
@@ -87,7 +176,20 @@ enum class AppAppearance(val id: String) {
 
 enum class AppLanguage(val code: String) {
     FA("fa"),
-    EN("en")
+    EN("en"),
+    AR("ar"),
+    TR("tr"),
+    ES("es"),
+    FR("fr"),
+    DE("de"),
+    RU("ru"),
+    ZH("zh"),
+    HI("hi"),
+    PT("pt"),
+    IT("it"),
+    JA("ja"),
+    KO("ko"),
+    ID("id")
 }
 
 data class VideoInfo(
@@ -101,7 +203,9 @@ data class VideoInfo(
     val videoCodec: String,
     val bitrateBps: Long,
     val thumbnail: Bitmap? = null,
-    val filmstripFrames: List<Bitmap> = emptyList()
+    val filmstripFrames: List<Bitmap> = emptyList(),
+    val audioTrackCount: Int = 1,
+    val subtitleTrackCount: Int = 0
 ) {
     val sizeMb: Float get() = sizeBytes / (1024f * 1024f)
     val durationSec: Float get() = (durationMs / 1000f).coerceAtLeast(1f)
@@ -131,7 +235,45 @@ data class CompressionConfig(
     val fastStart: Boolean = true,
     val targetSizeMb: Int = 25,
     val trimStartMs: Long = 0L,
-    val trimEndMs: Long? = null
+    val trimEndMs: Long? = null,
+    val outputMode: OutputMode = OutputMode.COMPRESS_VIDEO,
+    val allowUpscale: Boolean = false,
+    val tune: EncoderTune = EncoderTune.NONE,
+    val framerateMode: FramerateMode = FramerateMode.VFR,
+    val encoderProfile: EncoderProfile = EncoderProfile.HIGH,
+    val tenBitColor: Boolean = false,
+    val twoPass: Boolean = false,
+    val denoise: DenoiseLevel = DenoiseLevel.OFF,
+    val sharpen: Boolean = false,
+    val deinterlace: Boolean = false,
+    val grayscale: Boolean = false,
+    val hdrToSdr: Boolean = false,
+    val rotation: VideoRotation = VideoRotation.R0,
+    val flipHorizontal: Boolean = false,
+    val aspectCrop: AspectCropPreset = AspectCropPreset.NONE,
+    val brightness: Float = 0f,
+    val contrast: Float = 1f,
+    val saturation: Float = 1f,
+    val speedMultiplier: Float = 1f,
+    val audioCodec: AudioCodecChoice = AudioCodecChoice.AAC,
+    val audioMono: Boolean = false,
+    val audioNormalize: Boolean = false,
+    val audioSampleRate: AudioSampleRate = AudioSampleRate.AUTO,
+    val audioTrackIndex: Int = 0,
+    val subtitleMode: SubtitleMode = SubtitleMode.NONE,
+    val externalSrtUriString: String? = null,
+    val keepChapters: Boolean = true,
+    val stripMetadata: Boolean = false,
+    val watermarkText: String = "",
+    val watermarkImageUriString: String? = null,
+    val watermarkPosition: WatermarkPosition = WatermarkPosition.BOTTOM_RIGHT,
+    val watermarkOpacity: Float = 0.72f
+)
+
+data class SavedUserPreset(
+    val id: String,
+    val name: String,
+    val config: CompressionConfig
 )
 
 data class CompressionEstimate(
@@ -160,7 +302,15 @@ data class CompressionProgress(
     val activeRf: Int = 23,
     val fallbackNotice: Boolean = false,
     val errorMessage: String? = null,
-    val latestResult: CompressionRecord? = null
+    val latestResult: CompressionRecord? = null,
+    val sourceMb: Float = 0f,
+    val estimatedOutputMb: Float = 0f,
+    val speedMultiplier: Float = 0f,
+    val elapsedSeconds: Int = 0,
+    val targetResolutionLabel: String = "",
+    val outputContainerLabel: String = "MP4",
+    val phaseLabel: String = "",
+    val outputMode: OutputMode = OutputMode.COMPRESS_VIDEO
 )
 
 data class CompressionRecord(

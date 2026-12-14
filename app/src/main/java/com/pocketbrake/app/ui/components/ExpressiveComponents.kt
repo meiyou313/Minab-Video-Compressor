@@ -103,7 +103,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pocketbrake.app.R
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
+import androidx.compose.ui.res.painterResource
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabMotion
@@ -119,34 +121,14 @@ import kotlin.math.sin
 @Composable
 fun MinabBrandMark(
     modifier: Modifier = Modifier,
-    containerSize: Dp = 32.dp
+    containerSize: Dp = 36.dp
 ) {
-    val colors = LocalMinabColors.current
-    Box(
-        modifier = modifier
-            .size(containerSize)
-            .clip(RoundedCornerShape(MinabRadius.Control))
-            .background(colors.accent),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.size(containerSize * 0.56f)) {
-            val s = 1.75.dp.toPx()
-            drawRoundRect(
-                color = Color.White,
-                topLeft = Offset(size.width * 0.1f, size.height * 0.16f),
-                size = Size(size.width * 0.8f, size.height * 0.68f),
-                cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
-                style = Stroke(width = s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            val tri = Path().apply {
-                moveTo(size.width * 0.42f, size.height * 0.35f)
-                lineTo(size.width * 0.65f, size.height * 0.50f)
-                lineTo(size.width * 0.42f, size.height * 0.65f)
-                close()
-            }
-            drawPath(tri, Color.White)
-        }
-    }
+    Image(
+        painter = painterResource(id = R.drawable.ic_minab_bird),
+        contentDescription = "Minab Video Compressor",
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(containerSize)
+    )
 }
 
 @Composable

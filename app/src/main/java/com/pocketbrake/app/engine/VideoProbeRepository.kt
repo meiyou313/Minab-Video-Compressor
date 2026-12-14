@@ -96,6 +96,8 @@ class VideoProbeRepository(private val context: Context) {
 
         var fps = 30f
         var videoCodec = "H.264"
+        var audioTrackCount = 1
+        var subtitleTrackCount = 0
 
         runCatching {
             val safPath = FFmpegKitConfig.getSafParameterForRead(context, uri)
@@ -109,7 +111,8 @@ class VideoProbeRepository(private val context: Context) {
                     if (sizeBytes <= 0L) {
                         sizeBytes = info.size?.toLongOrNull() ?: 0L
                     }
-                    val vStream = info.streams?.firstOrNull { it.type == "video" }
+                    val streams = info.streams.orEmpty()
+                    val vStream = streams.firstOrNull { it.type == "video" }
                     if (vStream != null) {
                         videoCodec = (vStream.codec ?: "h264").uppercase()
                         val rawW = vStream.width?.toInt() ?: 0
@@ -120,6 +123,9 @@ class VideoProbeRepository(private val context: Context) {
                         }
                         fps = parseFps(vStream.averageFrameRate ?: vStream.realFrameRate)
                     }
+                    val aCount = streams.count { it.type == "audio" }
+                    audioTrackCount = aCount
+                    subtitleTrackCount = streams.count { it.type == "subtitle" }
                 }
             }
         }.onFailure { t ->
@@ -140,7 +146,9 @@ class VideoProbeRepository(private val context: Context) {
             fps = fps.coerceIn(10f, 120f),
             videoCodec = videoCodec,
             bitrateBps = bitrateBps,
-            thumbnail = thumb
+            thumbnail = thumb,
+            audioTrackCount = audioTrackCount,
+            subtitleTrackCount = subtitleTrackCount
         )
     }
 

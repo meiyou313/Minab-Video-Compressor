@@ -1,23 +1,35 @@
 package com.pocketbrake.app.engine
 
+import com.pocketbrake.app.model.AspectCropPreset
+import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
+import com.pocketbrake.app.model.AudioSampleRate
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.EncoderSpeed
+import com.pocketbrake.app.model.EncoderTune
+import com.pocketbrake.app.model.FramerateMode
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMode
+import com.pocketbrake.app.model.ResolutionChoice
+import com.pocketbrake.app.model.ResolutionTierState
+import com.pocketbrake.app.model.SubtitleMode
 import com.pocketbrake.app.model.TargetFramerate
 import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
+import com.pocketbrake.app.model.VideoRotation
+import com.pocketbrake.app.model.WatermarkPosition
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Pure Kotlin engine translator & estimator modeled on HandBrake's preset and CRF philosophy.
+ * Pure Kotlin engine translator & estimator modeled on HandBrake's preset, filter, and CRF philosophy.
  * Contains zero Android framework dependencies so every calculation can be unit-tested on JVM.
  */
 object HandBrakeCommandBuilder {
@@ -32,7 +44,8 @@ object HandBrakeCommandBuilder {
                 speed = EncoderSpeed.FAST,
                 resolution = TargetResolution.P1080,
                 framerate = TargetFramerate.VFR_ORIGINAL,
-                audioMode = AudioMode.AAC_128
+                audioMode = AudioMode.AAC_128,
+                allowUpscale = false
             )
             CompressionPreset.SOCIAL -> current.copy(
                 preset = preset,
@@ -41,7 +54,8 @@ object HandBrakeCommandBuilder {
                 speed = EncoderSpeed.FAST,
                 resolution = TargetResolution.P720,
                 framerate = TargetFramerate.FPS_30,
-                audioMode = AudioMode.AAC_96
+                audioMode = AudioMode.AAC_96,
+                allowUpscale = false
             )
             CompressionPreset.TARGET_SIZE -> current.copy(
                 preset = preset,
@@ -57,27 +71,176 @@ object HandBrakeCommandBuilder {
                 speed = EncoderSpeed.MEDIUM,
                 resolution = TargetResolution.ORIGINAL,
                 framerate = TargetFramerate.VFR_ORIGINAL,
-                audioMode = AudioMode.AAC_192
+                audioMode = AudioMode.AAC_192,
+                allowUpscale = false
             )
         }
     }
 
-    fun effectiveDurationSec(durationMs: Long, trimStartMs: Long, trimEndMs: Long?): Float {
+    /**
+     * Requirement #4:
+     * - Returns ORIGINAL + concrete tiers <= source + AT MOST ONE tier strictly > source (marked UPSCALE_WARN).
+     * - Marks the optimal resolution as OPTIMAL:
+     *   - >= 1440p -> 1080p
+     *   - 1080p     -> 1080p
+     *   - 720p      -> 720p
+     *   - 480p      -> 480p
+     *   - < 420p    -> ORIGINAL
+     */
+    fun availableResolutions(video: VideoInfo): List<ResolutionChoice> {
+        val src = video.shortSide
+        val orderedTiers = listOf(
+            TargetResolution.P360,
+            TargetResolution.P480,
+            TargetResolution.P720,
+            TargetResolution.P1080,
+            TargetResolution.P2160
+        )
+
+        val optimalTarget: TargetResolution = when {
+            src >= 1000 -> TargetResolution.P1080
+            src >= 680 -> TargetResolution.P720
+            src >= 440 -> TargetResolution.P480
+            else -> TargetResolution.ORIGINAL
+        }
+
+        val belowOrEqual = orderedTiers.filter { (it.shortSidePx ?: 0) <= src + 20 }
+        val oneAbove = orderedTiers.firstOrNull { (it.shortSidePx ?: 0) > src + 20 }
+
+        return buildList {
+            add(
+                ResolutionChoice(
+                    resolution = TargetResolution.ORIGINAL,
+                    state = if (optimalTarget == TargetResolution.ORIGINAL) {
+                        ResolutionTierState.OPTIMAL
+                    } else {
+                        ResolutionTierState.NORMAL
+                    }
+                )
+            )
+            belowOrEqual.forEach { res ->
+                add(
+                    ResolutionChoice(
+                        resolution = res,
+                        state = if (res == optimalTarget) {
+                            ResolutionTierState.OPTIMAL
+                        } else {
+                            ResolutionTierState.NORMAL
+                        }
+                    )
+                )
+            }
+            if (oneAbove != null) {
+                add(ResolutionChoice(resolution = oneAbove, state = ResolutionTierState.UPSCALE_WARN))
+            }
+        }
+    }
+
+    /**
+     * Adjusts resolution cleanly when a new video is picked so defaults never leave an unintended upscale selected.
+     */
+    fun clampResolutionForSource(current: CompressionConfig, video: VideoInfo): CompressionConfig {
+        val choices = availableResolutions(video)
+        val allowed = choices.map { it.resolution }.toSet()
+        val chosenChoice = choices.firstOrNull { it.resolution == current.resolution }
+        return when {
+            current.resolution !in allowed || chosenChoice?.state == ResolutionTierState.UPSCALE_WARN -> {
+                val opt = choices.firstOrNull { it.state == ResolutionTierState.OPTIMAL }?.resolution
+                    ?: TargetResolution.ORIGINAL
+                current.copy(resolution = opt, allowUpscale = false)
+            }
+            else -> current.copy(allowUpscale = false)
+        }
+    }
+
+    fun isLikelyAlreadyCompressed(video: VideoInfo): Boolean {
+        val bps = video.bitrateBps
+        if (bps <= 0L) return false
+        val threshold = when {
+            video.shortSide >= 1080 -> 2_200_000L
+            video.shortSide >= 720 -> 1_100_000L
+            else -> 650_000L
+        }
+        return bps < threshold
+    }
+
+    fun effectiveDurationSec(
+        durationMs: Long,
+        trimStartMs: Long,
+        trimEndMs: Long?,
+        speedMultiplier: Float = 1f
+    ): Float {
         val totalMs = durationMs.coerceAtLeast(1000L)
         val start = trimStartMs.coerceIn(0L, totalMs - 1000L)
         val end = (trimEndMs ?: totalMs).coerceIn(start + 1000L, totalMs)
-        return ((end - start) / 1000f).coerceAtLeast(1f)
+        val rawSec = ((end - start) / 1000f).coerceAtLeast(1f)
+        val safeSpeed = speedMultiplier.coerceIn(0.5f, 4f)
+        return (rawSec / safeSpeed).coerceAtLeast(0.5f)
     }
 
     fun estimate(video: VideoInfo, config: CompressionConfig): CompressionEstimate {
         val totalSec = video.durationSec.coerceAtLeast(1f)
-        val effSec = effectiveDurationSec(video.durationMs, config.trimStartMs, config.trimEndMs)
-        val trimFraction = (effSec / totalSec).coerceIn(0.02f, 1f)
+        val effSec = effectiveDurationSec(
+            video.durationMs,
+            config.trimStartMs,
+            config.trimEndMs,
+            if (config.outputMode == OutputMode.COMPRESS_VIDEO) config.speedMultiplier else 1f
+        )
+        val rawTrimSec = effectiveDurationSec(video.durationMs, config.trimStartMs, config.trimEndMs, 1f)
+        val trimFraction = (rawTrimSec / totalSec).coerceIn(0.02f, 1f)
         val effOrigMb = (video.sizeMb * trimFraction).coerceAtLeast(0.5f)
+
+        when (config.outputMode) {
+            OutputMode.LOSSLESS_TRIM -> {
+                return CompressionEstimate(
+                    effectiveSourceMb = effOrigMb,
+                    effectiveDurationSec = effSec,
+                    estimatedOutputMb = effOrigMb,
+                    savingsPercent = 0,
+                    estimatedSpeedFps = 600,
+                    estimatedTimeSec = 2,
+                    targetVideoBitrateKbps = (video.bitrateBps / 1000L).toInt().coerceAtLeast(500),
+                    estimatedVmaf = 100f
+                )
+            }
+            OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> {
+                val kbps = if (config.outputMode == OutputMode.EXTRACT_AUDIO_MP3) 192 else (config.audioMode.bitrateKbps ?: 128)
+                val outMb = ((kbps * effSec) / 8192f).coerceAtLeast(0.2f)
+                val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(5, 99)
+                return CompressionEstimate(
+                    effectiveSourceMb = effOrigMb,
+                    effectiveDurationSec = effSec,
+                    estimatedOutputMb = outMb,
+                    savingsPercent = sav,
+                    estimatedSpeedFps = 400,
+                    estimatedTimeSec = 3,
+                    targetVideoBitrateKbps = kbps,
+                    estimatedVmaf = 99f
+                )
+            }
+            OutputMode.EXPORT_GIF, OutputMode.EXPORT_WEBP -> {
+                val factor = if (config.outputMode == OutputMode.EXPORT_GIF) 0.55f else 0.30f
+                val outMb = (effSec * factor).coerceIn(0.3f, effOrigMb)
+                val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(0, 95)
+                return CompressionEstimate(
+                    effectiveSourceMb = effOrigMb,
+                    effectiveDurationSec = effSec,
+                    estimatedOutputMb = outMb,
+                    savingsPercent = sav,
+                    estimatedSpeedFps = 25,
+                    estimatedTimeSec = (effSec * 0.6f).roundToInt().coerceAtLeast(3),
+                    targetVideoBitrateKbps = 800,
+                    estimatedVmaf = 85f
+                )
+            }
+            OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS -> Unit
+        }
 
         val targetShort = config.resolution.shortSidePx
         val resFactor = when {
             targetShort == null -> 1.0f
+            video.shortSide < targetShort && config.allowUpscale ->
+                ((targetShort.toFloat() / video.shortSide.toFloat()).pow(1.65f)).coerceIn(1.1f, 3.8f)
             video.shortSide <= targetShort -> 0.96f
             else -> ((targetShort.toFloat() / video.shortSide.toFloat()).pow(1.45f)).coerceIn(0.16f, 0.96f)
         }
@@ -94,7 +257,12 @@ object HandBrakeCommandBuilder {
             VideoCodec.AV1 -> 0.58f
         }
 
-        val efficiencyFactor = if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC) {
+        val denoiseFactor = when (config.denoise.filterArgs) {
+            null -> 1.0f
+            else -> 0.88f
+        }
+
+        val efficiencyFactor = if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC && !config.allowUpscale) {
             1.22f
         } else {
             when (config.speed) {
@@ -107,7 +275,11 @@ object HandBrakeCommandBuilder {
 
         val rfScale = 0.89f.pow(config.rf - 23)
 
-        val audioKbps = config.audioMode.bitrateKbps ?: 192
+        val audioKbps = when {
+            config.audioMode == AudioMode.MUTE -> 0
+            config.audioMono -> ((config.audioMode.bitrateKbps ?: 128) / 2).coerceAtLeast(48)
+            else -> config.audioMode.bitrateKbps ?: 192
+        }
         val audioMb = (audioKbps * effSec) / 8192f
 
         val estOutMb: Float
@@ -119,24 +291,36 @@ object HandBrakeCommandBuilder {
             val totalKbps = ((clampedTargetMb * 8192f) / effSec).roundToInt()
             targetVideoBitrateKbps = (totalKbps - audioKbps).coerceAtLeast(180)
         } else {
-            // Re-encoding already heavily compressed HEVC/AV1 needs a conservative factor
             val sourceNormalized = if (video.videoCodec.contains("hevc", true) ||
                 video.videoCodec.contains("265", true) ||
                 video.videoCodec.contains("av1", true)
             ) 0.62f else 0.43f
 
             val rawVideoMb = effOrigMb * sourceNormalized * resFactor * fpsFactor *
-                codecFactor * efficiencyFactor * rfScale
-            estOutMb = (rawVideoMb + audioMb).coerceIn(0.4f, max(0.5f, effOrigMb * 0.94f))
+                codecFactor * efficiencyFactor * denoiseFactor * rfScale
+            val maxCap = if (config.allowUpscale && (targetShort ?: 0) > video.shortSide) {
+                effOrigMb * 2.5f
+            } else {
+                max(0.5f, effOrigMb * 0.94f)
+            }
+            estOutMb = (rawVideoMb + audioMb).coerceIn(0.4f, maxCap)
             targetVideoBitrateKbps = (((estOutMb - audioMb).coerceAtLeast(0.2f) * 8192f) / effSec)
                 .roundToInt()
                 .coerceAtLeast(350)
         }
 
-        val savingsPct = ((1f - (estOutMb / effOrigMb)) * 100f).roundToInt().coerceIn(3, 96)
+        val savingsPct = if (estOutMb >= effOrigMb) {
+            0
+        } else {
+            ((1f - (estOutMb / effOrigMb)) * 100f).roundToInt().coerceIn(1, 96)
+        }
 
-        val outShort = targetShort?.let { min(video.shortSide, it) } ?: video.shortSide
-        val estFpsSpeed = if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC) {
+        val outShort = when {
+            targetShort == null -> video.shortSide
+            config.allowUpscale -> targetShort
+            else -> min(video.shortSide, targetShort)
+        }
+        val estFpsSpeed = if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC && !config.allowUpscale) {
             val baseHw = when {
                 outShort <= 480 -> 210
                 outShort <= 720 -> 175
@@ -193,15 +377,123 @@ object HandBrakeCommandBuilder {
         )
     }
 
-    fun buildScaleFilter(video: VideoInfo, targetResolution: TargetResolution): String? {
+    fun buildScaleFilter(video: VideoInfo, targetResolution: TargetResolution): String? =
+        buildScaleFilter(video, targetResolution, allowUpscale = false)
+
+    fun buildScaleFilter(
+        video: VideoInfo,
+        targetResolution: TargetResolution,
+        allowUpscale: Boolean
+    ): String? {
         val targetShort = targetResolution.shortSidePx ?: return null
-        if (video.shortSide <= targetShort) return null
-        // Preserve aspect ratio & force even dimensions (-2) on whichever axis is scaled.
-        return if (video.width >= video.height) {
-            "scale=-2:'min(ih,$targetShort)'"
+        if (!allowUpscale && video.shortSide <= targetShort) return null
+        return if (allowUpscale && video.shortSide < targetShort) {
+            if (video.width >= video.height) {
+                "scale=-2:$targetShort:flags=lanczos"
+            } else {
+                "scale=$targetShort:-2:flags=lanczos"
+            }
         } else {
-            "scale='min(iw,$targetShort)':-2"
+            if (video.width >= video.height) {
+                "scale=-2:'min(ih,$targetShort)'"
+            } else {
+                "scale='min(iw,$targetShort)':-2"
+            }
         }
+    }
+
+    fun buildAtempoChain(speedMultiplier: Float): List<String> {
+        var rem = speedMultiplier.coerceIn(0.5f, 4f)
+        if (abs(rem - 1f) < 0.02f) return emptyList()
+        val filters = mutableListOf<String>()
+        while (rem > 2.0f + 1e-4f) {
+            filters.add("atempo=2.0")
+            rem /= 2.0f
+        }
+        while (rem < 0.5f - 1e-4f) {
+            filters.add("atempo=0.5")
+            rem /= 0.5f
+        }
+        filters.add(String.format(java.util.Locale.US, "atempo=%.3f", rem))
+        return filters
+    }
+
+    fun buildVideoFilterChain(
+        video: VideoInfo,
+        config: CompressionConfig,
+        detectedCrop: String? = null
+    ): List<String> {
+        val vf = mutableListOf<String>()
+
+        if (config.deinterlace) {
+            vf.add("yadif=0:-1:0")
+        }
+
+        if (config.aspectCrop != AspectCropPreset.NONE && config.aspectCrop.ratio != null) {
+            val r = config.aspectCrop.ratio
+            val expr = String.format(
+                java.util.Locale.US,
+                "crop='trunc(min(iw\\,ih*%.4f)/2)*2':'trunc(min(ih\\,iw/%.4f)/2)*2'",
+                r,
+                r
+            )
+            vf.add(expr)
+        } else if (config.autoCrop && !detectedCrop.isNullOrBlank()) {
+            vf.add(detectedCrop)
+        }
+
+        when (config.rotation) {
+            VideoRotation.R0 -> Unit
+            VideoRotation.R90 -> vf.add("transpose=1")
+            VideoRotation.R180 -> {
+                vf.add("transpose=1")
+                vf.add("transpose=1")
+            }
+            VideoRotation.R270 -> vf.add("transpose=2")
+        }
+        if (config.flipHorizontal) {
+            vf.add("hflip")
+        }
+
+        config.denoise.filterArgs?.let { vf.add(it) }
+
+        val rotatedVideo = if (config.rotation == VideoRotation.R90 || config.rotation == VideoRotation.R270) {
+            video.copy(width = video.height, height = video.width)
+        } else {
+            video
+        }
+        buildScaleFilter(rotatedVideo, config.resolution, config.allowUpscale)?.let { vf.add(it) }
+
+        if (config.sharpen) {
+            vf.add("unsharp=5:5:0.75:5:5:0.0")
+        }
+
+        if (abs(config.brightness) > 0.02f || abs(config.contrast - 1f) > 0.02f || abs(config.saturation - 1f) > 0.02f) {
+            vf.add(
+                String.format(
+                    java.util.Locale.US,
+                    "eq=brightness=%.2f:contrast=%.2f:saturation=%.2f",
+                    config.brightness.coerceIn(-0.4f, 0.4f),
+                    config.contrast.coerceIn(0.6f, 1.5f),
+                    config.saturation.coerceIn(0f, 1.8f)
+                )
+            )
+        }
+
+        if (config.grayscale) {
+            vf.add("hue=s=0")
+        }
+
+        if (config.hdrToSdr) {
+            vf.add("eq=contrast=1.08:saturation=1.12,format=yuv420p")
+        }
+
+        if (abs(config.speedMultiplier - 1f) >= 0.02f) {
+            val ptsFactor = 1f / config.speedMultiplier.coerceIn(0.5f, 4f)
+            vf.add(String.format(java.util.Locale.US, "setpts=%.4f*PTS", ptsFactor))
+        }
+
+        return vf
     }
 
     fun buildFfmpegArguments(
@@ -212,7 +504,11 @@ object HandBrakeCommandBuilder {
         preview5s: Boolean = false,
         detectedCrop: String? = null,
         maxThreads: Int? = null,
-        useAomForAv1: Boolean = false
+        useAomForAv1: Boolean = false,
+        passNumber: Int? = null,
+        passLogPrefix: String? = null,
+        watermarkPngPath: String? = null,
+        externalSrtPath: String? = null
     ): List<String> {
         val args = mutableListOf("-y")
 
@@ -245,133 +541,346 @@ object HandBrakeCommandBuilder {
         args.add("-i")
         args.add(inputPath)
 
-        // Explicit stream mapping avoids data/timecode/motion tracks crashing MP4/MOV/MKV muxers
-        args.add("-map")
-        args.add("0:v:0")
-        if (config.audioMode != AudioMode.MUTE) {
-            args.add("-map")
-            args.add("0:a:0?")
+        // Special Fast Output Modes (when not in 5s preview)
+        if (!preview5s) {
+            when (config.outputMode) {
+                OutputMode.LOSSLESS_TRIM -> {
+                    args.add("-map")
+                    args.add("0:v:0")
+                    if (config.audioMode != AudioMode.MUTE) {
+                        args.add("-map")
+                        args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+                    } else {
+                        args.add("-an")
+                    }
+                    args.add("-c")
+                    args.add("copy")
+                    if (config.stripMetadata) {
+                        args.add("-map_metadata")
+                        args.add("-1")
+                    }
+                    args.add(outputPath)
+                    return args
+                }
+
+                OutputMode.EXTRACT_AUDIO_MP3 -> {
+                    args.add("-vn")
+                    args.add("-map")
+                    args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}")
+                    args.add("-c:a")
+                    args.add("libmp3lame")
+                    args.add("-b:a")
+                    args.add("192k")
+                    if (config.audioMono) {
+                        args.add("-ac")
+                        args.add("1")
+                    }
+                    args.add(outputPath)
+                    return args
+                }
+
+                OutputMode.EXTRACT_AUDIO_M4A -> {
+                    args.add("-vn")
+                    args.add("-map")
+                    args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}")
+                    args.add("-c:a")
+                    args.add("aac")
+                    args.add("-b:a")
+                    args.add("${config.audioMode.bitrateKbps ?: 128}k")
+                    if (config.audioMono) {
+                        args.add("-ac")
+                        args.add("1")
+                    }
+                    args.add(outputPath)
+                    return args
+                }
+
+                OutputMode.EXPORT_GIF -> {
+                    args.add("-vf")
+                    args.add("fps=12,scale='min(iw,480)':-2:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer")
+                    args.add("-loop")
+                    args.add("0")
+                    args.add(outputPath)
+                    return args
+                }
+
+                OutputMode.EXPORT_WEBP -> {
+                    args.add("-vf")
+                    args.add("fps=14,scale='min(iw,540)':-2:flags=lanczos")
+                    args.add("-c:v")
+                    args.add("libwebp")
+                    args.add("-lossless")
+                    args.add("0")
+                    args.add("-q:v")
+                    args.add("68")
+                    args.add("-loop")
+                    args.add("0")
+                    args.add("-an")
+                    args.add(outputPath)
+                    return args
+                }
+
+                OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS -> Unit
+            }
         }
 
-        val vfParts = mutableListOf<String>()
-        if (config.autoCrop && !detectedCrop.isNullOrBlank()) {
-            vfParts.add(detectedCrop)
+        val hasWatermark = !watermarkPngPath.isNullOrBlank() && passNumber != 1
+        var extraInputIdx = 1
+        val watermarkIdx = if (hasWatermark) {
+            args.add("-i")
+            args.add(watermarkPngPath!!)
+            extraInputIdx++
+        } else {
+            -1
         }
-        buildScaleFilter(video, config.resolution)?.let { vfParts.add(it) }
-        if (vfParts.isNotEmpty()) {
-            args.add("-vf")
-            args.add(vfParts.joinToString(","))
+        val srtIdx = if (!externalSrtPath.isNullOrBlank() &&
+            config.subtitleMode == SubtitleMode.BURN_SRT &&
+            passNumber != 1
+        ) {
+            args.add("-i")
+            args.add(externalSrtPath!!)
+            extraInputIdx++
+        } else {
+            -1
+        }
+
+        val vfParts = buildVideoFilterChain(video, config, detectedCrop)
+
+        if (hasWatermark && watermarkIdx >= 0) {
+            val posExpr = when (config.watermarkPosition) {
+                WatermarkPosition.BOTTOM_RIGHT -> "W-w-18:H-h-18"
+                WatermarkPosition.BOTTOM_LEFT -> "18:H-h-18"
+                WatermarkPosition.TOP_RIGHT -> "W-w-18:18"
+                WatermarkPosition.TOP_LEFT -> "18:18"
+                WatermarkPosition.CENTER -> "(W-w)/2:(H-h)/2"
+            }
+            val preFilter = if (vfParts.isNotEmpty()) "${vfParts.joinToString(",")}," else ""
+            val filterComplex = "[0:v]${preFilter}format=rgba[base];" +
+                "[$watermarkIdx:v]format=rgba[wm];" +
+                "[base][wm]overlay=$posExpr:format=auto[vout]"
+            args.add("-filter_complex")
+            args.add(filterComplex)
+            args.add("-map")
+            args.add("[vout]")
+        } else {
+            args.add("-map")
+            args.add("0:v:0")
+            if (vfParts.isNotEmpty()) {
+                args.add("-vf")
+                args.add(vfParts.joinToString(","))
+            }
+        }
+
+        val suppressAudioForPass1 = passNumber == 1
+        if (!suppressAudioForPass1 && config.audioMode != AudioMode.MUTE) {
+            args.add("-map")
+            args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+        }
+
+        // Subtitles
+        if (passNumber != 1) {
+            when {
+                srtIdx >= 0 -> {
+                    args.add("-map")
+                    args.add("$srtIdx:0")
+                    args.add("-c:s")
+                    args.add(if (config.container == OutputContainer.MKV) "srt" else "mov_text")
+                }
+                config.subtitleMode == SubtitleMode.COPY && config.container != OutputContainer.WEBM -> {
+                    args.add("-map")
+                    args.add("0:s?")
+                    args.add("-c:s")
+                    args.add(if (config.container == OutputContainer.MKV) "copy" else "mov_text")
+                }
+            }
+        }
+
+        // Metadata & Chapters
+        if (config.stripMetadata) {
+            args.add("-map_metadata")
+            args.add("-1")
+        }
+        if (!config.keepChapters || config.container == OutputContainer.WEBM) {
+            args.add("-map_chapters")
+            args.add("-1")
         }
 
         // Video encoder & rate control
         val est = estimate(video, config)
-        when (config.codec) {
-            VideoCodec.H264 -> {
-                args.add("-c:v")
-                args.add("libx264")
-                if (config.preset == CompressionPreset.TARGET_SIZE) {
-                    args.add("-b:v")
-                    args.add("${est.targetVideoBitrateKbps}k")
-                    args.add("-maxrate")
-                    args.add("${(est.targetVideoBitrateKbps * 1.3f).roundToInt()}k")
-                    args.add("-bufsize")
-                    args.add("${est.targetVideoBitrateKbps * 2}k")
-                } else {
-                    args.add("-crf")
-                    args.add(config.rf.toString())
-                }
-                args.add("-preset")
-                args.add(config.speed.ffmpegPreset)
-                args.add("-profile:v")
-                args.add("high")
-                args.add("-pix_fmt")
-                args.add("yuv420p")
-            }
+        val isWebm = config.container == OutputContainer.WEBM
+        val use10Bit = config.tenBitColor && (config.codec == VideoCodec.H265 || config.codec == VideoCodec.AV1)
 
-            VideoCodec.H265 -> {
-                args.add("-c:v")
-                args.add("libx265")
-                if (config.preset == CompressionPreset.TARGET_SIZE) {
-                    args.add("-b:v")
-                    args.add("${est.targetVideoBitrateKbps}k")
-                } else {
-                    args.add("-crf")
-                    args.add(config.rf.toString())
-                }
-                args.add("-preset")
-                args.add(config.speed.ffmpegPreset)
-                args.add("-pix_fmt")
-                args.add("yuv420p")
-                if (config.container != OutputContainer.MKV) {
-                    args.add("-tag:v")
-                    args.add("hvc1")
-                }
+        if (isWebm && config.codec != VideoCodec.AV1) {
+            // WebM natively uses VP9 or AV1
+            args.add("-c:v")
+            args.add("libvpx-vp9")
+            if (config.preset == CompressionPreset.TARGET_SIZE) {
+                args.add("-b:v")
+                args.add("${est.targetVideoBitrateKbps}k")
+            } else {
+                args.add("-crf")
+                args.add((config.rf + 8).coerceIn(18, 42).toString())
+                args.add("-b:v")
+                args.add("0")
             }
+            args.add("-row-mt")
+            args.add("1")
+            args.add("-pix_fmt")
+            args.add("yuv420p")
+        } else {
+            when (config.codec) {
+                VideoCodec.H264 -> {
+                    args.add("-c:v")
+                    args.add("libx264")
+                    if (config.preset == CompressionPreset.TARGET_SIZE || passNumber != null) {
+                        args.add("-b:v")
+                        args.add("${est.targetVideoBitrateKbps}k")
+                        args.add("-maxrate")
+                        args.add("${(est.targetVideoBitrateKbps * 1.3f).roundToInt()}k")
+                        args.add("-bufsize")
+                        args.add("${est.targetVideoBitrateKbps * 2}k")
+                    } else {
+                        args.add("-crf")
+                        args.add(config.rf.toString())
+                    }
+                    args.add("-preset")
+                    args.add(config.speed.ffmpegPreset)
+                    config.tune.ffmpegValue?.let { tuneVal ->
+                        args.add("-tune")
+                        args.add(tuneVal)
+                    }
+                    args.add("-profile:v")
+                    args.add(config.encoderProfile.ffmpegValue)
+                    args.add("-pix_fmt")
+                    args.add("yuv420p")
+                }
 
-            VideoCodec.AV1 -> {
-                if (useAomForAv1) {
+                VideoCodec.H265 -> {
                     args.add("-c:v")
-                    args.add("libaom-av1")
-                    args.add("-crf")
-                    args.add((config.rf + 6).coerceIn(18, 48).toString())
-                    args.add("-cpu-used")
-                    args.add(if (config.speed == EncoderSpeed.VERYFAST) "8" else "6")
-                    args.add("-row-mt")
-                    args.add("1")
-                } else {
-                    args.add("-c:v")
-                    args.add("libsvtav1")
-                    if (config.preset == CompressionPreset.TARGET_SIZE) {
+                    args.add("libx265")
+                    if (config.preset == CompressionPreset.TARGET_SIZE || passNumber != null) {
                         args.add("-b:v")
                         args.add("${est.targetVideoBitrateKbps}k")
                     } else {
                         args.add("-crf")
-                        args.add((config.rf + 5).coerceIn(18, 45).toString())
+                        args.add(config.rf.toString())
                     }
                     args.add("-preset")
-                    args.add(config.speed.svtPreset.toString())
+                    args.add(config.speed.ffmpegPreset)
+                    if (config.tune == EncoderTune.ANIMATION || config.tune == EncoderTune.GRAIN || config.tune == EncoderTune.FAST_DECODE) {
+                        config.tune.ffmpegValue?.let { tuneVal ->
+                            args.add("-tune")
+                            args.add(tuneVal)
+                        }
+                    }
+                    args.add("-pix_fmt")
+                    args.add(if (use10Bit) "yuv420p10le" else "yuv420p")
+                    if (config.container != OutputContainer.MKV) {
+                        args.add("-tag:v")
+                        args.add("hvc1")
+                    }
                 }
-                args.add("-pix_fmt")
-                args.add("yuv420p")
+
+                VideoCodec.AV1 -> {
+                    if (useAomForAv1) {
+                        args.add("-c:v")
+                        args.add("libaom-av1")
+                        args.add("-crf")
+                        args.add((config.rf + 6).coerceIn(18, 48).toString())
+                        args.add("-cpu-used")
+                        args.add(if (config.speed == EncoderSpeed.VERYFAST) "8" else "6")
+                        args.add("-row-mt")
+                        args.add("1")
+                    } else {
+                        args.add("-c:v")
+                        args.add("libsvtav1")
+                        if (config.preset == CompressionPreset.TARGET_SIZE || passNumber != null) {
+                            args.add("-b:v")
+                            args.add("${est.targetVideoBitrateKbps}k")
+                        } else {
+                            args.add("-crf")
+                            args.add((config.rf + 5).coerceIn(18, 45).toString())
+                        }
+                        args.add("-preset")
+                        args.add(config.speed.svtPreset.toString())
+                    }
+                    args.add("-pix_fmt")
+                    args.add(if (use10Bit) "yuv420p10le" else "yuv420p")
+                }
             }
         }
 
-        // Framerate
-        when (config.framerate) {
-            TargetFramerate.VFR_ORIGINAL -> {
+        // Framerate & CFR/VFR
+        if (config.framerate != TargetFramerate.VFR_ORIGINAL) {
+            args.add("-r")
+            args.add(config.framerate.fps.toString())
+            if (config.framerateMode == FramerateMode.CFR) {
                 args.add("-fps_mode")
-                args.add("vfr")
+                args.add("cfr")
             }
-            TargetFramerate.FPS_30, TargetFramerate.FPS_24 -> {
-                args.add("-r")
-                args.add(config.framerate.fps.toString())
-            }
+        } else if (config.framerateMode == FramerateMode.CFR) {
+            args.add("-fps_mode")
+            args.add("cfr")
+        } else {
+            args.add("-fps_mode")
+            args.add("vfr")
         }
 
-        // Thermal-aware thread limiting
         if (maxThreads != null && maxThreads > 0) {
             args.add("-threads")
             args.add(maxThreads.toString())
         }
 
+        if (passNumber != null && !passLogPrefix.isNullOrBlank()) {
+            args.add("-pass")
+            args.add(passNumber.toString())
+            args.add("-passlogfile")
+            args.add(passLogPrefix)
+        }
+
         // Audio
-        when (config.audioMode) {
-            AudioMode.MUTE -> args.add("-an")
-            AudioMode.COPY -> {
+        if (suppressAudioForPass1 || config.audioMode == AudioMode.MUTE) {
+            args.add("-an")
+        } else {
+            val afParts = mutableListOf<String>()
+            afParts.addAll(buildAtempoChain(config.speedMultiplier))
+            if (config.audioNormalize) {
+                afParts.add("dynaudnorm=f=150:g=15")
+            }
+            val needsReencode = afParts.isNotEmpty() || config.audioMono ||
+                config.audioSampleRate != AudioSampleRate.AUTO ||
+                config.audioCodec == AudioCodecChoice.OPUS || isWebm
+
+            if (config.audioMode == AudioMode.COPY && !needsReencode) {
                 args.add("-c:a")
                 args.add("copy")
-            }
-            AudioMode.AAC_96, AudioMode.AAC_128, AudioMode.AAC_192 -> {
+            } else {
+                val chosenCodec = if (isWebm) AudioCodecChoice.OPUS else config.audioCodec
                 args.add("-c:a")
-                args.add("aac")
+                args.add(chosenCodec.ffmpegName)
                 args.add("-b:a")
-                args.add("${config.audioMode.bitrateKbps}k")
+                args.add("${config.audioMode.bitrateKbps ?: 128}k")
                 args.add("-ac")
-                args.add("2")
+                args.add(if (config.audioMono) "1" else "2")
+                config.audioSampleRate.hz?.let { hz ->
+                    args.add("-ar")
+                    args.add(hz.toString())
+                }
+                if (afParts.isNotEmpty()) {
+                    args.add("-af")
+                    args.add(afParts.joinToString(","))
+                }
             }
         }
 
-        if (config.fastStart && config.container != OutputContainer.MKV) {
+        if (passNumber == 1) {
+            args.add("-f")
+            args.add("null")
+            args.add(outputPath)
+            return args
+        }
+
+        if (config.fastStart && (config.container == OutputContainer.MP4 || config.container == OutputContainer.MOV)) {
             args.add("-movflags")
             args.add("+faststart")
         }
@@ -381,7 +890,8 @@ object HandBrakeCommandBuilder {
     }
 
     fun formatDisplayCommand(video: VideoInfo, config: CompressionConfig): String {
-        return if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC && config.container == OutputContainer.MP4) {
+        val usesSw = requiresSoftwareEngine(config)
+        return if (!usesSw && config.engine == CompressionEngine.HARDWARE_MEDIACODEC && config.container == OutputContainer.MP4) {
             val est = estimate(video, config)
             val mime = when (config.codec) {
                 VideoCodec.H264 -> "video/avc"
@@ -390,14 +900,64 @@ object HandBrakeCommandBuilder {
             }
             "Media3 Transformer • $mime • ${config.container.label} • ~${est.targetVideoBitrateKbps}kbps • ${config.resolution.name}"
         } else {
+            val ext = outputExtension(config)
             val args = buildFfmpegArguments(
                 inputPath = "\"${video.displayName}\"",
-                outputPath = "\"out_compressed.${config.container.ext}\"",
+                outputPath = "\"out_compressed.$ext\"",
                 video = video,
                 config = config
             )
             "ffmpeg " + args.joinToString(" ")
         }
+    }
+
+    fun requiresSoftwareEngine(config: CompressionConfig): Boolean {
+        return config.container != OutputContainer.MP4 ||
+            config.outputMode != OutputMode.COMPRESS_VIDEO ||
+            config.allowUpscale ||
+            config.tune != EncoderTune.NONE ||
+            config.framerateMode == FramerateMode.CFR ||
+            config.encoderProfile != EncoderProfile.HIGH ||
+            config.tenBitColor ||
+            config.twoPass ||
+            config.denoise != DenoiseLevel.OFF ||
+            config.sharpen ||
+            config.deinterlace ||
+            config.grayscale ||
+            config.hdrToSdr ||
+            config.rotation != VideoRotation.R0 ||
+            config.flipHorizontal ||
+            config.aspectCrop != AspectCropPreset.NONE ||
+            abs(config.brightness) > 0.02f ||
+            abs(config.contrast - 1f) > 0.02f ||
+            abs(config.saturation - 1f) > 0.02f ||
+            abs(config.speedMultiplier - 1f) >= 0.02f ||
+            config.audioCodec != AudioCodecChoice.AAC ||
+            config.audioMono ||
+            config.audioNormalize ||
+            config.audioSampleRate != AudioSampleRate.AUTO ||
+            config.audioTrackIndex > 0 ||
+            config.subtitleMode != SubtitleMode.NONE ||
+            !config.keepChapters ||
+            config.stripMetadata ||
+            config.watermarkText.isNotBlank() ||
+            !config.watermarkImageUriString.isNullOrBlank()
+    }
+
+    fun outputExtension(config: CompressionConfig): String = when (config.outputMode) {
+        OutputMode.EXTRACT_AUDIO_MP3 -> "mp3"
+        OutputMode.EXTRACT_AUDIO_M4A -> "m4a"
+        OutputMode.EXPORT_GIF -> "gif"
+        OutputMode.EXPORT_WEBP -> "webp"
+        else -> config.container.ext
+    }
+
+    fun outputMimeType(config: CompressionConfig): String = when (config.outputMode) {
+        OutputMode.EXTRACT_AUDIO_MP3 -> "audio/mpeg"
+        OutputMode.EXTRACT_AUDIO_M4A -> "audio/mp4"
+        OutputMode.EXPORT_GIF -> "image/gif"
+        OutputMode.EXPORT_WEBP -> "image/webp"
+        else -> config.container.mimeType
     }
 
     private fun formatSecArg(sec: Float): String {

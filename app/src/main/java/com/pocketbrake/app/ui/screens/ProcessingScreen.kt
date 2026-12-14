@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ThermalLevel
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.ui.components.AnimatedRollingText
@@ -66,6 +67,7 @@ import com.pocketbrake.app.ui.components.SectionOverline
 import com.pocketbrake.app.ui.components.formatEtaDuration
 import com.pocketbrake.app.ui.components.formatFpsLabel
 import com.pocketbrake.app.ui.components.formatMb
+import com.pocketbrake.app.ui.components.formatPercentDelta
 import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalMinabColors
@@ -73,6 +75,8 @@ import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabMotion
 import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.MinabSpace
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun ProcessingScreen(
@@ -202,6 +206,7 @@ fun ProcessingScreen(
     val isFinalizing = progress.progressFraction >= 0.99f
     val statusText = when {
         isFinalizing -> strings.finalizingLabel
+        progress.outputMode != OutputMode.COMPRESS_VIDEO -> strings.outputModeNames[progress.outputMode] ?: "FFmpeg"
         isHw -> "Media3 HW"
         else -> "HandBrake"
     }
@@ -217,7 +222,7 @@ fun ProcessingScreen(
                 .weight(1f)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item {
@@ -244,10 +249,13 @@ fun ProcessingScreen(
                         }
                     }
 
-                    val badgeText = if (isHw) {
-                        ltrIsolate("HW · ${progress.activeCodec.label}")
+                    val resPart = progress.targetResolutionLabel.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+                    val badgeText = if (progress.outputMode != OutputMode.COMPRESS_VIDEO) {
+                        ltrIsolate(progress.outputContainerLabel)
+                    } else if (isHw) {
+                        ltrIsolate("HW · ${progress.activeCodec.label}$resPart")
                     } else {
-                        ltrIsolate("${progress.activeCodec.label} · RF ${progress.activeRf}")
+                        ltrIsolate("${progress.activeCodec.label} · RF ${progress.activeRf}$resPart")
                     }
                     val badgeTone = if (isHw) colors.hardwareAccent else colors.accent
                     Surface(
@@ -265,12 +273,12 @@ fun ProcessingScreen(
                 }
             }
 
-            // Serene Darkroom Kinetic Aperture
+            // Kinetic Aperture Progress
             item {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(top = MinabSpace.Sm)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(top = 4.dp)
                 ) {
                     CompressionApertureCanvas(
                         progressFraction = progress.progressFraction,
@@ -278,7 +286,7 @@ fun ProcessingScreen(
                         isHardware = isHw,
                         statusLabel = statusText,
                         etaText = if (isFinalizing) "" else formatEtaDuration(easedEta),
-                        ringSize = 216.dp
+                        ringSize = 204.dp
                     )
                     Text(
                         text = ltrIsolate(progress.currentFileName),
@@ -287,6 +295,26 @@ fun ProcessingScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+
+                    if (progress.sourceMb > 0.1f && progress.estimatedOutputMb > 0.1f) {
+                        val estSavedPct = ((1f - (progress.estimatedOutputMb / progress.sourceMb)) * 100f)
+                            .roundToInt().coerceIn(0, 99)
+                        if (estSavedPct > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Micro),
+                                color = colors.success.copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = ltrIsolate(
+                                        "${formatMb(progress.sourceMb)} → ~${formatMb(progress.estimatedOutputMb)} (${formatPercentDelta(estSavedPct)})"
+                                    ),
+                                    style = MinabMono.bodySmall,
+                                    color = colors.success,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -308,35 +336,64 @@ fun ProcessingScreen(
                 }
             }
 
-            // Borderless 3-Column Hairline Telemetry Ledger
+            // Rich 2-Row Live Telemetry Grid (Requirement #5)
             item {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = colors.border)
+                    // Row 1: Original Size | Estimated Output | Live Written
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(IntrinsicSize.Min)
-                            .padding(vertical = 14.dp),
+                            .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        TelemetryColumn(
+                            label = strings.originalSizeLabel,
+                            value = if (progress.sourceMb > 0.05f) formatMb(progress.sourceMb) else "—",
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(color = colors.border, modifier = Modifier.fillMaxHeight())
+                        TelemetryColumn(
+                            label = strings.estimatedSizeLabel,
+                            value = if (progress.estimatedOutputMb > 0.05f) ltrIsolate("~${formatMb(progress.estimatedOutputMb)}") else "—",
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(color = colors.border, modifier = Modifier.fillMaxHeight())
                         TelemetryColumn(
                             label = strings.writtenLabel,
                             value = if (progress.writtenMb < 0.05f) "—" else formatMb(progress.writtenMb),
                             modifier = Modifier.weight(1f)
                         )
-                        VerticalDivider(
-                            color = colors.border,
-                            modifier = Modifier.fillMaxHeight()
-                        )
+                    }
+                    HorizontalDivider(color = colors.border)
+                    // Row 2: Speed (fps + X) | Elapsed | Remaining ETA
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val speedStr = when {
+                            progress.currentFps >= 1f && progress.speedMultiplier >= 0.1f ->
+                                ltrIsolate("${progress.currentFps.toInt()} fps (${String.format(Locale.US, "%.1f×", progress.speedMultiplier)})")
+                            progress.currentFps >= 1f -> formatFpsLabel(progress.currentFps.toInt())
+                            progress.speedMultiplier >= 0.1f -> ltrIsolate(String.format(Locale.US, "%.1f×", progress.speedMultiplier))
+                            else -> "—"
+                        }
                         TelemetryColumn(
                             label = strings.speedFpsLabel,
-                            value = if (progress.currentFps < 0.5f) "—" else formatFpsLabel(progress.currentFps.toInt()),
+                            value = speedStr,
                             modifier = Modifier.weight(1f)
                         )
-                        VerticalDivider(
-                            color = colors.border,
-                            modifier = Modifier.fillMaxHeight()
+                        VerticalDivider(color = colors.border, modifier = Modifier.fillMaxHeight())
+                        TelemetryColumn(
+                            label = strings.elapsedLabel,
+                            value = formatEtaDuration(progress.elapsedSeconds),
+                            modifier = Modifier.weight(1f)
                         )
+                        VerticalDivider(color = colors.border, modifier = Modifier.fillMaxHeight())
                         TelemetryColumn(
                             label = strings.etaLabel,
                             value = if (isFinalizing) "…" else formatEtaDuration(easedEta),
@@ -356,7 +413,7 @@ fun ProcessingScreen(
                 }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -464,19 +521,20 @@ private fun TelemetryColumn(
 ) {
     val colors = LocalMinabColors.current
     Column(
-        modifier = modifier.padding(horizontal = 6.dp),
+        modifier = modifier.padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = colors.inkSecondary,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(5.dp))
         AnimatedRollingText(
             text = value,
-            style = MinabMono.metric,
+            style = MinabMono.label,
             color = colors.ink
         )
     }

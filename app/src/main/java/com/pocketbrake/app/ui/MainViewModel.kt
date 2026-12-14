@@ -44,6 +44,10 @@ enum class AppRoute {
     PROCESSING,
     RESULT,
     SETTINGS,
+    SETTINGS_APPEARANCE,
+    SETTINGS_LANGUAGE,
+    SETTINGS_DEFAULT_QUALITY,
+    SETTINGS_ABOUT,
     BUG_LOGS
 }
 
@@ -97,7 +101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _route.value = AppRoute.STUDIO
         _isProbing.value = true
         _selectedVideos.value = emptyList()
-        _config.value = _config.value.copy(trimStartMs = 0L, trimEndMs = null)
+        _config.value = preferences.value.defaultConfig.copy(trimStartMs = 0L, trimEndMs = null)
         _previewState.value = Preview5sState.Hidden
 
         viewModelScope.launch {
@@ -120,6 +124,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val first = probed.first()
+            _config.value = HandBrakeCommandBuilder.clampResolutionForSource(_config.value, first)
             val firstUri = first.uri
             if (firstUri != null) {
                 filmstripJob = viewModelScope.launch {
@@ -163,10 +168,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetConfig() {
-        _config.value = CompressionConfig().copy(
+        val base = preferences.value.defaultConfig.copy(
             trimStartMs = _config.value.trimStartMs,
             trimEndMs = _config.value.trimEndMs
         )
+        val first = _selectedVideos.value.firstOrNull()
+        _config.value = if (first != null) {
+            HandBrakeCommandBuilder.clampResolutionForSource(base, first)
+        } else {
+            base
+        }
     }
 
     fun run5sPreview() {
@@ -315,8 +326,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearHistory() {
         viewModelScope.launch {
             prefsRepo.clearHistory()
-            AppBugLogger.logInfo("SETTINGS", "Compression history cleared", "")
+            AppBugLogger.logInfo("SETTINGS", "Compression history & stats cleared", "")
         }
+    }
+
+    fun clearHistoryParts(clearVideos: Boolean, resetStats: Boolean) {
+        viewModelScope.launch {
+            if (clearVideos && resetStats) {
+                prefsRepo.clearHistory()
+            } else if (clearVideos) {
+                prefsRepo.clearRecentVideosOnly()
+            } else if (resetStats) {
+                prefsRepo.resetStatisticsOnly()
+            }
+            AppBugLogger.logInfo(
+                "SETTINGS",
+                "Cleared history parts (videos=$clearVideos, stats=$resetStats)",
+                ""
+            )
+        }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setKeepScreenOn(enabled) }
+    }
+
+    fun updateDefaultConfig(config: CompressionConfig) {
+        viewModelScope.launch { prefsRepo.setDefaultConfig(config) }
+    }
+
+    fun saveUserPreset(name: String, config: CompressionConfig) {
+        viewModelScope.launch { prefsRepo.saveUserPreset(name, config) }
+    }
+
+    fun deleteUserPreset(id: String) {
+        viewModelScope.launch { prefsRepo.deleteUserPreset(id) }
     }
 
     fun toggleLanguage() {

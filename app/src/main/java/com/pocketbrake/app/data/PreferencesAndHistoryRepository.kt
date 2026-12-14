@@ -1,30 +1,44 @@
 package com.pocketbrake.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
+import com.pocketbrake.app.model.AudioMode
+import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
+import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.SavedUserPreset
+import com.pocketbrake.app.model.TargetFramerate
+import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 private val Context.pocketBrakeDataStore by preferencesDataStore(name = "pocketbrake_prefs")
 
 data class UserPreferencesState(
     val palette: AppThemePalette = AppThemePalette.TERRACOTTA,
-    val appearance: AppAppearance = AppAppearance.SYSTEM,
+    val appearance: AppAppearance = AppAppearance.LIGHT,
     val language: AppLanguage = AppLanguage.FA,
     val totalBytesSaved: Long = 0L,
-    val recentRecords: List<CompressionRecord> = emptyList()
+    val totalCompressedCount: Int = 0,
+    val recentRecords: List<CompressionRecord> = emptyList(),
+    val keepScreenOn: Boolean = false,
+    val defaultConfig: CompressionConfig = CompressionConfig(),
+    val savedPresets: List<SavedUserPreset> = emptyList()
 )
 
 class PreferencesAndHistoryRepository(private val context: Context) {
@@ -34,24 +48,36 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val APPEARANCE = stringPreferencesKey("theme_appearance")
         val LANGUAGE = stringPreferencesKey("app_language")
         val TOTAL_SAVED = longPreferencesKey("total_bytes_saved")
+        val TOTAL_COUNT = intPreferencesKey("total_compressed_count")
         val HISTORY_JSON = stringPreferencesKey("recent_records_json")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val DEFAULT_CONFIG_JSON = stringPreferencesKey("default_config_json")
+        val SAVED_PRESETS_JSON = stringPreferencesKey("saved_presets_json")
     }
 
     val stateFlow: Flow<UserPreferencesState> = context.pocketBrakeDataStore.data.map { prefs ->
         val palette = mapPaletteId(prefs[Keys.PALETTE])
         val appearance = AppAppearance.entries.find { it.id == prefs[Keys.APPEARANCE] }
-            ?: AppAppearance.SYSTEM
+            ?: AppAppearance.LIGHT
         val language = AppLanguage.entries.find { it.code == prefs[Keys.LANGUAGE] }
             ?: AppLanguage.FA
         val totalSaved = prefs[Keys.TOTAL_SAVED] ?: 0L
         val records = decodeRecords(prefs[Keys.HISTORY_JSON])
+        val totalCount = prefs[Keys.TOTAL_COUNT] ?: records.size
+        val keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
+        val defaultConfig = decodeConfig(prefs[Keys.DEFAULT_CONFIG_JSON])
+        val savedPresets = decodePresets(prefs[Keys.SAVED_PRESETS_JSON])
 
         UserPreferencesState(
             palette = palette,
             appearance = appearance,
             language = language,
             totalBytesSaved = totalSaved,
-            recentRecords = records
+            totalCompressedCount = totalCount,
+            recentRecords = records,
+            keepScreenOn = keepScreenOn,
+            defaultConfig = defaultConfig,
+            savedPresets = savedPresets
         )
     }
 
@@ -77,10 +103,59 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         context.pocketBrakeDataStore.edit { it[Keys.LANGUAGE] = language.code }
     }
 
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.pocketBrakeDataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setDefaultConfig(config: CompressionConfig) {
+        context.pocketBrakeDataStore.edit {
+            it[Keys.DEFAULT_CONFIG_JSON] = encodeConfigObj(config).toString()
+        }
+    }
+
+    suspend fun saveUserPreset(name: String, config: CompressionConfig) {
+        val cleanName = name.trim().take(32)
+        if (cleanName.isBlank()) return
+        context.pocketBrakeDataStore.edit { prefs ->
+            val current = decodePresets(prefs[Keys.SAVED_PRESETS_JSON]).toMutableList()
+            current.removeAll { it.name.equals(cleanName, ignoreCase = true) }
+            current.add(
+                0,
+                SavedUserPreset(
+                    id = UUID.randomUUID().toString(),
+                    name = cleanName,
+                    config = config.copy(trimStartMs = 0L, trimEndMs = null)
+                )
+            )
+            prefs[Keys.SAVED_PRESETS_JSON] = encodePresets(current.take(8))
+        }
+    }
+
+    suspend fun deleteUserPreset(id: String) {
+        context.pocketBrakeDataStore.edit { prefs ->
+            val updated = decodePresets(prefs[Keys.SAVED_PRESETS_JSON]).filterNot { it.id == id }
+            prefs[Keys.SAVED_PRESETS_JSON] = encodePresets(updated)
+        }
+    }
+
+    suspend fun clearRecentVideosOnly() {
+        context.pocketBrakeDataStore.edit { prefs ->
+            prefs.remove(Keys.HISTORY_JSON)
+        }
+    }
+
+    suspend fun resetStatisticsOnly() {
+        context.pocketBrakeDataStore.edit { prefs ->
+            prefs[Keys.TOTAL_SAVED] = 0L
+            prefs[Keys.TOTAL_COUNT] = 0
+        }
+    }
+
     suspend fun clearHistory() {
         context.pocketBrakeDataStore.edit { prefs ->
             prefs.remove(Keys.HISTORY_JSON)
             prefs[Keys.TOTAL_SAVED] = 0L
+            prefs[Keys.TOTAL_COUNT] = 0
         }
     }
 
@@ -92,6 +167,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             val trimmed = currentList.take(15)
             prefs[Keys.HISTORY_JSON] = encodeRecords(trimmed)
             prefs[Keys.TOTAL_SAVED] = (prefs[Keys.TOTAL_SAVED] ?: 0L) + record.savedBytes
+            prefs[Keys.TOTAL_COUNT] = (prefs[Keys.TOTAL_COUNT] ?: (trimmed.size - 1)).coerceAtLeast(0) + 1
         }
     }
 
@@ -102,6 +178,95 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             }
             prefs[Keys.HISTORY_JSON] = encodeRecords(updated)
         }
+    }
+
+    private fun encodeConfigObj(c: CompressionConfig): JSONObject {
+        return JSONObject().apply {
+            put("preset", c.preset.name)
+            put("engine", c.engine.name)
+            put("codec", c.codec.name)
+            put("container", c.container.name)
+            put("rf", c.rf)
+            put("speed", c.speed.name)
+            put("resolution", c.resolution.name)
+            put("framerate", c.framerate.name)
+            put("audioMode", c.audioMode.name)
+            put("autoCrop", c.autoCrop)
+            put("fastStart", c.fastStart)
+            put("targetSizeMb", c.targetSizeMb)
+            put("stripMetadata", c.stripMetadata)
+            put("hdrToSdr", c.hdrToSdr)
+            put("audioMono", c.audioMono)
+            put("audioNormalize", c.audioNormalize)
+            put("tenBitColor", c.tenBitColor)
+            put("twoPass", c.twoPass)
+        }
+    }
+
+    private fun decodeConfigObj(o: JSONObject): CompressionConfig {
+        return CompressionConfig(
+            preset = enumOr(o.optString("preset"), CompressionPreset.BALANCED),
+            engine = enumOr(o.optString("engine"), CompressionEngine.SOFTWARE_FFMPEG),
+            codec = enumOr(o.optString("codec"), VideoCodec.H264),
+            container = enumOr(o.optString("container"), OutputContainer.MP4),
+            rf = o.optInt("rf", 23).coerceIn(16, 32),
+            speed = enumOr(o.optString("speed"), EncoderSpeed.FAST),
+            resolution = enumOr(o.optString("resolution"), TargetResolution.P1080),
+            framerate = enumOr(o.optString("framerate"), TargetFramerate.VFR_ORIGINAL),
+            audioMode = enumOr(o.optString("audioMode"), AudioMode.AAC_128),
+            autoCrop = o.optBoolean("autoCrop", true),
+            fastStart = o.optBoolean("fastStart", true),
+            targetSizeMb = o.optInt("targetSizeMb", 25).coerceIn(1, 4096),
+            stripMetadata = o.optBoolean("stripMetadata", false),
+            hdrToSdr = o.optBoolean("hdrToSdr", false),
+            audioMono = o.optBoolean("audioMono", false),
+            audioNormalize = o.optBoolean("audioNormalize", false),
+            tenBitColor = o.optBoolean("tenBitColor", false),
+            twoPass = o.optBoolean("twoPass", false)
+        )
+    }
+
+    private fun decodeConfig(raw: String?): CompressionConfig {
+        if (raw.isNullOrBlank()) return CompressionConfig()
+        return runCatching { decodeConfigObj(JSONObject(raw)) }.getOrDefault(CompressionConfig())
+    }
+
+    private fun encodePresets(presets: List<SavedUserPreset>): String {
+        val arr = JSONArray()
+        for (p in presets) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("config", encodeConfigObj(p.config))
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodePresets(raw: String?): List<SavedUserPreset> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        SavedUserPreset(
+                            id = o.getString("id"),
+                            name = o.getString("name"),
+                            config = decodeConfigObj(o.getJSONObject("config"))
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T {
+        if (name.isNullOrBlank()) return fallback
+        return runCatching { enumValueOf<T>(name) }.getOrDefault(fallback)
     }
 
     private fun encodeRecords(records: List<CompressionRecord>): String {

@@ -49,7 +49,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
@@ -71,12 +70,11 @@ import com.pocketbrake.app.ui.theme.staggeredEntrance
 
 @Composable
 fun HomeScreen(
-    language: AppLanguage,
     totalBytesSaved: Long,
+    totalCompressedCount: Int,
     recentRecords: List<CompressionRecord>,
     activeProgress: CompressionProgress,
     bugErrorCount: Int,
-    onToggleLanguage: () -> Unit,
     onOpenSettings: () -> Unit,
     onPickSingleVideo: () -> Unit,
     onPickBatchVideos: () -> Unit,
@@ -100,7 +98,7 @@ fun HomeScreen(
                 bottom = 116.dp
             )
         ) {
-            // Compact Asymmetric Masthead (never truncates)
+            // Masthead: Always Golden Bird Logo + English "Minab Video Compressor" + Settings (no version badge here!)
             item {
                 Row(
                     modifier = Modifier
@@ -115,31 +113,15 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        MinabBrandMark(containerSize = 34.dp)
+                        MinabBrandMark(containerSize = 38.dp)
                         Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = strings.brandShort,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.ink,
-                                    maxLines = 1
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(MinabRadius.Micro),
-                                    color = colors.surfaceSubtle,
-                                    border = BorderStroke(1.dp, colors.border)
-                                ) {
-                                    Text(
-                                        text = ltrIsolate(strings.versionBadge),
-                                        style = MinabMono.bodySmall,
-                                        color = colors.inkSecondary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = ltrIsolate(strings.appName),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = colors.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(
                                 text = strings.tagline,
                                 style = MaterialTheme.typography.labelSmall,
@@ -150,50 +132,29 @@ fun HomeScreen(
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(MinabRadius.Control),
-                            color = colors.surface,
-                            border = BorderStroke(1.dp, colors.border),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(MinabRadius.Control))
-                                .clickable(onClick = onToggleLanguage)
-                        ) {
-                            Text(
-                                text = if (language == AppLanguage.FA) "EN" else "فا",
-                                style = MinabMono.label,
-                                color = colors.accent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    IconButton(onClick = onOpenSettings) {
+                        Box {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = strings.settingsTitle,
+                                tint = colors.inkSecondary
                             )
-                        }
-
-                        IconButton(onClick = onOpenSettings) {
-                            Box {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = strings.settingsTitle,
-                                    tint = colors.inkSecondary
+                            if (bugErrorCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 2.dp, y = (-2).dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.danger)
                                 )
-                                if (bugErrorCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 2.dp, y = (-2).dp)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.danger)
-                                    )
-                                }
                             }
                         }
                     }
                 }
             }
 
-            // Borderless Typographic Hero (Revolut / Linear inspired)
+            // Borderless Typographic Hero
             item {
                 Column(
                     modifier = Modifier
@@ -201,7 +162,7 @@ fun HomeScreen(
                         .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Lg)
                         .staggeredEntrance(1, reducedMotion)
                 ) {
-                    if (totalBytesSaved > 0L) {
+                    if (totalBytesSaved > 0L || totalCompressedCount > 0) {
                         Text(
                             text = strings.totalSavedLabel,
                             style = MaterialTheme.typography.labelMedium,
@@ -215,14 +176,14 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = strings.videosCountLabel(recentRecords.size.coerceAtLeast(1)),
+                            text = strings.videosCountLabel(maxOf(totalCompressedCount, recentRecords.size)),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.inkSecondary
                         )
                     } else {
-                        Spacer(modifier = Modifier.height(20.dp))
-                        MinabBrandMark(containerSize = 48.dp)
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
+                        MinabBrandMark(containerSize = 64.dp)
+                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = strings.dropZoneTitle,
                             style = MaterialTheme.typography.headlineMedium,
@@ -234,12 +195,12 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.inkSecondary
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             }
 
-            // Sleek Inline Active Job Strip (only when background job is running)
+            // Inline Active Job Strip (when running in background)
             item {
                 AnimatedVisibility(
                     visible = activeProgress.state == CompressionState.RUNNING ||
@@ -293,7 +254,7 @@ fun HomeScreen(
                 }
             }
 
-            // Hairline-Separated Recent Compressions Ledger
+            // Recent Compressions Ledger
             item {
                 Column(
                     modifier = Modifier
@@ -406,7 +367,6 @@ private fun RecentCompressionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Real 48dp Video Thumbnail
         Box(
             modifier = Modifier
                 .size(48.dp)
