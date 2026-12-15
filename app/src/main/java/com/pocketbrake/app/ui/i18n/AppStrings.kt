@@ -26,7 +26,7 @@ data class AppUiExtras(
     val settingsStorageGroup: String = "Storage & Data",
     val settingsSupportGroup: String = "Support & About",
     val backgroundProcessingLabel: String = "Background Processing",
-    val backgroundProcessingSub: String = "Allow unrestricted encoding while minimized",
+    val backgroundProcessingSub: String = "Unrestricted encoding in background",
     val bgUnrestrictedBadge: String = "Allowed",
     val bgOptimizedBadge: String = "Optimized",
     val pinchZoomHint: String = "Drag split · Pinch to zoom",
@@ -37,7 +37,11 @@ data class AppUiExtras(
     val singleFileBoxSub: String = "Folders, SD card & Downloads",
     val toolsBatchGroup: String = "Batch Compression",
     val toolsUtilsGroup: String = "Audio & Studio Tools",
-    val toolBatchSub: String = "Multiple videos queue",
+    val toolBatchSub: String = "Batch video queue",
+    val toolBatchGalleryTitle: String = "Gallery",
+    val toolBatchFilesTitle: String = "File Manager",
+    val toolBatchFilesSub: String = "Folders & SD card",
+    val selectMultipleVideosHint: String = "Select 2 or more videos",
     val toolExtractAudioTitle: String = "Extract Audio",
     val toolExtractAudioSub: String = "MP3 / M4A original quality",
     val toolLosslessTrimTitle: String = "Lossless Trim",
@@ -327,6 +331,10 @@ class AppStrings(
     val toolsBatchGroup: String get() = extras.toolsBatchGroup
     val toolsUtilsGroup: String get() = extras.toolsUtilsGroup
     val toolBatchSub: String get() = extras.toolBatchSub
+    val toolBatchGalleryTitle: String get() = extras.toolBatchGalleryTitle
+    val toolBatchFilesTitle: String get() = extras.toolBatchFilesTitle
+    val toolBatchFilesSub: String get() = extras.toolBatchFilesSub
+    val selectMultipleVideosHint: String get() = extras.selectMultipleVideosHint
     val toolExtractAudioTitle: String get() = extras.toolExtractAudioTitle
     val toolExtractAudioSub: String get() = extras.toolExtractAudioSub
     val toolLosslessTrimTitle: String get() = extras.toolLosslessTrimTitle
@@ -643,7 +651,7 @@ val PersianStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "فشرده‌ساز آفلاین ویدیو",
-    versionBadge = "v0.2.4",
+    versionBadge = "v0.2.5",
     gplBadge = "GPLv3",
     dropZoneTitle = "ویدیو را انتخاب کنید",
     dropZoneSub = "MP4 · MOV · MKV · WebM — پردازش کاملاً آفلاین",
@@ -714,8 +722,8 @@ val PersianStrings = AppStrings(
     discardChangesBtn = "نادیده گرفتن",
     previewSpeedBtn = "پخش آزمایشی سرعت",
     stopPreviewBtn = "توقف پخش",
-    rfHigherQualLarger = "← کیفیت بالاتر · حجم بیشتر",
-    rfSmallerLowerQual = "حجم کمتر · کیفیت کمتر →",
+    rfHigherQualLarger = "← کیفیت بالاتر",
+    rfSmallerLowerQual = "حجم کمتر →",
     subtitleDefaultLabel = "زیرنویس پیش‌فرض (حفظ زیرنویس اصلی)",
     aboutLines = listOf(
         "موتور کیفیت: FFmpeg + libx264 (پیش‌فرض)، libx265 و AV1 با منطق HandBrake دستکتاپ.",
@@ -963,6 +971,10 @@ val PersianStrings = AppStrings(
         toolsBatchGroup = "فشرده‌سازی گروهی",
         toolsUtilsGroup = "ابزارهای ویدیو و صدا",
         toolBatchSub = "چند ویدیو همزمان",
+        toolBatchGalleryTitle = "گالری",
+        toolBatchFilesTitle = "فایل منیجر",
+        toolBatchFilesSub = "پوشه‌ها و کارت حافظه",
+        selectMultipleVideosHint = "انتخاب ۲ ویدیو یا بیشتر",
         toolExtractAudioTitle = "استخراج صدا",
         toolExtractAudioSub = "MP3 / M4A با کیفیت اصلی",
         toolLosslessTrimTitle = "برش فوری بدون افت",
@@ -989,7 +1001,7 @@ val EnglishStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "Offline Video & HandBrake Studio",
-    versionBadge = "v0.2.4",
+    versionBadge = "v0.2.5",
     gplBadge = "GPLv3",
     dropZoneTitle = "Select a video to compress",
     dropZoneSub = "MP4 · MOV · MKV · WebM — 100% offline",
@@ -1014,13 +1026,13 @@ val EnglishStrings = AppStrings(
     appearanceTitle = "Theme",
     paletteTitle = "Accent Color",
     paletteNames = mapOf(
-        AppThemePalette.TERRACOTTA to "Minab Orange",
+        AppThemePalette.TERRACOTTA to "Orange",
         AppThemePalette.COBALT to "Cobalt",
         AppThemePalette.SAGE to "Emerald",
         AppThemePalette.AMETHYST to "Amethyst",
         AppThemePalette.OCEAN to "Ocean",
         AppThemePalette.CRIMSON to "Crimson",
-        AppThemePalette.DYNAMIC to "System Dynamic"
+        AppThemePalette.DYNAMIC to "Dynamic"
     ),
     appearanceNames = mapOf(
         AppAppearance.LIGHT to "Light",
@@ -1060,8 +1072,8 @@ val EnglishStrings = AppStrings(
     discardChangesBtn = "Discard",
     previewSpeedBtn = "Preview Speed",
     stopPreviewBtn = "Stop Preview",
-    rfHigherQualLarger = "← Higher quality · Larger",
-    rfSmallerLowerQual = "Smaller · Lower quality →",
+    rfHigherQualLarger = "← Higher quality",
+    rfSmallerLowerQual = "Smaller size →",
     subtitleDefaultLabel = "Default Subtitle Mode",
     aboutLines = listOf(
         "Quality Engine: FFmpeg + libx264 (default), libx265 & AV1 tuned with HandBrake CRF logic.",
@@ -1297,7 +1309,7 @@ val EnglishStrings = AppStrings(
         settingsStorageGroup = "Storage & Data",
         settingsSupportGroup = "Support & About",
         backgroundProcessingLabel = "Background Processing",
-        backgroundProcessingSub = "Allow unrestricted encoding while minimized",
+        backgroundProcessingSub = "Unrestricted encoding in background",
         bgUnrestrictedBadge = "Allowed",
         bgOptimizedBadge = "Optimized",
         pinchZoomHint = "Drag split · Pinch to zoom",

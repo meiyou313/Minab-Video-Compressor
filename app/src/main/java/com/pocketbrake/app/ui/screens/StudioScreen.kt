@@ -40,11 +40,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -237,7 +237,7 @@ fun StudioScreen(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CallMerge,
+                                imageVector = Icons.AutoMirrored.Rounded.CallMerge,
                                 contentDescription = null,
                                 tint = if (isMerge) Color.White else colors.inkSecondary,
                                 modifier = Modifier.size(13.dp)

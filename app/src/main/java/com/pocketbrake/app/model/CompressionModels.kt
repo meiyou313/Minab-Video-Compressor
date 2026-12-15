@@ -361,4 +361,7 @@ data class CompressionRecord(
         get() = if (originalBytes <= 0L) 0
         else (((originalBytes - compressedBytes).toDouble() / originalBytes) * 100.0)
             .toInt().coerceIn(0, 99)
+    val signedSizeDeltaPercent: Int
+        get() = if (originalBytes <= 0L) 0
+        else (((compressedBytes - originalBytes).toDouble() / originalBytes) * 100.0).toInt()
 }

@@ -3,6 +3,7 @@ package com.pocketbrake.app.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -202,7 +203,9 @@ fun BugLogScreen(
                                 val report = onCopyAllText()
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 clipboard?.setPrimaryClip(ClipData.newPlainText("Minab Bug Log", report))
-                                statusBanner = true to strings.bugLogCopiedMsg
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                    statusBanner = true to strings.bugLogCopiedMsg
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             height = 40.dp

@@ -9,6 +9,7 @@ import com.pocketbrake.app.model.AudioSampleRate
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.EncoderTune
@@ -463,5 +464,28 @@ class HandBrakeCommandBuilderTest {
         assertTrue(HandBrakeCommandBuilder.isSampleRateAllowed(AudioSampleRate.HZ_32000, v120.audioSampleRateHz))
         assertTrue(HandBrakeCommandBuilder.isSampleRateAllowed(AudioSampleRate.AUTO, v120.audioSampleRateHz))
         assertTrue(HandBrakeCommandBuilder.isSampleRateAllowed(AudioSampleRate.HZ_48000, v60.audioSampleRateHz))
+    }
+
+    @Test
+    fun compressionRecordSignedSizeDeltaTracksGrowthAndSavings() {
+        val grew = CompressionRecord(
+            id = "grew",
+            fileName = "clip.mp4",
+            sourceUriString = "",
+            outputUriString = "",
+            originalBytes = 1000L,
+            compressedBytes = 1100L,
+            engine = CompressionEngine.SOFTWARE_FFMPEG,
+            codec = VideoCodec.H264,
+            resolutionLabel = "720p",
+            elapsedMs = 1000L,
+            timestampMs = 0L
+        )
+        val shrank = grew.copy(id = "shrank", compressedBytes = 400L)
+
+        assertEquals(10, grew.signedSizeDeltaPercent)
+        assertEquals(0, grew.savingsPercent)
+        assertEquals(-60, shrank.signedSizeDeltaPercent)
+        assertEquals(60, shrank.savingsPercent)
     }
 }

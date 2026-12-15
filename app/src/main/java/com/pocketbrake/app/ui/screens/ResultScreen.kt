@@ -437,6 +437,8 @@ private fun LiveVideoSplitCompareStage(
     var origAvailable by remember(originalUriString, hasDualCompare) { mutableStateOf(hasDualCompare) }
     var initialSyncDone by remember(outputUriString) { mutableStateOf(false) }
     var effectiveSpeed by remember(outputUriString, speedMultiplier) { mutableFloatStateOf(speedMultiplier.coerceIn(0.5f, 4f)) }
+    var lastHardSeekMs by remember(outputUriString) { mutableLongStateOf(0L) }
+    var syncedWhilePaused by remember(outputUriString) { mutableStateOf(false) }
 
     val activeDualCompare = hasDualCompare && origAvailable
 
@@ -468,7 +470,7 @@ private fun LiveVideoSplitCompareStage(
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
-                    videoAspect = ((videoSize.width * par) / videoSize.height.toFloat()).coerceIn(0.52f, 2.0f)
+                    videoAspect = ((videoSize.width * par) / videoSize.height.toFloat()).coerceIn(0.40f, 2.2f)
                 }
             }
 
@@ -537,7 +539,7 @@ private fun LiveVideoSplitCompareStage(
         compPlayer.volume = if (isMuted) 0f else 1f
     }
 
-    // High-precision 50ms clock sync loop
+    // Smooth lockstep sync loop using micro speed nudging instead of thrashing keyframe seeks
     LaunchedEffect(compPlayer, origPlayer, activeDualCompare, effectiveSpeed) {
         while (true) {
             val dur = compPlayer.duration.coerceAtLeast(0L)
@@ -551,12 +553,38 @@ private fun LiveVideoSplitCompareStage(
                 val origDur = origPlayer.duration.coerceAtLeast(0L)
                 val targetOrigPos = (pos * effectiveSpeed).roundToLong()
                     .let { if (origDur > 0L) it.coerceIn(0L, (origDur - 20L).coerceAtLeast(0L)) else it }
-                val drift = abs(origPlayer.currentPosition - targetOrigPos)
-                if (drift > 45L && dur > 0L) {
-                    origPlayer.seekTo(targetOrigPos)
+                val signedDrift = targetOrigPos - origPlayer.currentPosition
+                val absDrift = abs(signedDrift)
+                if (!compPlayer.isPlaying) {
+                    origPlayer.setPlaybackSpeed(effectiveSpeed)
+                    if (!syncedWhilePaused && absDrift > 25L && dur > 0L) {
+                        origPlayer.seekTo(targetOrigPos)
+                        syncedWhilePaused = true
+                    }
+                } else {
+                    syncedWhilePaused = false
+                    if (origPlayer.playbackState != Player.STATE_BUFFERING && dur > 0L) {
+                        when {
+                            absDrift <= 35L -> {
+                                origPlayer.setPlaybackSpeed(effectiveSpeed)
+                            }
+                            absDrift in 36L..480L -> {
+                                val factor = if (signedDrift > 0L) 1.07f else 0.93f
+                                origPlayer.setPlaybackSpeed((effectiveSpeed * factor).coerceIn(0.45f, 4.2f))
+                            }
+                            else -> {
+                                val now = System.currentTimeMillis()
+                                if (now - lastHardSeekMs >= 750L) {
+                                    lastHardSeekMs = now
+                                    origPlayer.setPlaybackSpeed(effectiveSpeed)
+                                    origPlayer.seekTo(targetOrigPos)
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            delay(50L)
+            delay(80L)
         }
     }
 
@@ -599,6 +627,7 @@ private fun LiveVideoSplitCompareStage(
                             },
                             onTap = {
                                 val nextPlay = !compPlayer.playWhenReady
+                                syncedWhilePaused = false
                                 compPlayer.playWhenReady = nextPlay
                                 origPlayer?.playWhenReady = nextPlay
                             }
@@ -652,25 +681,48 @@ private fun LiveVideoSplitCompareStage(
                     }
             ) {
                 if (activeDualCompare && origPlayer != null && origReady) {
-                    // Layer 1 (Base): Original video TextureView
+                    // Layer 1 (Base): Original video inside stationary FrameLayout (exact coordinate match with Layer 2)
                     AndroidView(
                         factory = { ctx ->
-                            TextureView(ctx).apply {
+                            FrameLayout(ctx).apply {
                                 layoutParams = FrameLayout.LayoutParams(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
-                                origPlayer.setVideoTextureView(this)
+                                val tv = TextureView(ctx).apply {
+                                    layoutParams = FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                }
+                                addView(tv)
+                                origPlayer.setVideoTextureView(tv)
+                                addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                                    val w = right - left
+                                    val h = bottom - top
+                                    if (w > 0 && h > 0) {
+                                        tv.pivotX = w / 2f
+                                        tv.pivotY = h / 2f
+                                    }
+                                }
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = zoom
-                                scaleY = zoom
-                                translationX = panX
-                                translationY = panY
+                        update = { container ->
+                            val tv = container.getChildAt(0) as? TextureView
+                            val w = container.width
+                            val h = container.height
+                            if (tv != null) {
+                                if (w > 0 && h > 0) {
+                                    tv.pivotX = w / 2f
+                                    tv.pivotY = h / 2f
+                                }
+                                tv.scaleX = zoom
+                                tv.scaleY = zoom
+                                tv.translationX = panX
+                                tv.translationY = panY
                             }
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
 
                     // Layer 2 (Top right clipped region): Compressed output TextureView
@@ -693,6 +745,8 @@ private fun LiveVideoSplitCompareStage(
                                     val w = right - left
                                     val h = bottom - top
                                     if (w > 0 && h > 0) {
+                                        tv.pivotX = w / 2f
+                                        tv.pivotY = h / 2f
                                         val splitPx = (w * splitFraction).toInt().coerceIn(0, w)
                                         v.clipBounds = Rect(splitPx, 0, w, h)
                                     }
@@ -702,14 +756,18 @@ private fun LiveVideoSplitCompareStage(
                         },
                         update = { container ->
                             val tv = container.getChildAt(0) as? TextureView
+                            val w = container.width
+                            val h = container.height
                             if (tv != null) {
+                                if (w > 0 && h > 0) {
+                                    tv.pivotX = w / 2f
+                                    tv.pivotY = h / 2f
+                                }
                                 tv.scaleX = zoom
                                 tv.scaleY = zoom
                                 tv.translationX = panX
                                 tv.translationY = panY
                             }
-                            val w = container.width
-                            val h = container.height
                             if (w > 0 && h > 0) {
                                 val splitPx = (w * splitFraction).toInt().coerceIn(0, w)
                                 container.clipBounds = Rect(splitPx, 0, w, h)
@@ -860,6 +918,7 @@ private fun LiveVideoSplitCompareStage(
                             .clip(CircleShape)
                             .clickable {
                                 val nextPlay = !compPlayer.playWhenReady
+                                syncedWhilePaused = false
                                 compPlayer.playWhenReady = nextPlay
                                 origPlayer?.playWhenReady = nextPlay
                             }
@@ -881,6 +940,8 @@ private fun LiveVideoSplitCompareStage(
                         onValueChange = { target ->
                             val tgtMs = target.toLong()
                             positionMs = tgtMs
+                            syncedWhilePaused = false
+                            lastHardSeekMs = System.currentTimeMillis()
                             compPlayer.seekTo(tgtMs)
                             origPlayer?.seekTo((tgtMs * effectiveSpeed).roundToLong())
                         },

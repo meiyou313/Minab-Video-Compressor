@@ -78,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -253,6 +254,215 @@ fun StudioProSheetContent(
             )
         }
         HorizontalDivider(color = colors.borderStrong, thickness = 1.dp)
+
+        // Unified pinned live preview for Edit & Filters tab (keeps all edits visible without scrolling back up)
+        if (activeTab == 1 && primaryVideo.thumbnail != null) {
+            val combinedColorMatrix = remember(
+                config.grayscale,
+                config.hdrToSdr,
+                config.sharpen,
+                config.brightness,
+                config.contrast,
+                config.saturation
+            ) {
+                val sat = if (config.grayscale) 0f else config.saturation * (if (config.hdrToSdr) 1.12f else 1f)
+                val m = ColorMatrix().apply { setToSaturation(sat) }
+                val c = config.contrast * (if (config.hdrToSdr) 1.08f else if (config.sharpen) 1.07f else 1f)
+                val b = config.brightness * 255f
+                val t = (1f - c) * 127.5f + b
+                if (abs(c - 1f) > 0.005f || abs(b) > 0.5f) {
+                    m.timesAssign(
+                        ColorMatrix(
+                            floatArrayOf(
+                                c, 0f, 0f, 0f, t,
+                                0f, c, 0f, 0f, t,
+                                0f, 0f, c, 0f, t,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+                m
+            }
+            val hasWatermark = config.watermarkText.isNotBlank() || !config.watermarkImageUriString.isNullOrBlank()
+            val srcAspect = (primaryVideo.width.toFloat() / primaryVideo.height.coerceAtLeast(1)).coerceIn(0.42f, 2.2f)
+            val activeTags = buildList {
+                if (config.aspectCrop != AspectCropPreset.NONE) add(config.aspectCrop.label)
+                if (config.rotation != VideoRotation.R0) add("${config.rotation.degrees}°")
+                if (config.flipHorizontal) add("Flip")
+                if (config.denoise != DenoiseLevel.OFF) add(config.denoise.name)
+                if (config.sharpen) add("Sharpen")
+                if (config.grayscale) add("B&W")
+                if (config.hdrToSdr) add("SDR")
+                if (hasWatermark) add("WM")
+            }.joinToString(" · ")
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface)
+                    .padding(horizontal = MinabSpace.Lg, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.filterPreviewLabel, style = MaterialTheme.typography.labelSmall, color = colors.accent)
+                    if (activeTags.isNotEmpty()) {
+                        Text(
+                            text = ltrIsolate(activeTags),
+                            style = MinabMono.bodySmall.copy(fontSize = 10.sp),
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (hasWatermark) {
+                        Text(strings.watermarkDragHint, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = colors.inkSecondary)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(MinabRadius.Control))
+                        .background(Color(0xFF0A0B0D)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val stageModifier = if (srcAspect < 1f) {
+                        Modifier.fillMaxHeight().aspectRatio(srcAspect)
+                    } else {
+                        Modifier.fillMaxWidth().aspectRatio(srcAspect)
+                    }
+                    BoxWithConstraints(
+                        modifier = stageModifier
+                            .clipToBounds()
+                            .let { mod ->
+                                if (hasWatermark) {
+                                    mod.pointerInput(config.watermarkPosX, config.watermarkPosY) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            val nx = (config.watermarkPosX + dragAmount.x / w).coerceIn(0.05f, 0.95f)
+                                            val ny = (config.watermarkPosY + dragAmount.y / h).coerceIn(0.08f, 0.92f)
+                                            onUpdateConfig(config.copy(watermarkPosX = nx, watermarkPosY = ny))
+                                        }
+                                    }
+                                } else {
+                                    mod
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val boxW = constraints.maxWidth
+                        val boxH = constraints.maxHeight
+                        Image(
+                            bitmap = primaryVideo.thumbnail.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = ColorFilter.colorMatrix(combinedColorMatrix),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    rotationZ = config.rotation.degrees.toFloat()
+                                    scaleX = if (config.flipHorizontal) -1f else 1f
+                                }
+                        )
+
+                        if (config.aspectCrop != AspectCropPreset.NONE) {
+                            val targetRatio = config.aspectCrop.ratio ?: srcAspect
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.56f))
+                            )
+                            val cropBoxModifier = if (targetRatio >= srcAspect) {
+                                Modifier.fillMaxWidth().aspectRatio(targetRatio)
+                            } else {
+                                Modifier.fillMaxHeight().aspectRatio(targetRatio)
+                            }
+                            Box(
+                                modifier = cropBoxModifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .border(2.dp, colors.accent, RoundedCornerShape(3.dp))
+                            ) {
+                                Image(
+                                    bitmap = primaryVideo.thumbnail.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    colorFilter = ColorFilter.colorMatrix(combinedColorMatrix),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            rotationZ = config.rotation.degrees.toFloat()
+                                            scaleX = if (config.flipHorizontal) -1f else 1f
+                                        }
+                                )
+                                Text(
+                                    text = ltrIsolate(config.aspectCrop.label),
+                                    style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(3.dp)
+                                        .background(colors.accent.copy(alpha = 0.88f), RoundedCornerShape(3.dp))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+
+                        if (hasWatermark) {
+                            val previewFontFamily = when (config.watermarkFont) {
+                                WatermarkFont.MODERN -> FontFamily.SansSerif
+                                WatermarkFont.CLASSIC -> FontFamily.Serif
+                                WatermarkFont.MONO -> FontFamily.Monospace
+                                WatermarkFont.EDITORIAL -> FontFamily.Serif
+                                WatermarkFont.PERSIAN -> FontFamily.SansSerif
+                            }
+                            val previewFontStyle = if (config.watermarkFont == WatermarkFont.EDITORIAL) FontStyle.Italic else FontStyle.Normal
+                            val wmLabel = config.watermarkText.ifBlank { "IMG" }
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = Color.Black.copy(alpha = (config.watermarkOpacity * 0.45f).coerceIn(0.15f, 0.7f)),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.48f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .offset {
+                                        IntOffset(
+                                            ((boxW - 76).coerceAtLeast(4) * config.watermarkPosX).roundToInt(),
+                                            ((boxH - 26).coerceAtLeast(4) * config.watermarkPosY).roundToInt()
+                                        )
+                                    }
+                                    .alpha(config.watermarkOpacity.coerceIn(0.25f, 1f))
+                            ) {
+                                Text(
+                                    text = wmLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = previewFontFamily,
+                                        fontStyle = previewFontStyle,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (hasWatermark) {
+                    Text(
+                        text = strings.watermarkDragHint,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = colors.inkMuted
+                    )
+                }
+            }
+            HorizontalDivider(color = colors.border)
+        }
 
         Column(
             modifier = Modifier
@@ -684,151 +894,9 @@ fun StudioProSheetContent(
                                 TactileChip(ltrIsolate(aspect.label), config.aspectCrop == aspect, { onUpdateConfig(config.copy(aspectCrop = aspect)) }, Modifier.weight(1f))
                             }
                         }
-
-                        // Item #7 (Screenshot 40): Live visual Aspect Crop preview frame
-                        AnimatedVisibility(visible = config.aspectCrop != AspectCropPreset.NONE) {
-                            val srcAspect = (primaryVideo.width.toFloat() / primaryVideo.height.coerceAtLeast(1)).coerceIn(0.45f, 2.2f)
-                            val targetRatio = config.aspectCrop.ratio ?: srcAspect
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "${strings.aspectCropPreviewLabel} (${config.aspectCrop.label})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.accent
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(126.dp)
-                                        .clip(RoundedCornerShape(MinabRadius.Control))
-                                        .background(Color(0xFF0A0B0D)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .aspectRatio(srcAspect),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (primaryVideo.thumbnail != null) {
-                                            Image(
-                                                bitmap = primaryVideo.thumbnail.asImageBitmap(),
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                        // Dimmed outside-crop scrim
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.58f))
-                                        )
-                                        // Bright highlighted live crop viewport
-                                        val cropBoxModifier = if (targetRatio >= srcAspect) {
-                                            Modifier.fillMaxWidth().aspectRatio(targetRatio)
-                                        } else {
-                                            Modifier.fillMaxHeight().aspectRatio(targetRatio)
-                                        }
-                                        Box(
-                                            modifier = cropBoxModifier
-                                                .clip(RoundedCornerShape(3.dp))
-                                                .border(2.dp, colors.accent, RoundedCornerShape(3.dp))
-                                        ) {
-                                            if (primaryVideo.thumbnail != null) {
-                                                Image(
-                                                    bitmap = primaryVideo.thumbnail.asImageBitmap(),
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                            Text(
-                                                text = ltrIsolate(config.aspectCrop.label),
-                                                style = MinabMono.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                                color = Color.White,
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomEnd)
-                                                    .padding(4.dp)
-                                                    .background(colors.accent.copy(alpha = 0.85f), RoundedCornerShape(3.dp))
-                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     SheetSwitchRow(strings.autoCropLabel, config.autoCrop) { onUpdateConfig(config.copy(autoCrop = it)) }
-
-                    // Item #10: Live Visual Filter Preview (Rotate, Flip, Denoise, Sharpen, B&W, HDR->SDR)
-                    val filterMatrix = remember(config.grayscale, config.hdrToSdr, config.sharpen) {
-                        val m = ColorMatrix()
-                        if (config.grayscale) {
-                            m.setToSaturation(0f)
-                        } else {
-                            val sat = if (config.hdrToSdr) 1.12f else 1f
-                            m.setToSaturation(sat)
-                        }
-                        val c = if (config.hdrToSdr) 1.08f else if (config.sharpen) 1.07f else 1f
-                        if (abs(c - 1f) > 0.01f) {
-                            val t = (1f - c) * 127.5f
-                            m.timesAssign(
-                                ColorMatrix(
-                                    floatArrayOf(
-                                        c, 0f, 0f, 0f, t,
-                                        0f, c, 0f, 0f, t,
-                                        0f, 0f, c, 0f, t,
-                                        0f, 0f, 0f, 1f, 0f
-                                    )
-                                )
-                            )
-                        }
-                        m
-                    }
-                    if (primaryVideo.thumbnail != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(strings.filterPreviewLabel, style = MaterialTheme.typography.labelSmall, color = colors.accent)
-                                val activeTags = buildList {
-                                    if (config.rotation != VideoRotation.R0) add("${config.rotation.degrees}°")
-                                    if (config.flipHorizontal) add("Flip")
-                                    if (config.denoise != DenoiseLevel.OFF) add(config.denoise.name)
-                                    if (config.sharpen) add("Sharpen")
-                                    if (config.grayscale) add("B&W")
-                                    if (config.hdrToSdr) add("SDR")
-                                }.joinToString(" · ")
-                                if (activeTags.isNotEmpty()) {
-                                    Text(ltrIsolate(activeTags), style = MinabMono.bodySmall.copy(fontSize = 10.sp), color = colors.inkSecondary)
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(104.dp)
-                                    .clip(RoundedCornerShape(MinabRadius.Control))
-                                    .background(Color(0xFF0A0B0D)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    bitmap = primaryVideo.thumbnail.asImageBitmap(),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Fit,
-                                    colorFilter = ColorFilter.colorMatrix(filterMatrix),
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .graphicsLayer {
-                                            rotationZ = config.rotation.degrees.toFloat()
-                                            scaleX = if (config.flipHorizontal) -1f else 1f
-                                        }
-                                )
-                            }
-                        }
-                    }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.rotateLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
@@ -855,25 +923,7 @@ fun StudioProSheetContent(
                     SheetSwitchRow(strings.grayscaleLabel, config.grayscale) { onUpdateConfig(config.copy(grayscale = it)) }
                     SheetSwitchRow(strings.hdrToSdrLabel, config.hdrToSdr) { onUpdateConfig(config.copy(hdrToSdr = it)) }
 
-                    // Item #10: Unified Color & Tone Live Preview + Compact Sliders
-                    val toneMatrix = remember(config.brightness, config.contrast, config.saturation, config.grayscale) {
-                        val sat = if (config.grayscale) 0f else config.saturation
-                        val m = ColorMatrix().apply { setToSaturation(sat) }
-                        val c = config.contrast
-                        val b = config.brightness * 255f
-                        val t = (1f - c) * 127.5f + b
-                        m.timesAssign(
-                            ColorMatrix(
-                                floatArrayOf(
-                                    c, 0f, 0f, 0f, t,
-                                    0f, c, 0f, 0f, t,
-                                    0f, 0f, c, 0f, t,
-                                    0f, 0f, 0f, 1f, 0f
-                                )
-                            )
-                        )
-                        m
-                    }
+                    // Item #10: Compact Color & Tone Controls (live result shown in pinned preview above)
                     Surface(
                         shape = RoundedCornerShape(MinabRadius.Control),
                         color = colors.surfaceSubtle.copy(alpha = 0.55f),
@@ -885,24 +935,6 @@ fun StudioProSheetContent(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(strings.colorPreviewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                            if (primaryVideo.thumbnail != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(94.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFF0A0B0D)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Image(
-                                        bitmap = primaryVideo.thumbnail.asImageBitmap(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        colorFilter = ColorFilter.colorMatrix(toneMatrix),
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
                             CompactFilterSlider(strings.brightnessLabel, String.format(Locale.US, "%+.2f", config.brightness), config.brightness, -0.35f..0.35f) {
                                 onUpdateConfig(config.copy(brightness = it))
                             }
@@ -935,73 +967,6 @@ fun StudioProSheetContent(
                         }
 
                         if (config.watermarkText.isNotBlank() || !config.watermarkImageUriString.isNullOrBlank()) {
-                            Text(strings.watermarkDragHint, style = MaterialTheme.typography.labelSmall, color = colors.accent)
-
-                            BoxWithConstraints(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(132.dp)
-                                    .clip(RoundedCornerShape(MinabRadius.Control))
-                                    .background(Color(0xFF0A0B0D))
-                                    .pointerInput(config.watermarkPosX, config.watermarkPosY) {
-                                        detectDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            val w = size.width.toFloat().coerceAtLeast(1f)
-                                            val h = size.height.toFloat().coerceAtLeast(1f)
-                                            val nx = (config.watermarkPosX + dragAmount.x / w).coerceIn(0.05f, 0.95f)
-                                            val ny = (config.watermarkPosY + dragAmount.y / h).coerceIn(0.08f, 0.92f)
-                                            onUpdateConfig(config.copy(watermarkPosX = nx, watermarkPosY = ny))
-                                        }
-                                    }
-                            ) {
-                                val boxW = constraints.maxWidth
-                                val boxH = constraints.maxHeight
-                                if (primaryVideo.thumbnail != null) {
-                                    Image(
-                                        bitmap = primaryVideo.thumbnail.asImageBitmap(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-
-                                val previewFontFamily = when (config.watermarkFont) {
-                                    WatermarkFont.MODERN -> FontFamily.SansSerif
-                                    WatermarkFont.CLASSIC -> FontFamily.Serif
-                                    WatermarkFont.MONO -> FontFamily.Monospace
-                                    WatermarkFont.EDITORIAL -> FontFamily.Serif
-                                    WatermarkFont.PERSIAN -> FontFamily.SansSerif
-                                }
-                                val previewFontStyle = if (config.watermarkFont == WatermarkFont.EDITORIAL) FontStyle.Italic else FontStyle.Normal
-                                val wmLabel = config.watermarkText.ifBlank { "IMG" }
-
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color.Black.copy(alpha = (config.watermarkOpacity * 0.45f).coerceIn(0.15f, 0.7f)),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
-                                    modifier = Modifier
-                                        .offset {
-                                            IntOffset(
-                                                ((boxW - 96) * config.watermarkPosX).roundToInt().coerceIn(4, (boxW - 48).coerceAtLeast(4)),
-                                                ((boxH - 34) * config.watermarkPosY).roundToInt().coerceIn(4, (boxH - 28).coerceAtLeast(4))
-                                            )
-                                        }
-                                        .alpha(config.watermarkOpacity.coerceIn(0.25f, 1f))
-                                ) {
-                                    Text(
-                                        text = wmLabel,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = previewFontFamily,
-                                            fontStyle = previewFontStyle,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-
                             if (config.watermarkText.isNotBlank()) {
                                 Text(strings.watermarkFontLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

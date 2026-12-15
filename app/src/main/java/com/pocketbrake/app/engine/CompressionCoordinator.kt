@@ -351,6 +351,7 @@ object CompressionCoordinator {
                 sourceMb = est.effectiveSourceMb,
                 estimatedOutputMb = est.estimatedOutputMb,
                 targetResolutionLabel = resLabel,
+                sourceResolutionBadge = video.resolutionBadge,
                 outputContainerLabel = HandBrakeCommandBuilder.outputExtension(config).uppercase(),
                 outputMode = config.outputMode
             )
@@ -394,6 +395,7 @@ object CompressionCoordinator {
                 sourceMb = est.effectiveSourceMb,
                 estimatedOutputMb = est.estimatedOutputMb,
                 targetResolutionLabel = resLabel,
+                sourceResolutionBadge = video.resolutionBadge,
                 outputContainerLabel = config.container.label,
                 outputMode = config.outputMode
             )

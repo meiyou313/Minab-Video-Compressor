@@ -391,7 +391,7 @@ fun ProcessingScreen(
                     ) {
                         val speedStr = when {
                             progress.currentFps >= 1f && progress.speedMultiplier >= 0.1f ->
-                                ltrIsolate("${progress.currentFps.toInt()} fps (${String.format(Locale.US, "%.1f×", progress.speedMultiplier)})")
+                                ltrIsolate("${progress.currentFps.toInt()} fps · ${String.format(Locale.US, "%.1f×", progress.speedMultiplier)}")
                             progress.currentFps >= 1f -> formatFpsLabel(progress.currentFps.toInt())
                             progress.speedMultiplier >= 0.1f -> ltrIsolate(String.format(Locale.US, "%.1f×", progress.speedMultiplier))
                             else -> "—"
@@ -529,7 +529,7 @@ private fun TelemetryColumn(
         Spacer(modifier = Modifier.height(3.dp))
         AnimatedRollingText(
             text = value,
-            style = MinabMono.bodySmall.copy(fontSize = 12.5.sp),
+            style = MinabMono.bodySmall.copy(fontSize = 11.5.sp),
             color = colors.ink
         )
     }

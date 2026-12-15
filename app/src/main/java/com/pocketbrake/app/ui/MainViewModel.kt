@@ -276,7 +276,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeResult.value = record
         _comparisonFraction.value = 0.30f
         _route.value = AppRoute.RESULT
-        loadComparisonFrames(record, 0.30f)
     }
 
     fun setComparisonFrameFraction(fraction: Float) {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -895,7 +896,14 @@ fun DefaultQualitySettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    AudioMode.entries.forEach { mode ->
+                    listOf(
+                        AudioMode.COPY,
+                        AudioMode.AAC_192,
+                        AudioMode.AAC_128,
+                        AudioMode.AAC_96,
+                        AudioMode.AAC_64,
+                        AudioMode.MUTE
+                    ).forEach { mode ->
                         TactileChip(
                             text = ltrIsolate(strings.audioLabelMap[mode] ?: mode.name),
                             selected = defaultConfig.audioMode == mode,
@@ -942,6 +950,14 @@ fun DefaultQualitySettingsScreen(
                     onCheckedChange = { onUpdateDefaultConfig(defaultConfig.copy(stripMetadata = it)) }
                 )
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            EditorialPrimaryButton(
+                text = strings.createProfileBtn,
+                icon = Icons.Rounded.BookmarkAdd,
+                onClick = { showCreateProfileDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 
@@ -1054,10 +1070,10 @@ fun AboutSettingsScreen(
                     shape = RoundedCornerShape(MinabRadius.Control),
                     color = colors.surfaceSubtle,
                     border = BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.92f)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(strings.versionLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
@@ -1073,7 +1089,7 @@ fun AboutSettingsScreen(
                     text = strings.checkUpdatesTitle,
                     icon = Icons.Rounded.SystemUpdate,
                     onClick = onCheckForUpdates,
-                    modifier = Modifier.weight(1.3f),
+                    modifier = Modifier.weight(1.48f),
                     height = 48.dp
                 )
             }
@@ -1369,63 +1385,152 @@ private fun ThemeAppearancePreviewCard(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Miniature UI canvas preview
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(bgColor)
-                .border(0.75.dp, textBarColor.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                .padding(6.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
+        // Miniature UI canvas preview (50/50 vertical Light|Dark split for SYSTEM)
+        if (appearance == AppAppearance.SYSTEM) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(0.75.dp, Color(0xFF8C8980).copy(alpha = 0.25f), RoundedCornerShape(8.dp))
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // Left half: Light
                     Box(
                         modifier = Modifier
-                            .width(28.dp)
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(textBarColor.copy(alpha = 0.72f))
-                    )
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color(0xFFF6F4EE))
+                            .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = 2.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF1A1916).copy(alpha = 0.72f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(18.dp)
+                                    .clip(RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp))
+                                    .background(Color(0xFFFFFFFF))
+                                    .padding(horizontal = 5.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(22.dp)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1A1916).copy(alpha = 0.45f))
+                                )
+                            }
+                        }
+                    }
+                    // Right half: Dark
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(accentColor)
-                    )
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color(0xFF141518))
+                            .padding(start = 2.dp, top = 6.dp, bottom = 6.dp, end = 6.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(18.dp)
+                                    .clip(RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp))
+                                    .background(Color(0xFF1D1F24))
+                                    .padding(horizontal = 5.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(18.dp)
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .background(accentColor)
+                                )
+                            }
+                        }
+                    }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(18.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(cardColor)
-                        .padding(horizontal = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bgColor)
+                    .border(0.75.dp, textBarColor.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                    .padding(6.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(28.dp)
+                                .height(5.dp)
+                                .clip(CircleShape)
+                                .background(textBarColor.copy(alpha = 0.72f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                    }
+                    Row(
                         modifier = Modifier
-                            .width(34.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(textBarColor.copy(alpha = 0.45f))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(18.dp)
-                            .height(8.dp)
-                            .clip(CircleShape)
-                            .background(accentColor)
-                    )
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(cardColor)
+                            .padding(horizontal = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(34.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(textBarColor.copy(alpha = 0.45f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(18.dp)
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                    }
                 }
             }
         }

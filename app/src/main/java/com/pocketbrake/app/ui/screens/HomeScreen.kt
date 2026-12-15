@@ -29,11 +29,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -366,7 +366,7 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 ToolSourceGridCard(
-                                    title = strings.fromGalleryBtn,
+                                    title = strings.toolBatchGalleryTitle,
                                     subtitle = strings.toolBatchSub,
                                     icon = Icons.Rounded.PhotoLibrary,
                                     tint = colors.accent,
@@ -374,8 +374,8 @@ fun HomeScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 ToolSourceGridCard(
-                                    title = strings.fromFilesBtn,
-                                    subtitle = strings.toolBatchSub,
+                                    title = strings.toolBatchFilesTitle,
+                                    subtitle = strings.toolBatchFilesSub,
                                     icon = Icons.Rounded.FolderOpen,
                                     tint = colors.accent,
                                     onClick = onPickBatchFiles,
@@ -417,7 +417,7 @@ fun HomeScreen(
                             StudioUtilityRowCard(
                                 title = strings.toolMergeTitle,
                                 subtitle = strings.toolMergeSub,
-                                icon = Icons.Rounded.CallMerge,
+                                icon = Icons.AutoMirrored.Rounded.CallMerge,
                                 tint = colors.accent,
                                 onClick = {
                                     pendingToolForSourceDialog = OutputMode.MERGE_VIDEOS to strings.toolMergeTitle
@@ -584,7 +584,7 @@ fun HomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ToolSourceGridCard(
                         title = strings.fromGalleryBtn,
-                        subtitle = strings.pickVideoBtn,
+                        subtitle = if (toolMode == OutputMode.MERGE_VIDEOS) strings.selectMultipleVideosHint else strings.pickVideoBtn,
                         icon = Icons.Rounded.PhotoLibrary,
                         tint = colors.accent,
                         onClick = {
@@ -853,14 +853,21 @@ private fun RecentCompressionRow(
             )
         }
 
+        val grew = record.compressedBytes > record.originalBytes
+        val badgeColor = if (grew) colors.warning else colors.success
+        val badgeText = if (grew) {
+            ltrIsolate("+${kotlin.math.abs(record.signedSizeDeltaPercent)}%")
+        } else {
+            formatPercentDelta(record.savingsPercent)
+        }
         Surface(
             shape = RoundedCornerShape(MinabRadius.Micro),
-            color = colors.success.copy(alpha = 0.13f)
+            color = badgeColor.copy(alpha = 0.13f)
         ) {
             Text(
-                text = formatPercentDelta(record.savingsPercent),
+                text = badgeText,
                 style = MinabMono.label,
-                color = colors.success,
+                color = badgeColor,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }

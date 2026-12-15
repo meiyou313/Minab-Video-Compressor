@@ -928,14 +928,15 @@ fun CompressionApertureCanvas(
             modifier = Modifier.padding(horizontal = 16.dp)
         ) {
             val pct = (smoothProgress * 100f).toInt().coerceIn(0, 100)
-            AnimatedRollingText(
+            Text(
                 text = ltrIsolate("$pct%"),
                 style = MinabMono.displayHero.copy(
                     fontSize = 27.sp,
                     lineHeight = 30.sp,
                     fontWeight = FontWeight.Bold
                 ),
-                color = colors.ink
+                color = colors.ink,
+                maxLines = 1
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(

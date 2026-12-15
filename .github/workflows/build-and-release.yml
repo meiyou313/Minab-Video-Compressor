@@ -76,7 +76,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.2.4"
+            VERSION_TAG="v0.2.5"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -103,8 +103,8 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Added Tools bottom tab for batch compression, audio extraction, lossless trim, video merge, and GIF/WebP conversion
-            - Upgraded Theme settings with miniature visual previews for 7 appearances and 7 accent palettes
-            - Improved Compression Studio layout, presets menu, smart 64k-192k audio limits, and never-upscale protection
-            - Added live visual previews for filters, color tuning, and draggable watermark placement with multiple fonts
-            - Fixed split-screen speed sync and portrait layout in comparison playback, and cleaned up changelog formatting
+            - Fixed split-screen playback drift and zoom alignment in video comparison
+            - Added a pinned live preview in Edit & Filters combining crop, filters, color, and watermark
+            - Fixed truncated labels across Theme, About, Tools, Studio, Processing, and Settings screens
+            - Replaced default purple switch and slider tracks with theme-matched neutral tones
+            - Improved size-change badges, audio chip ordering, System theme preview, and bug log cleanup
