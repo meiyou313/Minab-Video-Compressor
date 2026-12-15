@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -108,9 +110,11 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -118,10 +122,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
+import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
@@ -187,14 +193,24 @@ fun StudioScreen(
     onConsumeInitialProTab: () -> Unit = {},
     onPickCustomAudio: () -> Unit = {},
     onMoveBatchVideo: (Int, Int) -> Unit = { _, _ -> },
-    onInspectMediaInfo: () -> Unit = {}
+    onInspectMediaInfo: () -> Unit = {},
+    focusedToolMode: Boolean = false
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
     val safeActiveIdx = activeVideoIndex.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
     val primaryVideo = videos.getOrNull(safeActiveIdx)
 
-    var showTrim by remember { mutableStateOf(false) }
+    var showTrim by remember(config.outputMode, focusedToolMode) {
+        mutableStateOf(
+            focusedToolMode && (
+                config.outputMode == OutputMode.LOSSLESS_TRIM ||
+                    config.outputMode == OutputMode.EXPORT_GIF ||
+                    config.outputMode == OutputMode.EXPORT_WEBP
+                )
+        )
+    }
+    var showOptionalCompression by remember { mutableStateOf(false) }
     var showProSheet by remember { mutableStateOf(false) }
     var proSheetInitialTab by remember { mutableStateOf(0) }
     var showPresetsMenu by remember { mutableStateOf(false) }
@@ -240,7 +256,11 @@ fun StudioScreen(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = colors.ink)
                 }
                 Text(
-                    text = primaryVideo?.displayName?.let(::ltrIsolate) ?: strings.studioTitle,
+                    text = if (focusedToolMode) {
+                        strings.outputModeNames[config.outputMode] ?: strings.studioTitle
+                    } else {
+                        primaryVideo?.displayName?.let(::ltrIsolate) ?: strings.studioTitle
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = colors.ink,
                     maxLines = 1,
@@ -306,8 +326,8 @@ fun StudioScreen(
                     }
                 }
 
-                // Item #14 (Screenshot 44): Top-right minimalist Presets dropdown menu
-                if (primaryVideo != null) {
+                // Item #14 (Screenshot 44): Top-right minimalist Presets dropdown menu (hidden in focused tool mode)
+                if (primaryVideo != null && !focusedToolMode) {
                     Box {
                         Surface(
                             shape = CircleShape,
@@ -635,6 +655,28 @@ fun StudioScreen(
                                 }
                             }
 
+                            // #7 Live Freeform Crop overlay directly on preview in FREEFORM_CROP tool mode
+                            if (!isInlinePlaying && config.outputMode == OutputMode.FREEFORM_CROP) {
+                                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                    val pw = constraints.maxWidth
+                                    val ph = constraints.maxHeight
+                                    val density = LocalDensity.current
+                                    val fc = config.freeformCrop
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .offset {
+                                                IntOffset((pw * fc.left).roundToInt(), (ph * fc.top).roundToInt())
+                                            }
+                                            .size(
+                                                width = with(density) { (pw * fc.widthFraction).toDp() },
+                                                height = with(density) { (ph * fc.heightFraction).toDp() }
+                                            )
+                                            .border(2.dp, colors.success, RoundedCornerShape(3.dp))
+                                    )
+                                }
+                            }
+
                             Box(modifier = Modifier.align(Alignment.TopStart).padding(10.dp)) {
                                 StudioMonoBadge(ltrIsolate(formatClockMs(primaryVideo.durationMs)))
                             }
@@ -696,14 +738,28 @@ fun StudioScreen(
                             exit = fadeOut(tween(MinabMotion.FAST)) + shrinkVertically()
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (config.outputMode == OutputMode.COMPRESS_VIDEO) {
+                                if (config.outputMode == OutputMode.COMPRESS_VIDEO || config.outputMode == OutputMode.LOSSLESS_TRIM) {
                                     EditorialSegmentedControl(
                                         options = listOf(
                                             SegmentOption(false, strings.v3.trimKeepSelection, null, colors.accent),
                                             SegmentOption(true, strings.v3.trimCutMiddle, null, colors.danger)
                                         ),
                                         selected = config.cutMiddle,
-                                        onSelect = { onUpdateConfig(config.copy(cutMiddle = it)) },
+                                        onSelect = { cut ->
+                                            val nextMode = if (cut && config.outputMode == OutputMode.LOSSLESS_TRIM) {
+                                                OutputMode.COMPRESS_VIDEO
+                                            } else {
+                                                config.outputMode
+                                            }
+                                            onUpdateConfig(
+                                                config.copy(
+                                                    cutMiddle = cut,
+                                                    outputMode = nextMode,
+                                                    rf = if (cut && config.outputMode == OutputMode.LOSSLESS_TRIM) 18 else config.rf,
+                                                    resolution = if (cut && config.outputMode == OutputMode.LOSSLESS_TRIM) TargetResolution.ORIGINAL else config.resolution
+                                                )
+                                            )
+                                        },
                                         height = 34.dp,
                                         compact = true
                                     )
@@ -864,7 +920,7 @@ fun StudioScreen(
                             }
                         }
 
-                        if (alreadyCompressed) {
+                        if (alreadyCompressed && !focusedToolMode) {
                             Surface(
                                 shape = RoundedCornerShape(MinabRadius.Control),
                                 color = colors.warning.copy(alpha = 0.11f),
@@ -895,8 +951,90 @@ fun StudioScreen(
                             )
                         }
 
+                        // #7 Dedicated Freeform Video Crop Card (no compression clutter!)
+                        if (config.outputMode == OutputMode.FREEFORM_CROP) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Card),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.success.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(strings.v3.toolFreeformCropTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.ink)
+                                        TextButton(onClick = { onUpdateConfig(config.copy(freeformCrop = FreeformCropRect(), aspectCrop = AspectCropPreset.NONE)) }) {
+                                            Text("Reset", style = MaterialTheme.typography.labelSmall, color = colors.danger)
+                                        }
+                                    }
+                                    Text(
+                                        text = "High quality (RF ${config.rf}) · Original resolution & audio copy",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.success
+                                    )
+                                    val fc = config.freeformCrop
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Left", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                        Text(ltrIsolate("${(fc.left * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
+                                    }
+                                    Slider(value = fc.left, valueRange = 0f..(fc.right - 0.15f).coerceAtLeast(0.05f), onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(left = it))) })
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Right", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                        Text(ltrIsolate("${(fc.right * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
+                                    }
+                                    Slider(value = fc.right, valueRange = (fc.left + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(right = it))) })
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Top", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                        Text(ltrIsolate("${(fc.top * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
+                                    }
+                                    Slider(value = fc.top, valueRange = 0f..(fc.bottom - 0.15f).coerceAtLeast(0.05f), onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(top = it))) })
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Bottom", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                        Text(ltrIsolate("${(fc.bottom * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
+                                    }
+                                    Slider(value = fc.bottom, valueRange = (fc.top + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(bottom = it))) })
+                                }
+                            }
+                        }
+
+                        // #7 Dedicated GIF / WebP switcher when launched as tool
+                        if (config.outputMode == OutputMode.EXPORT_GIF || config.outputMode == OutputMode.EXPORT_WEBP) {
+                            EditorialSegmentedControl(
+                                options = listOf(
+                                    SegmentOption(OutputMode.EXPORT_GIF, strings.outputModeNames[OutputMode.EXPORT_GIF] ?: "GIF"),
+                                    SegmentOption(OutputMode.EXPORT_WEBP, strings.outputModeNames[OutputMode.EXPORT_WEBP] ?: "WebP")
+                                ),
+                                selected = config.outputMode,
+                                onSelect = { onUpdateConfig(config.copy(outputMode = it)) },
+                                useAccentFill = true,
+                                height = 38.dp
+                            )
+                        }
+
+                        // #7 Optional compression switch in focused mode for Crop & Merge only
+                        val supportsOptionalCompress = focusedToolMode && (
+                            config.outputMode == OutputMode.FREEFORM_CROP ||
+                                config.outputMode == OutputMode.MERGE_VIDEOS
+                            )
+                        if (supportsOptionalCompress) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(strings.v3.optionalCompressionToggle, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink)
+                                Switch(checked = showOptionalCompression, onCheckedChange = { showOptionalCompression = it })
+                            }
+                        }
+
                         // 2. Target Exact Size (MB) + Item #7: Playback Speed directly underneath
-                        if (config.outputMode != OutputMode.LOSSLESS_REMUX && config.outputMode != OutputMode.EXTRACT_SUBTITLES) {
+                        val showFullCompressControls = (!focusedToolMode || showOptionalCompression) &&
+                            config.outputMode != OutputMode.LOSSLESS_REMUX &&
+                            config.outputMode != OutputMode.EXTRACT_SUBTITLES
+                        if (showFullCompressControls) {
                         val isTargetSize = config.preset == CompressionPreset.TARGET_SIZE
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -1286,8 +1424,9 @@ fun StudioScreen(
                             }
                         }
 
-                        // 6. Minimal Zero-Truncation Before -> After Comparison Box
+                        // 6. Minimal Zero-Truncation Before -> After Comparison Box (hidden in focused tool mode without optional compression)
                         }
+                        if (!focusedToolMode || showOptionalCompression) {
                         val beforeCompactBitrate = if (primaryVideo.bitrateBps > 0L) {
                             String.format(Locale.US, "%.1fM", primaryVideo.bitrateBps / 1_000_000f)
                         } else {
@@ -1457,6 +1596,7 @@ fun StudioScreen(
                                 }
                                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.accent)
                             }
+                        }
                         }
 
                         Spacer(modifier = Modifier.height(6.dp))

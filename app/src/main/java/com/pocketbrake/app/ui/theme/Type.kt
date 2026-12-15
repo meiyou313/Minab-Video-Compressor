@@ -5,6 +5,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.R
 import com.pocketbrake.app.model.AppLanguage
@@ -77,81 +78,93 @@ private fun buildTypography(fontFamily: FontFamily): Typography = Typography(
         fontSize = 30.sp,
         lineHeight = 38.sp,
         letterSpacing = (-0.4).sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     ),
     headlineMedium = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 32.sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     ),
     headlineSmall = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 28.sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     ),
     titleLarge = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
         lineHeight = 26.sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     ),
     titleMedium = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 22.sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     ),
     titleSmall = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.5.sp,
         lineHeight = 19.sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     ),
     bodyLarge = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 23.sp
+        lineHeight = 23.sp,
+        textDirection = TextDirection.Content
     ),
     bodyMedium = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.5.sp,
-        lineHeight = 20.sp
+        lineHeight = 20.sp,
+        textDirection = TextDirection.Content
     ),
     bodySmall = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 18.sp
+        lineHeight = 18.sp,
+        textDirection = TextDirection.Content
     ),
     labelLarge = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     ),
     labelMedium = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     ),
     labelSmall = TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 15.sp,
-        fontFeatureSettings = "tnum"
+        fontFeatureSettings = "tnum",
+        textDirection = TextDirection.Content
     )
 )
 

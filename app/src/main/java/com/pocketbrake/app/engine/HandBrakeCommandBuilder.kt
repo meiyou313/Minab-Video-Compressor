@@ -176,6 +176,19 @@ object HandBrakeCommandBuilder {
         video: VideoInfo,
         mode: OutputMode = OutputMode.COMPRESS_VIDEO
     ): CompressionConfig {
+        if (mode == OutputMode.FREEFORM_CROP) {
+            return CompressionConfig(
+                resolution = TargetResolution.ORIGINAL,
+                rf = 18,
+                speed = EncoderSpeed.FAST,
+                audioMode = AudioMode.COPY,
+                outputMode = OutputMode.FREEFORM_CROP,
+                autoCrop = false,
+                trimStartMs = 0L,
+                trimEndMs = null,
+                allowUpscale = false
+            )
+        }
         return CompressionConfig(
             resolution = recommendedResolution(video),
             rf = recommendedRf(video),
@@ -351,7 +364,7 @@ object HandBrakeCommandBuilder {
                     estimatedVmaf = 85f
                 )
             }
-            OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS -> Unit
+            OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS, OutputMode.FREEFORM_CROP -> Unit
         }
 
         val targetShort = config.resolution.shortSidePx
@@ -878,7 +891,7 @@ object HandBrakeCommandBuilder {
                     return args
                 }
 
-                OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS -> Unit
+                OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS, OutputMode.FREEFORM_CROP -> Unit
             }
         }
 
@@ -1371,7 +1384,8 @@ object HandBrakeCommandBuilder {
             config.audioDenoise ||
             !config.customAudioUriString.isNullOrBlank() ||
             config.outputMode == OutputMode.LOSSLESS_REMUX ||
-            config.outputMode == OutputMode.EXTRACT_SUBTITLES
+            config.outputMode == OutputMode.EXTRACT_SUBTITLES ||
+            config.outputMode == OutputMode.FREEFORM_CROP
     }
 
     fun outputExtension(config: CompressionConfig): String = when (config.outputMode) {

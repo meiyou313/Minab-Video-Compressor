@@ -30,7 +30,8 @@ enum class OutputMode {
     EXPORT_WEBP,
     MERGE_VIDEOS,
     LOSSLESS_REMUX,
-    EXTRACT_SUBTITLES
+    EXTRACT_SUBTITLES,
+    FREEFORM_CROP
 }
 
 enum class CompressionPreset {

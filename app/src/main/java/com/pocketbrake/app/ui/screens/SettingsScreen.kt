@@ -419,93 +419,106 @@ fun SettingsScreen(
     }
 
     if (showClearDialog) {
-        var clearVideos by remember { mutableStateOf(true) }
-        var resetStats by remember { mutableStateOf(true) }
-
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            containerColor = colors.surface,
-            title = { Text(strings.clearHistoryLabel, color = colors.ink) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(MinabRadius.Control))
-                            .clickable { clearVideos = !clearVideos }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = clearVideos,
-                            onCheckedChange = { clearVideos = it },
-                            colors = CheckboxDefaults.colors(checkedColor = colors.danger)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.clearOptionVideos,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.ink
-                            )
-                            Text(
-                                text = strings.clearOptionVideosSub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(MinabRadius.Control))
-                            .clickable { resetStats = !resetStats }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = resetStats,
-                            onCheckedChange = { resetStats = it },
-                            colors = CheckboxDefaults.colors(checkedColor = colors.danger)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.clearOptionStats,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.ink
-                            )
-                            Text(
-                                text = strings.clearOptionStatsSub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = clearVideos || resetStats,
-                    onClick = {
-                        showClearDialog = false
-                        onClearHistoryParts(clearVideos, resetStats)
-                        toastMessage = strings.historyClearedMsg
-                    }
-                ) {
-                    Text(
-                        text = strings.clearSelectedBtn,
-                        color = if (clearVideos || resetStats) colors.danger else colors.inkMuted,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text(strings.deleteCancel, color = colors.ink)
-                }
+        ClearHistoryConfirmationDialog(
+            onDismiss = { showClearDialog = false },
+            onConfirm = { clearVideos, resetStats ->
+                showClearDialog = false
+                onClearHistoryParts(clearVideos, resetStats)
+                toastMessage = strings.historyClearedMsg
             }
         )
     }
+}
+
+@Composable
+fun ClearHistoryConfirmationDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (clearVideos: Boolean, resetStats: Boolean) -> Unit
+) {
+    val colors = LocalMinabColors.current
+    val strings = LocalAppStrings.current
+    var clearVideos by remember { mutableStateOf(true) }
+    var resetStats by remember { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = { Text(strings.clearHistoryLabel, color = colors.ink) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(MinabRadius.Control))
+                        .clickable { clearVideos = !clearVideos }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = clearVideos,
+                        onCheckedChange = { clearVideos = it },
+                        colors = CheckboxDefaults.colors(checkedColor = colors.danger)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.clearOptionVideos,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.ink
+                        )
+                        Text(
+                            text = strings.clearOptionVideosSub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkSecondary
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(MinabRadius.Control))
+                        .clickable { resetStats = !resetStats }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = resetStats,
+                        onCheckedChange = { resetStats = it },
+                        colors = CheckboxDefaults.colors(checkedColor = colors.danger)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.clearOptionStats,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.ink
+                        )
+                        Text(
+                            text = strings.clearOptionStatsSub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkSecondary
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = clearVideos || resetStats,
+                onClick = { onConfirm(clearVideos, resetStats) }
+            ) {
+                Text(
+                    text = strings.clearSelectedBtn,
+                    color = if (clearVideos || resetStats) colors.danger else colors.inkMuted,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.deleteCancel, color = colors.ink)
+            }
+        }
+    )
 }
 
 @Composable
@@ -1343,7 +1356,7 @@ fun UpdateCheckDialog(
                                 }
                             }
                         },
-                        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.doneBtn, color = colors.accent) } }
+                        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close, color = colors.accent) } }
                     )
                 }
                 is UpdateCheckResult.UpdateAvailable -> {

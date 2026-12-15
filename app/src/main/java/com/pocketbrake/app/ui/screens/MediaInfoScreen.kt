@@ -66,6 +66,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun MediaInfoScreen(
     initialUri: Uri?,
+    mimeFilter: String = "*/*",
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -143,7 +144,7 @@ fun MediaInfoScreen(
             EditorialSecondaryButton(
                 text = strings.v3.pickAnyFileBtn,
                 icon = Icons.Rounded.FolderOpen,
-                onClick = { picker.launch(arrayOf("*/*")) },
+                onClick = { picker.launch(arrayOf(mimeFilter)) },
                 modifier = Modifier.fillMaxWidth(),
                 height = 44.dp
             )

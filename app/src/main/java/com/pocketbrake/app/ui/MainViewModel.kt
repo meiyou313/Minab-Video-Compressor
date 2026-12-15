@@ -127,6 +127,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _studioInitialProTab = MutableStateFlow<Int?>(null)
     val studioInitialProTab: StateFlow<Int?> = _studioInitialProTab.asStateFlow()
 
+    private val _isFocusedToolMode = MutableStateFlow(false)
+    val isFocusedToolMode: StateFlow<Boolean> = _isFocusedToolMode.asStateFlow()
+
+    private val _mediaInfoMimeFilter = MutableStateFlow("*/*")
+    val mediaInfoMimeFilter: StateFlow<String> = _mediaInfoMimeFilter.asStateFlow()
+
     private val _bannerUpdate = MutableStateFlow<UpdateCheckResult.UpdateAvailable?>(null)
     val bannerUpdate: StateFlow<UpdateCheckResult.UpdateAvailable?> = _bannerUpdate.asStateFlow()
 
@@ -145,7 +151,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadPickedVideos(
         uris: List<Uri>,
         initialMode: OutputMode = OutputMode.COMPRESS_VIDEO,
-        openProTab: Int? = null
+        openProTab: Int? = null,
+        focusedToolMode: Boolean = false
     ) {
         if (uris.isEmpty()) return
         filmstripJob?.cancel()
@@ -156,6 +163,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         _studioInitialProTab.value = openProTab
+        _isFocusedToolMode.value = focusedToolMode
         _route.value = AppRoute.STUDIO
         _isProbing.value = true
         _selectedVideos.value = emptyList()
@@ -232,8 +240,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _route.value = AppRoute.IMAGE_STUDIO
     }
 
-    fun openMediaInfo(uri: Uri? = null) {
+    fun openMediaInfo(uri: Uri? = null, mimeFilter: String = "*/*") {
         _mediaInfoInitialUri.value = uri
+        _mediaInfoMimeFilter.value = mimeFilter
         _route.value = AppRoute.MEDIA_INFO
     }
 

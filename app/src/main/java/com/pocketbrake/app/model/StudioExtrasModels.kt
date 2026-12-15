@@ -1,5 +1,6 @@
 package com.pocketbrake.app.model
 
+import android.graphics.Bitmap
 import android.net.Uri
 
 enum class MergeLayout {
@@ -84,7 +85,8 @@ data class AudioClipInfo(
     val bitrateKbps: Int,
     val sampleRateHz: Int,
     val codec: String,
-    val channels: Int
+    val channels: Int,
+    val albumArt: Bitmap? = null
 )
 
 data class AudioSplitSegment(

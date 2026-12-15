@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -52,11 +56,11 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,8 +71,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -91,9 +98,8 @@ import com.pocketbrake.app.model.PickedImageInfo
 import com.pocketbrake.app.model.WatermarkFont
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
-import com.pocketbrake.app.ui.components.EditorialSegmentedControl
-import com.pocketbrake.app.ui.components.SegmentOption
 import com.pocketbrake.app.ui.components.TactileChip
+import com.pocketbrake.app.ui.components.TickedValueSlider
 import com.pocketbrake.app.ui.components.formatBytesReadable
 import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
@@ -102,7 +108,7 @@ import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.MinabSpace
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -117,10 +123,20 @@ fun ImageStudioScreen(
     val engine = remember { ImageStudioEngine(context.applicationContext) }
     val outputManager = remember { MediaStoreOutputManager(context.applicationContext) }
 
-    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
+    val screenTitle = when (initialTab) {
+        ImageStudioTab.COMPRESS -> strings.v3.toolImageCompressTitle
+        ImageStudioTab.RESIZE_CROP -> strings.v3.toolImageResizeTitle
+        ImageStudioTab.WATERMARK -> strings.v3.toolImageWatermarkTitle
+        ImageStudioTab.SLIDESHOW -> strings.v3.toolSlideshowTitle
+    }
+
     var images by remember { mutableStateOf<List<PickedImageInfo>>(emptyList()) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var afterPreviewBmp by remember { mutableStateOf<Bitmap?>(null) }
+
+    // Complementary optional section toggles (OFF by default!) (#9 & #10)
+    var enableResizeInCompress by remember { mutableStateOf(false) }
+    var enableCompressInResize by remember { mutableStateOf(false) }
 
     // Compress options
     var outFormat by remember { mutableStateOf(ImageOutputFormat.JPG) }
@@ -157,7 +173,6 @@ fun ImageStudioScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var batchResult by remember { mutableStateOf<ImageBatchResult?>(null) }
     var slideshowUri by remember { mutableStateOf<Uri?>(null) }
-    var splitFraction by remember { mutableFloatStateOf(0.5f) }
 
     val multiPhotoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 30)
@@ -170,7 +185,7 @@ fun ImageStudioScreen(
             scope.launch {
                 val infos = uris.mapNotNull { u -> runCatching { engine.inspectImage(u) }.getOrNull() }
                 images = infos
-                previewBmp = infos.firstOrNull()?.let { runCatching { engine.decodeOrientedBitmap(it.uri, 960) }.getOrNull() }
+                previewBmp = infos.firstOrNull()?.let { runCatching { engine.decodeOrientedBitmap(it.uri, 1080) }.getOrNull() }
             }
         }
     }
@@ -186,7 +201,7 @@ fun ImageStudioScreen(
     LaunchedEffect(batchResult?.firstOutputUri) {
         val outUri = batchResult?.firstOutputUri
         afterPreviewBmp = if (outUri != null) {
-            runCatching { engine.decodeOrientedBitmap(outUri, 960) }.getOrNull()
+            runCatching { engine.decodeOrientedBitmap(outUri, 1080) }.getOrNull()
         } else {
             null
         }
@@ -198,6 +213,7 @@ fun ImageStudioScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        // Dedicated single-tool Top Bar (NO 4-tab bar!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -209,31 +225,14 @@ fun ImageStudioScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = colors.ink)
             }
             Text(
-                text = strings.v3.imageStudioTitle,
+                text = screenTitle,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = colors.ink
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-
-        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = MinabSpace.Lg, vertical = 4.dp)) {
-            EditorialSegmentedControl(
-                options = listOf(
-                    SegmentOption(ImageStudioTab.COMPRESS, strings.v3.imageTabCompress),
-                    SegmentOption(ImageStudioTab.RESIZE_CROP, strings.v3.imageTabResize),
-                    SegmentOption(ImageStudioTab.WATERMARK, strings.v3.imageTabWatermark),
-                    SegmentOption(ImageStudioTab.SLIDESHOW, strings.v3.imageTabSlideshow)
-                ),
-                selected = activeTab,
-                onSelect = {
-                    activeTab = it
-                    errorMsg = null
-                },
-                useAccentFill = true,
-                height = 38.dp,
-                compact = true
-            )
-        }
-        HorizontalDivider(color = colors.border, modifier = Modifier.padding(top = 6.dp))
+        HorizontalDivider(color = colors.border)
 
         Column(
             modifier = Modifier
@@ -255,7 +254,7 @@ fun ImageStudioScreen(
                     }
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -270,7 +269,7 @@ fun ImageStudioScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (images.isEmpty()) strings.v3.pickPhotosBtn else "${images.size} photo(s) selected",
+                            text = if (images.isEmpty()) strings.v3.pickPhotosBtn else "${images.size} photo(s)",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.ink
                         )
@@ -278,14 +277,17 @@ fun ImageStudioScreen(
                             val totalBytes = images.sumOf { it.sizeBytes }
                             val first = images.first()
                             Text(
-                                text = ltrIsolate("${first.width}×${first.height} · Total ${formatBytesReadable(totalBytes)}"),
+                                text = ltrIsolate("${first.width}×${first.height} · ${formatBytesReadable(totalBytes)}"),
                                 style = MinabMono.bodySmall,
                                 color = colors.inkSecondary
                             )
                         }
                     }
                     if (images.isNotEmpty()) {
-                        IconButton(onClick = { images = emptyList(); previewBmp = null; afterPreviewBmp = null; batchResult = null; slideshowUri = null }, modifier = Modifier.size(28.dp)) {
+                        IconButton(
+                            onClick = { images = emptyList(); previewBmp = null; afterPreviewBmp = null; batchResult = null; slideshowUri = null },
+                            modifier = Modifier.size(28.dp)
+                        ) {
                             Icon(Icons.Rounded.Close, contentDescription = null, tint = colors.inkMuted, modifier = Modifier.size(16.dp))
                         }
                     }
@@ -293,157 +295,125 @@ fun ImageStudioScreen(
             }
 
             if (images.isNotEmpty()) {
-                when (activeTab) {
+                when (initialTab) {
                     ImageStudioTab.COMPRESS -> {
-                        Text(strings.formatLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ImageOutputFormat.entries.forEach { fmt ->
-                                TactileChip(fmt.label, outFormat == fmt, { outFormat = fmt }, Modifier.weight(1f))
-                            }
-                        }
+                        CompressControlsBlock(
+                            outFormat = outFormat,
+                            onFormatChange = { outFormat = it },
+                            quality = quality,
+                            onQualityChange = { quality = it },
+                            targetKbEnabled = targetKbEnabled,
+                            onTargetKbEnabledChange = { targetKbEnabled = it },
+                            targetKbText = targetKbText,
+                            onTargetKbTextChange = { targetKbText = it },
+                            stripExif = stripExif,
+                            onStripExifChange = { stripExif = it }
+                        )
 
-                        if (outFormat != ImageOutputFormat.PNG) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(strings.v3.targetKbToggle, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
-                                Switch(checked = targetKbEnabled, onCheckedChange = { targetKbEnabled = it })
-                            }
-                            if (targetKbEnabled) {
-                                OutlinedTextField(
-                                    value = targetKbText,
-                                    onValueChange = { targetKbText = it.filter(Char::isDigit).take(5) },
-                                    label = { Text(strings.v3.targetKbLabel) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("100", "200", "500", "1000").forEach { kb ->
-                                        TactileChip(ltrIsolate("${kb}K"), targetKbText == kb, { targetKbText = kb }, Modifier.weight(1f), height = 30.dp)
-                                    }
-                                }
-                            } else {
-                                Text("Quality: $quality%", style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                                Slider(
-                                    value = quality.toFloat(),
-                                    valueRange = 10f..100f,
-                                    onValueChange = { quality = it.roundToInt() },
-                                    colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent)
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        // Optional Resize & Crop toggle (OFF by default!) (#9)
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Control),
+                            color = colors.surfaceSubtle.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(strings.v3.stripExifLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink, modifier = Modifier.weight(1f))
-                            Switch(checked = stripExif, onCheckedChange = { stripExif = it })
-                        }
-
-                        // Before / After Draggable Split Comparison
-                        if (previewBmp != null && afterPreviewBmp != null) {
-                            val before = previewBmp!!
-                            val after = afterPreviewBmp!!
-                            Text(strings.splitDragHint, style = MaterialTheme.typography.labelSmall, color = colors.accent)
-                            BoxWithConstraints(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(210.dp)
-                                    .clip(RoundedCornerShape(MinabRadius.Card))
-                                    .background(Color.Black)
-                                    .pointerInput(Unit) {
-                                        detectHorizontalDragGestures { change, _ ->
-                                            change.consume()
-                                            splitFraction = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0.05f, 0.95f)
-                                        }
-                                    }
-                            ) {
-                                val fullW = constraints.maxWidth
-                                val boxMaxH = maxHeight
-                                val density = LocalDensity.current
-                                Image(after.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .size(width = with(density) { (fullW * splitFraction).toDp() }, height = boxMaxH)
-                                        .clipToBounds()
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Image(
-                                        before.asImageBitmap(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(width = with(density) { fullW.toDp() }, height = boxMaxH)
+                                    Text(strings.v3.optionalResizeCropToggle, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink, modifier = Modifier.weight(1f))
+                                    Switch(checked = enableResizeInCompress, onCheckedChange = { enableResizeInCompress = it })
+                                }
+                                AnimatedVisibility(visible = enableResizeInCompress) {
+                                    ResizeCropControlsBlock(
+                                        previewBmp = previewBmp,
+                                        resizePreset = resizePreset,
+                                        onResizePresetChange = { resizePreset = it },
+                                        customWText = customWText,
+                                        onCustomWChange = { customWText = it },
+                                        customHText = customHText,
+                                        onCustomHChange = { customHText = it },
+                                        aspectCrop = aspectCrop,
+                                        onAspectChange = { aspectCrop = it },
+                                        useFreeform = useFreeform,
+                                        onUseFreeformChange = { useFreeform = it },
+                                        freeformCrop = freeformCrop,
+                                        onFreeformChange = { freeformCrop = it }
                                     )
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .offset { IntOffset((fullW * splitFraction).roundToInt() - 1, 0) }
-                                        .fillMaxHeight()
-                                        .size(width = 2.dp, height = boxMaxH)
-                                        .background(Color.White)
-                                )
                             }
+                        }
+
+                        // Pixel-exact Before / After Split-Screen Comparison (#14)
+                        if (previewBmp != null && afterPreviewBmp != null && batchResult != null) {
+                            ImageSplitCompareBox(
+                                beforeBmp = previewBmp!!,
+                                afterBmp = afterPreviewBmp!!,
+                                beforeBytes = batchResult!!.firstOriginalBytes,
+                                afterBytes = batchResult!!.firstOutputBytes
+                            )
                         }
                     }
 
                     ImageStudioTab.RESIZE_CROP -> {
-                        Text(strings.v3.resizePresetLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf(ImageResizePreset.ORIGINAL, ImageResizePreset.P1920, ImageResizePreset.P1280).forEach { rp ->
-                                TactileChip(ltrIsolate(rp.label), resizePreset == rp, { resizePreset = rp }, Modifier.weight(1f), height = 32.dp)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf(ImageResizePreset.P800, ImageResizePreset.HALF, ImageResizePreset.CUSTOM).forEach { rp ->
-                                TactileChip(ltrIsolate(rp.label), resizePreset == rp, { resizePreset = rp }, Modifier.weight(1f), height = 32.dp)
-                            }
-                        }
-                        if (resizePreset == ImageResizePreset.CUSTOM) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = customWText,
-                                    onValueChange = { customWText = it.filter(Char::isDigit).take(5) },
-                                    label = { Text(strings.v3.customWidthLabel) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = customHText,
-                                    onValueChange = { customHText = it.filter(Char::isDigit).take(5) },
-                                    label = { Text(strings.v3.customHeightLabel) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
+                        ResizeCropControlsBlock(
+                            previewBmp = previewBmp,
+                            resizePreset = resizePreset,
+                            onResizePresetChange = { resizePreset = it },
+                            customWText = customWText,
+                            onCustomWChange = { customWText = it },
+                            customHText = customHText,
+                            onCustomHChange = { customHText = it },
+                            aspectCrop = aspectCrop,
+                            onAspectChange = { aspectCrop = it },
+                            useFreeform = useFreeform,
+                            onUseFreeformChange = { useFreeform = it },
+                            freeformCrop = freeformCrop,
+                            onFreeformChange = { freeformCrop = it }
+                        )
+
+                        // Optional Compress & Convert Format toggle (OFF by default!) (#10)
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Control),
+                            color = colors.surfaceSubtle.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(strings.v3.optionalCompressFormatToggle, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink, modifier = Modifier.weight(1f))
+                                    Switch(checked = enableCompressInResize, onCheckedChange = { enableCompressInResize = it })
+                                }
+                                AnimatedVisibility(visible = enableCompressInResize) {
+                                    CompressControlsBlock(
+                                        outFormat = outFormat,
+                                        onFormatChange = { outFormat = it },
+                                        quality = quality,
+                                        onQualityChange = { quality = it },
+                                        targetKbEnabled = targetKbEnabled,
+                                        onTargetKbEnabledChange = { targetKbEnabled = it },
+                                        targetKbText = targetKbText,
+                                        onTargetKbTextChange = { targetKbText = it },
+                                        stripExif = stripExif,
+                                        onStripExifChange = { stripExif = it }
+                                    )
+                                }
                             }
                         }
 
-                        Text(strings.aspectCropLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            AspectCropPreset.entries.forEach { asp ->
-                                TactileChip(ltrIsolate(asp.label), !useFreeform && aspectCrop == asp, { useFreeform = false; aspectCrop = asp }, Modifier.weight(1f), height = 30.dp)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(strings.v3.freeformCropLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
-                            Switch(checked = useFreeform, onCheckedChange = { useFreeform = it; if (!it) freeformCrop = FreeformCropRect() })
-                        }
-                        if (useFreeform) {
-                            TextButton(onClick = { freeformCrop = FreeformCropRect() }) { Text("Reset Crop", color = colors.danger) }
-                            Slider(value = freeformCrop.left, valueRange = 0f..(freeformCrop.right - 0.15f).coerceAtLeast(0.05f), onValueChange = { freeformCrop = freeformCrop.copy(left = it) })
-                            Slider(value = freeformCrop.right, valueRange = (freeformCrop.left + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { freeformCrop = freeformCrop.copy(right = it) })
-                            Slider(value = freeformCrop.top, valueRange = 0f..(freeformCrop.bottom - 0.15f).coerceAtLeast(0.05f), onValueChange = { freeformCrop = freeformCrop.copy(top = it) })
-                            Slider(value = freeformCrop.bottom, valueRange = (freeformCrop.top + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { freeformCrop = freeformCrop.copy(bottom = it) })
+                        if (previewBmp != null && afterPreviewBmp != null && batchResult != null) {
+                            ImageSplitCompareBox(
+                                beforeBmp = previewBmp!!,
+                                afterBmp = afterPreviewBmp!!,
+                                beforeBytes = batchResult!!.firstOriginalBytes,
+                                afterBytes = batchResult!!.firstOutputBytes
+                            )
                         }
                     }
 
@@ -454,7 +424,7 @@ fun ImageStudioScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(175.dp)
+                                    .height(190.dp)
                                     .clip(RoundedCornerShape(MinabRadius.Control))
                                     .background(Color(0xFF101216)),
                                 contentAlignment = Alignment.Center
@@ -522,16 +492,25 @@ fun ImageStudioScreen(
                             }
                         }
                         Text("Opacity: ${(wmOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
-                        Slider(value = wmOpacity, valueRange = 0.2f..1f, onValueChange = { wmOpacity = it }, colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent))
+                        TickedValueSlider(
+                            value = wmOpacity,
+                            valueRange = 0.2f..1f,
+                            ticks = listOf(0.25f, 0.5f, 0.75f, 1f),
+                            onValueChange = { wmOpacity = it }
+                        )
                     }
 
                     ImageStudioTab.SLIDESHOW -> {
-                        Text(strings.v3.secondsPerPhotoLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(1.5f to "1.5s", 2.5f to "2.5s", 3.5f to "3.5s", 5.0f to "5s").forEach { (sec, lbl) ->
-                                TactileChip(ltrIsolate(lbl), abs(secPerPhoto - sec) < 0.1f, { secPerPhoto = sec }, Modifier.weight(1f))
-                            }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(strings.v3.secondsPerPhotoLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                            Text(ltrIsolate(String.format(Locale.US, "%.1fs", secPerPhoto)), style = MinabMono.label, color = colors.accent)
                         }
+                        TickedValueSlider(
+                            value = secPerPhoto,
+                            valueRange = 1.0f..8.0f,
+                            ticks = listOf(1.5f, 2.5f, 3.5f, 5.0f, 7.0f),
+                            onValueChange = { secPerPhoto = (it * 2f).roundToInt() / 2f }
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(AspectCropPreset.R16_9, AspectCropPreset.R9_16, AspectCropPreset.R1_1).forEach { asp ->
                                 TactileChip(ltrIsolate(asp.label), slideAspect == asp, { slideAspect = asp }, Modifier.weight(1f))
@@ -565,8 +544,7 @@ fun ImageStudioScreen(
                                     onClick = {
                                         if (idx > 0) {
                                             val m = images.toMutableList()
-                                            val item = m.removeAt(idx)
-                                            m.add(idx - 1, item)
+                                            m.add(idx - 1, m.removeAt(idx))
                                             images = m
                                         }
                                     },
@@ -577,8 +555,7 @@ fun ImageStudioScreen(
                                     onClick = {
                                         if (idx < images.lastIndex) {
                                             val m = images.toMutableList()
-                                            val item = m.removeAt(idx)
-                                            m.add(idx + 1, item)
+                                            m.add(idx + 1, m.removeAt(idx))
                                             images = m
                                         }
                                     },
@@ -672,7 +649,7 @@ fun ImageStudioScreen(
                         slideshowUri = null
                         scope.launch {
                             runCatching {
-                                if (activeTab == ImageStudioTab.SLIDESHOW) {
+                                if (initialTab == ImageStudioTab.SLIDESHOW) {
                                     slideshowUri = engine.createSlideshowVideo(
                                         images = images,
                                         musicUri = slideMusicUri,
@@ -682,19 +659,21 @@ fun ImageStudioScreen(
                                         onProgress = { p, lbl -> progress = p; statusLabel = lbl }
                                     )
                                 } else {
+                                    val applyCompress = initialTab == ImageStudioTab.COMPRESS || enableCompressInResize
+                                    val applyResize = initialTab == ImageStudioTab.RESIZE_CROP || enableResizeInCompress
                                     batchResult = engine.processBatchImages(
                                         images = images,
-                                        format = outFormat,
-                                        quality = quality,
-                                        targetKb = if (targetKbEnabled) targetKbText.toIntOrNull()?.coerceIn(15, 20000) else null,
-                                        resizePreset = resizePreset,
-                                        customW = customWText.toIntOrNull(),
-                                        customH = customHText.toIntOrNull(),
-                                        aspectCrop = if (useFreeform) AspectCropPreset.NONE else aspectCrop,
-                                        freeformCrop = if (useFreeform) freeformCrop else FreeformCropRect(),
-                                        watermarkText = wmText,
+                                        format = if (applyCompress) outFormat else ImageOutputFormat.JPG,
+                                        quality = if (applyCompress) quality else 95,
+                                        targetKb = if (applyCompress && targetKbEnabled) targetKbText.toIntOrNull()?.coerceIn(15, 20000) else null,
+                                        resizePreset = if (applyResize) resizePreset else ImageResizePreset.ORIGINAL,
+                                        customW = if (applyResize) customWText.toIntOrNull() else null,
+                                        customH = if (applyResize) customHText.toIntOrNull() else null,
+                                        aspectCrop = if (applyResize && !useFreeform) aspectCrop else AspectCropPreset.NONE,
+                                        freeformCrop = if (applyResize && useFreeform) freeformCrop else FreeformCropRect(),
+                                        watermarkText = if (initialTab == ImageStudioTab.WATERMARK) wmText else "",
                                         watermarkFont = wmFont,
-                                        watermarkImageUri = wmLogoUri,
+                                        watermarkImageUri = if (initialTab == ImageStudioTab.WATERMARK) wmLogoUri else null,
                                         wmX = wmX,
                                         wmY = wmY,
                                         wmOpacity = wmOpacity,
@@ -711,6 +690,328 @@ fun ImageStudioScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     height = 50.dp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompressControlsBlock(
+    outFormat: ImageOutputFormat,
+    onFormatChange: (ImageOutputFormat) -> Unit,
+    quality: Int,
+    onQualityChange: (Int) -> Unit,
+    targetKbEnabled: Boolean,
+    onTargetKbEnabledChange: (Boolean) -> Unit,
+    targetKbText: String,
+    onTargetKbTextChange: (String) -> Unit,
+    stripExif: Boolean,
+    onStripExifChange: (Boolean) -> Unit
+) {
+    val colors = LocalMinabColors.current
+    val strings = LocalAppStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(strings.formatLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ImageOutputFormat.entries.forEach { fmt ->
+                TactileChip(fmt.label, outFormat == fmt, { onFormatChange(fmt) }, Modifier.weight(1f))
+            }
+        }
+        if (outFormat != ImageOutputFormat.PNG) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(strings.v3.targetKbToggle, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+                Switch(checked = targetKbEnabled, onCheckedChange = onTargetKbEnabledChange)
+            }
+            if (targetKbEnabled) {
+                OutlinedTextField(
+                    value = targetKbText,
+                    onValueChange = { onTargetKbTextChange(it.filter(Char::isDigit).take(5)) },
+                    label = { Text(strings.v3.targetKbLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TickedValueSlider(
+                    value = (targetKbText.toFloatOrNull() ?: 200f).coerceIn(50f, 2000f),
+                    valueRange = 50f..2000f,
+                    ticks = listOf(100f, 200f, 500f, 1000f, 1500f, 2000f),
+                    onValueChange = { onTargetKbTextChange(it.roundToInt().toString()) }
+                )
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Quality", style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                    Text(ltrIsolate("$quality%"), style = MinabMono.label, color = colors.accent)
+                }
+                TickedValueSlider(
+                    value = quality.toFloat(),
+                    valueRange = 10f..100f,
+                    ticks = listOf(25f, 50f, 75f, 85f, 95f),
+                    onValueChange = { onQualityChange(it.roundToInt().coerceIn(10, 100)) }
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(strings.v3.stripExifLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink, modifier = Modifier.weight(1f))
+            Switch(checked = stripExif, onCheckedChange = onStripExifChange)
+        }
+    }
+}
+
+@Composable
+private fun ResizeCropControlsBlock(
+    previewBmp: Bitmap?,
+    resizePreset: ImageResizePreset,
+    onResizePresetChange: (ImageResizePreset) -> Unit,
+    customWText: String,
+    onCustomWChange: (String) -> Unit,
+    customHText: String,
+    onCustomHChange: (String) -> Unit,
+    aspectCrop: AspectCropPreset,
+    onAspectChange: (AspectCropPreset) -> Unit,
+    useFreeform: Boolean,
+    onUseFreeformChange: (Boolean) -> Unit,
+    freeformCrop: FreeformCropRect,
+    onFreeformChange: (FreeformCropRect) -> Unit
+) {
+    val colors = LocalMinabColors.current
+    val strings = LocalAppStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (previewBmp != null && (useFreeform || aspectCrop != AspectCropPreset.NONE)) {
+            val aspect = (previewBmp.width.toFloat() / previewBmp.height.coerceAtLeast(1)).coerceIn(0.5f, 2f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(175.dp)
+                    .clip(RoundedCornerShape(MinabRadius.Control))
+                    .background(Color(0xFF101216)),
+                contentAlignment = Alignment.Center
+            ) {
+                BoxWithConstraints(
+                    modifier = (if (aspect < 1f) Modifier.fillMaxHeight().aspectRatio(aspect) else Modifier.fillMaxWidth().aspectRatio(aspect))
+                        .clipToBounds()
+                ) {
+                    val bw = constraints.maxWidth
+                    val bh = constraints.maxHeight
+                    val density = LocalDensity.current
+                    Image(previewBmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    if (useFreeform) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset { IntOffset((bw * freeformCrop.left).roundToInt(), (bh * freeformCrop.top).roundToInt()) }
+                                .size(
+                                    width = with(density) { (bw * freeformCrop.widthFraction).toDp() },
+                                    height = with(density) { (bh * freeformCrop.heightFraction).toDp() }
+                                )
+                                .border(2.dp, colors.success, RoundedCornerShape(2.dp))
+                        )
+                    }
+                }
+            }
+        }
+        Text(strings.v3.resizePresetLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(ImageResizePreset.ORIGINAL, ImageResizePreset.P1920, ImageResizePreset.P1280).forEach { rp ->
+                TactileChip(ltrIsolate(rp.label), resizePreset == rp, { onResizePresetChange(rp) }, Modifier.weight(1f), height = 30.dp)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(ImageResizePreset.P800, ImageResizePreset.HALF, ImageResizePreset.CUSTOM).forEach { rp ->
+                TactileChip(ltrIsolate(rp.label), resizePreset == rp, { onResizePresetChange(rp) }, Modifier.weight(1f), height = 30.dp)
+            }
+        }
+        if (resizePreset == ImageResizePreset.CUSTOM) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = customWText,
+                    onValueChange = { onCustomWChange(it.filter(Char::isDigit).take(5)) },
+                    label = { Text(strings.v3.customWidthLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = customHText,
+                    onValueChange = { onCustomHChange(it.filter(Char::isDigit).take(5)) },
+                    label = { Text(strings.v3.customHeightLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        Text(strings.aspectCropLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            AspectCropPreset.entries.forEach { asp ->
+                TactileChip(ltrIsolate(asp.label), !useFreeform && aspectCrop == asp, { onUseFreeformChange(false); onAspectChange(asp) }, Modifier.weight(1f), height = 28.dp)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(strings.v3.freeformCropLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+            Switch(checked = useFreeform, onCheckedChange = { onUseFreeformChange(it); if (!it) onFreeformChange(FreeformCropRect()) })
+        }
+        if (useFreeform) {
+            TextButton(onClick = { onFreeformChange(FreeformCropRect()) }) { Text("Reset Crop", color = colors.danger) }
+            Slider(value = freeformCrop.left, valueRange = 0f..(freeformCrop.right - 0.15f).coerceAtLeast(0.05f), onValueChange = { onFreeformChange(freeformCrop.copy(left = it)) })
+            Slider(value = freeformCrop.right, valueRange = (freeformCrop.left + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onFreeformChange(freeformCrop.copy(right = it)) })
+            Slider(value = freeformCrop.top, valueRange = 0f..(freeformCrop.bottom - 0.15f).coerceAtLeast(0.05f), onValueChange = { onFreeformChange(freeformCrop.copy(top = it)) })
+            Slider(value = freeformCrop.bottom, valueRange = (freeformCrop.top + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onFreeformChange(freeformCrop.copy(bottom = it)) })
+        }
+    }
+}
+
+/**
+ * Pixel-exact Before/After split-screen comparison using drawWithContent + clipRect on
+ * identical fillMaxSize() ContentScale.Fit layers with pinch-to-zoom and drag handle (#14).
+ */
+@Composable
+private fun ImageSplitCompareBox(
+    beforeBmp: Bitmap,
+    afterBmp: Bitmap,
+    beforeBytes: Long,
+    afterBytes: Long
+) {
+    val colors = LocalMinabColors.current
+    val strings = LocalAppStrings.current
+    var splitFraction by remember { mutableFloatStateOf(0.5f) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(strings.pinchZoomHint, style = MaterialTheme.typography.labelSmall, color = colors.accent)
+            if (zoom > 1.05f) {
+                Text(
+                    text = strings.resetZoomLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.accent,
+                    modifier = Modifier.clickable { zoom = 1f; panX = 0f; panY = 0f }
+                )
+            }
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(250.dp)
+                .clip(RoundedCornerShape(MinabRadius.Card))
+                .background(Color(0xFF0A0B0D))
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                        zoom = (zoom * gestureZoom).coerceIn(1f, 4f)
+                        if (zoom > 1.01f) {
+                            val maxPanX = (size.width * (zoom - 1f)) / 2f
+                            val maxPanY = (size.height * (zoom - 1f)) / 2f
+                            panX = (panX + pan.x).coerceIn(-maxPanX, maxPanX)
+                            panY = (panY + pan.y).coerceIn(-maxPanY, maxPanY)
+                        } else {
+                            panX = 0f
+                            panY = 0f
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        splitFraction = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0.05f, 0.95f)
+                    }
+                }
+        ) {
+            val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            // Bottom layer: AFTER (compressed)
+            Image(
+                bitmap = afterBmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = panX
+                        translationY = panY
+                    }
+            )
+            // Top layer: BEFORE (original) clipped precisely at splitFraction
+            Image(
+                bitmap = beforeBmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        clipRect(right = size.width * splitFraction) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = panX
+                        translationY = panY
+                    }
+            )
+            // Vertical split divider & centered handle
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((wPx * splitFraction).roundToInt() - 1, 0) }
+                    .fillMaxHeight()
+                    .size(width = 2.dp, height = maxHeight)
+                    .background(Color.White)
+            )
+            Surface(
+                shape = CircleShape,
+                color = Color.White,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset { IntOffset((wPx * splitFraction).roundToInt() - 28, 0) }
+                    .size(28.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.CompareArrows, contentDescription = null, tint = Color(0xFF101216), modifier = Modifier.size(16.dp))
+                }
+            }
+            // BEFORE / AFTER badges
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.68f),
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+            ) {
+                Text(
+                    text = ltrIsolate("BEFORE · ${formatBytesReadable(beforeBytes)}"),
+                    style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = colors.success.copy(alpha = 0.85f),
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+            ) {
+                Text(
+                    text = ltrIsolate("AFTER · ${formatBytesReadable(afterBytes)}"),
+                    style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
         }

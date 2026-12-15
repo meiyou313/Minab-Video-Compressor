@@ -640,4 +640,31 @@ class HandBrakeCommandBuilderTest {
         assertTrue(stringsFor(AppLanguage.EN).v3.newUpdateBanner.isNotBlank())
         assertTrue(stringsFor(AppLanguage.FA).v3.newUpdateBanner.isNotBlank())
     }
+
+    @Test
+    fun v031SmartAudioDefaultsAndFreeformCropMode() {
+        assertEquals(64, AudioStudioEngine.smartDefaultAudioBitrateKbps(320))
+        assertEquals(64, AudioStudioEngine.smartDefaultAudioBitrateKbps(256))
+        assertEquals(48, AudioStudioEngine.smartDefaultAudioBitrateKbps(128))
+        assertEquals(32, AudioStudioEngine.smartDefaultAudioBitrateKbps(96))
+        assertTrue(AudioStudioEngine.smartDefaultAudioBitrateKbps(32) in 16..28)
+        assertEquals(16, AudioStudioEngine.smartDefaultAudioBitrateKbps(16))
+
+        assertEquals(64, AudioStudioEngine.maxAllowedAudioBitrateKbps(64))
+        assertEquals(320, AudioStudioEngine.maxAllowedAudioBitrateKbps(320))
+        assertEquals(320, AudioStudioEngine.maxAllowedAudioBitrateKbps(512))
+        assertEquals(32, AudioStudioEngine.maxAllowedAudioBitrateKbps(20))
+
+        val v = sample4k()
+        val cropDefaults = HandBrakeCommandBuilder.smartDefaultsFor(v, OutputMode.FREEFORM_CROP)
+        assertEquals(TargetResolution.ORIGINAL, cropDefaults.resolution)
+        assertEquals(18, cropDefaults.rf)
+        assertEquals(AudioMode.COPY, cropDefaults.audioMode)
+        val cropArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", v,
+            cropDefaults.copy(freeformCrop = FreeformCropRect(0.1f, 0.1f, 0.8f, 0.9f))
+        )
+        assertTrue(cropArgs.contains("-vf") && cropArgs[cropArgs.indexOf("-vf") + 1].contains("crop=w="))
+        assertTrue(cropArgs.contains("-c:a") && cropArgs.contains("copy"))
+    }
 }

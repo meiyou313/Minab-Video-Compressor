@@ -104,11 +104,14 @@ class MainActivity : ComponentActivity() {
             val audioStudioTab by viewModel.audioStudioInitialTab.collectAsStateWithLifecycle()
             val imageStudioTab by viewModel.imageStudioInitialTab.collectAsStateWithLifecycle()
             val mediaInfoInitialUri by viewModel.mediaInfoInitialUri.collectAsStateWithLifecycle()
+            val mediaInfoMimeFilter by viewModel.mediaInfoMimeFilter.collectAsStateWithLifecycle()
             val studioInitialProTab by viewModel.studioInitialProTab.collectAsStateWithLifecycle()
+            val isFocusedToolMode by viewModel.isFocusedToolMode.collectAsStateWithLifecycle()
 
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
             var pendingToolMode by remember { mutableStateOf(OutputMode.COMPRESS_VIDEO) }
             var pendingProTab by remember { mutableStateOf<Int?>(null) }
+            var pendingFocusedTool by remember { mutableStateOf(false) }
 
             val bugErrorCount = remember(bugLogs) {
                 bugLogs.count { it.level == BugLogLevel.ERROR || it.level == BugLogLevel.CRASH }
@@ -147,10 +150,12 @@ class MainActivity : ComponentActivity() {
             ) { uri ->
                 val mode = pendingToolMode
                 val proTab = pendingProTab
+                val focused = pendingFocusedTool
                 pendingToolMode = OutputMode.COMPRESS_VIDEO
                 pendingProTab = null
+                pendingFocusedTool = false
                 if (uri != null) {
-                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode, openProTab = proTab)
+                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode, openProTab = proTab, focusedToolMode = focused)
                 }
             }
 
@@ -159,10 +164,12 @@ class MainActivity : ComponentActivity() {
             ) { uri ->
                 val mode = pendingToolMode
                 val proTab = pendingProTab
+                val focused = pendingFocusedTool
                 pendingToolMode = OutputMode.COMPRESS_VIDEO
                 pendingProTab = null
+                pendingFocusedTool = false
                 if (uri != null) {
-                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode, openProTab = proTab)
+                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode, openProTab = proTab, focusedToolMode = focused)
                 }
             }
 
@@ -171,10 +178,12 @@ class MainActivity : ComponentActivity() {
             ) { uris ->
                 val mode = pendingToolMode
                 val proTab = pendingProTab
+                val focused = pendingFocusedTool
                 pendingToolMode = OutputMode.COMPRESS_VIDEO
                 pendingProTab = null
+                pendingFocusedTool = false
                 if (uris.isNotEmpty()) {
-                    viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab)
+                    viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab, focusedToolMode = focused)
                 }
             }
 
@@ -183,10 +192,12 @@ class MainActivity : ComponentActivity() {
             ) { uris ->
                 val mode = pendingToolMode
                 val proTab = pendingProTab
+                val focused = pendingFocusedTool
                 pendingToolMode = OutputMode.COMPRESS_VIDEO
                 pendingProTab = null
+                pendingFocusedTool = false
                 if (uris.isNotEmpty()) {
-                    viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab)
+                    viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab, focusedToolMode = focused)
                 }
             }
 
@@ -329,6 +340,7 @@ class MainActivity : ComponentActivity() {
                                         onLaunchToolFromGallery = { toolMode, proTab ->
                                             pendingToolMode = toolMode
                                             pendingProTab = proTab
+                                            pendingFocusedTool = true
                                             if (toolMode == OutputMode.MERGE_VIDEOS) {
                                                 multiGalleryPicker.launch(
                                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -342,6 +354,7 @@ class MainActivity : ComponentActivity() {
                                         onLaunchToolFromFiles = { toolMode, proTab ->
                                             pendingToolMode = toolMode
                                             pendingProTab = proTab
+                                            pendingFocusedTool = true
                                             if (toolMode == OutputMode.MERGE_VIDEOS) {
                                                 multiFilesPicker.launch(arrayOf("video/*"))
                                             } else {
@@ -361,7 +374,10 @@ class MainActivity : ComponentActivity() {
                                         onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
                                         onOpenAudioStudio = { tab -> viewModel.openAudioStudio(tab) },
                                         onOpenImageStudio = { tab -> viewModel.openImageStudio(tab) },
-                                        onOpenMediaInfo = { viewModel.openMediaInfo(null) }
+                                        onOpenMediaInfo = { mime -> viewModel.openMediaInfo(null, mime) },
+                                        onClearHistoryParts = { videos, stats ->
+                                            viewModel.clearHistoryParts(videos, stats)
+                                        }
                                     )
                                 }
 
@@ -397,8 +413,9 @@ class MainActivity : ComponentActivity() {
                                         onMoveBatchVideo = { from, to -> viewModel.moveSelectedVideo(from, to) },
                                         onInspectMediaInfo = {
                                             val uri = selectedVideos.getOrNull(activeVideoIndex)?.uri
-                                            viewModel.openMediaInfo(uri)
+                                            viewModel.openMediaInfo(uri, "video/*")
                                         },
+                                        focusedToolMode = isFocusedToolMode,
                                         onStartCompression = {
                                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                                 ContextCompat.checkSelfPermission(
@@ -487,7 +504,10 @@ class MainActivity : ComponentActivity() {
                                     LanguageSettingsScreen(
                                         currentLanguage = prefs.language,
                                         onBack = { viewModel.navigateTo(AppRoute.SETTINGS) },
-                                        onSelectLanguage = { viewModel.setLanguage(it) }
+                                        onSelectLanguage = {
+                                            viewModel.setLanguage(it)
+                                            viewModel.navigateTo(AppRoute.SETTINGS)
+                                        }
                                     )
                                 }
 
@@ -537,6 +557,7 @@ class MainActivity : ComponentActivity() {
                                 AppRoute.MEDIA_INFO -> {
                                     MediaInfoScreen(
                                         initialUri = mediaInfoInitialUri,
+                                        mimeFilter = mediaInfoMimeFilter,
                                         onBack = { viewModel.navigateTo(AppRoute.HOME) }
                                     )
                                 }

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1429,4 +1430,68 @@ fun formatEtaDuration(seconds: Int): String {
     val rem = s % 60
     val raw = if (m > 0) "${m}m ${rem}s" else "${rem}s"
     return ltrIsolate(raw)
+}
+
+@Composable
+fun TickedValueSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    ticks: List<Float>,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    snapThresholdFraction: Float = 0.03f
+) {
+    val colors = LocalMinabColors.current
+    val minV = valueRange.start
+    val maxV = valueRange.endInclusive
+    val span = (maxV - minV).coerceAtLeast(0.001f)
+    val clamped = value.coerceIn(minV, maxV)
+    val visibleTicks = remember(ticks, minV, maxV) {
+        ticks.filter { it >= minV && it <= maxV }.distinct()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(34.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+                .padding(horizontal = 10.dp)
+        ) {
+            val cy = size.height / 2f
+            visibleTicks.forEach { t ->
+                val frac = ((t - minV) / span).coerceIn(0f, 1f)
+                val x = size.width * frac
+                val reached = t <= clamped + 0.001f
+                drawCircle(
+                    color = if (reached) colors.accent else colors.borderStrong,
+                    radius = if (reached) 2.7.dp.toPx() else 2.2.dp.toPx(),
+                    center = Offset(x, cy)
+                )
+            }
+        }
+        Slider(
+            value = clamped,
+            valueRange = valueRange,
+            onValueChange = { raw ->
+                val nearest = visibleTicks.minByOrNull { kotlin.math.abs(it - raw) }
+                val snapped = if (nearest != null && kotlin.math.abs(nearest - raw) <= span * snapThresholdFraction) {
+                    nearest
+                } else {
+                    raw
+                }
+                onValueChange(snapped.coerceIn(minV, maxV))
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = colors.accent,
+                activeTrackColor = colors.accent.copy(alpha = 0.85f),
+                inactiveTrackColor = colors.borderStrong.copy(alpha = 0.55f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
