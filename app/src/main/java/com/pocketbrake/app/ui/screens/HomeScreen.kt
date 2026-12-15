@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,15 +44,24 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,6 +99,13 @@ import com.pocketbrake.app.ui.theme.MinabSpace
 import com.pocketbrake.app.ui.theme.rememberReducedMotion
 import com.pocketbrake.app.ui.theme.staggeredEntrance
 
+private sealed interface SourceSheetRequest {
+    data object Single : SourceSheetRequest
+    data object Batch : SourceSheetRequest
+    data class Tool(val mode: OutputMode, val title: String) : SourceSheetRequest
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     totalBytesSaved: Long,
@@ -110,7 +127,7 @@ fun HomeScreen(
     val strings = LocalAppStrings.current
     val reducedMotion = rememberReducedMotion()
     var activeTabIndex by rememberSaveable { mutableIntStateOf(0) }
-    var pendingToolForSourceDialog by remember { mutableStateOf<Pair<OutputMode, String>?>(null) }
+    var pendingSourceSheet by remember { mutableStateOf<SourceSheetRequest?>(null) }
 
     Column(
         modifier = Modifier
@@ -244,7 +261,7 @@ fun HomeScreen(
                                     .clip(CircleShape)
                                     .background(colors.accent.copy(alpha = 0.10f))
                                     .border(1.5.dp, colors.accent.copy(alpha = 0.28f), CircleShape)
-                                    .clickable(onClick = onPickSingleVideo)
+                                    .clickable { pendingSourceSheet = SourceSheetRequest.Single }
                             ) {
                                 Surface(
                                     shape = CircleShape,
@@ -287,7 +304,7 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.weight(1.1f))
 
-                        // Sleek Boxed Single Video from File Manager button (Item #1)
+                        // Bottom Batch Queue Card (Item #1: Multiple Videos from Gallery or File Manager)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = colors.surface,
@@ -296,7 +313,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable(onClick = onPickSingleFile)
+                                .clickable { pendingSourceSheet = SourceSheetRequest.Batch }
                                 .staggeredEntrance(2, reducedMotion)
                         ) {
                             Row(
@@ -308,13 +325,13 @@ fun HomeScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(38.dp)
                                         .clip(RoundedCornerShape(MinabRadius.Control))
                                         .background(colors.accentSoft),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.FolderOpen,
+                                        imageVector = Icons.Rounded.VideoLibrary,
                                         contentDescription = null,
                                         tint = colors.accent,
                                         modifier = Modifier.size(19.dp)
@@ -322,14 +339,14 @@ fun HomeScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = strings.singleFileBoxTitle,
+                                        text = strings.batchBoxTitle,
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.ink,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = strings.singleFileBoxSub,
+                                        text = strings.batchBoxSub,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = colors.inkSecondary,
                                         maxLines = 1,
@@ -346,7 +363,7 @@ fun HomeScreen(
                     }
                 }
 
-                // TAB 1: TOOLS (Batch Gallery/File Manager + Extract Audio + Trim + Merge + GIF/WebP)
+                // TAB 1: TOOLS (Streamlined 4 Studio Utilities — Batch moved to Home card)
                 1 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -358,36 +375,8 @@ fun HomeScreen(
                     ) {
                         item {
                             SectionOverline(
-                                text = strings.toolsBatchGroup,
-                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ToolSourceGridCard(
-                                    title = strings.toolBatchGalleryTitle,
-                                    subtitle = strings.toolBatchSub,
-                                    icon = Icons.Rounded.PhotoLibrary,
-                                    tint = colors.accent,
-                                    onClick = onPickBatchGallery,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ToolSourceGridCard(
-                                    title = strings.toolBatchFilesTitle,
-                                    subtitle = strings.toolBatchFilesSub,
-                                    icon = Icons.Rounded.FolderOpen,
-                                    tint = colors.accent,
-                                    onClick = onPickBatchFiles,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        item {
-                            SectionOverline(
                                 text = strings.toolsUtilsGroup,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                             )
                         }
 
@@ -398,7 +387,7 @@ fun HomeScreen(
                                 icon = Icons.Rounded.AudioFile,
                                 tint = colors.success,
                                 onClick = {
-                                    pendingToolForSourceDialog = OutputMode.EXTRACT_AUDIO_M4A to strings.toolExtractAudioTitle
+                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_AUDIO_M4A, strings.toolExtractAudioTitle)
                                 }
                             )
                         }
@@ -409,7 +398,7 @@ fun HomeScreen(
                                 icon = Icons.Rounded.ContentCut,
                                 tint = colors.accent,
                                 onClick = {
-                                    pendingToolForSourceDialog = OutputMode.LOSSLESS_TRIM to strings.toolLosslessTrimTitle
+                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.LOSSLESS_TRIM, strings.toolLosslessTrimTitle)
                                 }
                             )
                         }
@@ -420,7 +409,7 @@ fun HomeScreen(
                                 icon = Icons.AutoMirrored.Rounded.CallMerge,
                                 tint = colors.accent,
                                 onClick = {
-                                    pendingToolForSourceDialog = OutputMode.MERGE_VIDEOS to strings.toolMergeTitle
+                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.MERGE_VIDEOS, strings.toolMergeTitle)
                                 }
                             )
                         }
@@ -431,7 +420,7 @@ fun HomeScreen(
                                 icon = Icons.Rounded.GifBox,
                                 tint = colors.accent,
                                 onClick = {
-                                    pendingToolForSourceDialog = OutputMode.EXPORT_GIF to strings.toolGifTitle
+                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXPORT_GIF, strings.toolGifTitle)
                                 }
                             )
                         }
@@ -529,7 +518,7 @@ fun HomeScreen(
             }
         }
 
-        // Sleek 3-Tab Bottom Navigation Bar (Home | Tools | Output Files)
+        // Sleek 3-Tab Bottom Navigation Bar with #5 Smooth Optical Solid Icons
         Surface(
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border)
@@ -537,81 +526,357 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(58.dp),
+                    .height(60.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HomeNavTabItem(
+                HomeNavTabItemCustom(
                     label = strings.navHome,
-                    icon = Icons.Rounded.Home,
                     selected = activeTabIndex == 0,
                     onClick = { activeTabIndex = 0 },
+                    iconContent = { tint, active ->
+                        OpticalHomeIcon(tint = tint, filled = active, cutoutColor = colors.surface)
+                    },
                     modifier = Modifier.weight(1f)
                 )
-                HomeNavTabItem(
+                HomeNavTabItemCustom(
                     label = strings.navTools,
-                    icon = Icons.Rounded.Build,
                     selected = activeTabIndex == 1,
                     onClick = { activeTabIndex = 1 },
+                    iconContent = { tint, active ->
+                        OpticalToolsIcon(tint = tint, filled = active, cutoutColor = colors.surface)
+                    },
                     modifier = Modifier.weight(1f)
                 )
-                HomeNavTabItem(
+                HomeNavTabItemCustom(
                     label = strings.navOutputFiles,
-                    icon = Icons.Rounded.FolderCopy,
                     selected = activeTabIndex == 2,
                     badgeCount = recentRecords.size,
                     onClick = { activeTabIndex = 2 },
+                    iconContent = { tint, active ->
+                        OpticalOutputsIcon(tint = tint, filled = active, cutoutColor = colors.surface)
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
         }
     }
 
-    // Source Choice Dialog for Tools utilities (Gallery vs File Manager)
-    val toolRequest = pendingToolForSourceDialog
-    if (toolRequest != null) {
-        val (toolMode, toolTitle) = toolRequest
-        AlertDialog(
-            onDismissRequest = { pendingToolForSourceDialog = null },
+    // Unified Compact Thumb-Zone Bottom Sheet for Single, Batch & Tools source picking
+    val sheetReq = pendingSourceSheet
+    if (sheetReq != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetTitle = when (sheetReq) {
+            SourceSheetRequest.Single -> strings.pickVideoBtn
+            SourceSheetRequest.Batch -> strings.batchBoxTitle
+            is SourceSheetRequest.Tool -> sheetReq.title
+        }
+        val gallerySub = when (sheetReq) {
+            SourceSheetRequest.Single -> strings.tapToSelectVideo
+            SourceSheetRequest.Batch -> strings.selectMultipleVideosHint
+            is SourceSheetRequest.Tool ->
+                if (sheetReq.mode == OutputMode.MERGE_VIDEOS) strings.selectMultipleVideosHint else strings.pickVideoBtn
+        }
+        ModalBottomSheet(
+            onDismissRequest = { pendingSourceSheet = null },
+            sheetState = sheetState,
             containerColor = colors.surface,
-            title = {
-                Text(
-                    text = "$toolTitle — ${strings.pickSourceTitle}",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = colors.ink
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ToolSourceGridCard(
-                        title = strings.fromGalleryBtn,
-                        subtitle = if (toolMode == OutputMode.MERGE_VIDEOS) strings.selectMultipleVideosHint else strings.pickVideoBtn,
-                        icon = Icons.Rounded.PhotoLibrary,
-                        tint = colors.accent,
-                        onClick = {
-                            pendingToolForSourceDialog = null
-                            onLaunchToolFromGallery(toolMode)
-                        },
-                        modifier = Modifier.fillMaxWidth()
+            scrimColor = Color.Black.copy(alpha = 0.42f),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MinabSpace.Lg)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = sheetTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = colors.ink
                     )
-                    ToolSourceGridCard(
-                        title = strings.fromFilesBtn,
-                        subtitle = strings.singleFileBoxSub,
-                        icon = Icons.Rounded.FolderOpen,
-                        tint = colors.accent,
-                        onClick = {
-                            pendingToolForSourceDialog = null
-                            onLaunchToolFromFiles(toolMode)
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = strings.pickSourceTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary
                     )
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { pendingToolForSourceDialog = null }) {
-                    Text(strings.close, color = colors.inkSecondary)
+
+                // Primary Thumb Option: Gallery with Fastest pill
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.accentSoft,
+                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            pendingSourceSheet = null
+                            when (sheetReq) {
+                                SourceSheetRequest.Single -> onPickSingleVideo()
+                                SourceSheetRequest.Batch -> onPickBatchGallery()
+                                is SourceSheetRequest.Tool -> onLaunchToolFromGallery(sheetReq.mode)
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.accent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.fromGalleryBtn,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colors.ink
+                            )
+                            Text(
+                                text = gallerySub,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.3f))
+                        ) {
+                            Text(
+                                text = strings.fastestBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                color = colors.accent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Secondary Thumb Option: File Manager
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.canvas,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            pendingSourceSheet = null
+                            when (sheetReq) {
+                                SourceSheetRequest.Single -> onPickSingleFile()
+                                SourceSheetRequest.Batch -> onPickBatchFiles()
+                                is SourceSheetRequest.Tool -> onLaunchToolFromFiles(sheetReq.mode)
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surfaceSubtle),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.fromFilesBtn,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colors.ink
+                            )
+                            Text(
+                                text = strings.singleFileBoxSub,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.inkMuted
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OpticalHomeIcon(
+    tint: Color,
+    filled: Boolean,
+    cutoutColor: Color
+) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val house = Path().apply {
+            moveTo(12f * sx, 3.1f * sy)
+            cubicTo(11.1f * sx, 3.1f * sy, 10.4f * sx, 3.4f * sy, 9.8f * sx, 4.0f * sy)
+            lineTo(4.1f * sx, 8.9f * sy)
+            cubicTo(3.4f * sx, 9.5f * sy, 3.1f * sx, 10.3f * sy, 3.1f * sx, 11.2f * sy)
+            lineTo(3.1f * sx, 18.6f * sy)
+            cubicTo(3.1f * sx, 20.0f * sy, 4.2f * sx, 21.1f * sy, 5.6f * sx, 21.1f * sy)
+            lineTo(18.4f * sx, 21.1f * sy)
+            cubicTo(19.8f * sx, 21.1f * sy, 20.9f * sx, 20.0f * sy, 20.9f * sx, 18.6f * sy)
+            lineTo(20.9f * sx, 11.2f * sy)
+            cubicTo(20.9f * sx, 10.3f * sy, 20.6f * sx, 9.5f * sy, 19.9f * sx, 8.9f * sy)
+            lineTo(14.2f * sx, 4.0f * sy)
+            cubicTo(13.6f * sx, 3.4f * sy, 12.9f * sx, 3.1f * sy, 12f * sx, 3.1f * sy)
+            close()
+        }
+        if (filled) {
+            drawPath(house, tint)
+            drawRoundRect(
+                color = cutoutColor,
+                topLeft = Offset(10f * sx, 13.6f * sy),
+                size = Size(4f * sx, 7.6f * sy),
+                cornerRadius = CornerRadius(2f * sx, 2f * sy)
+            )
+        } else {
+            drawPath(house, tint, style = Stroke(width = 1.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(10f * sx, 13.8f * sy),
+                size = Size(4f * sx, 7.2f * sy),
+                cornerRadius = CornerRadius(2f * sx, 2f * sy),
+                style = Stroke(width = 1.6.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
+private fun OpticalToolsIcon(
+    tint: Color,
+    filled: Boolean,
+    cutoutColor: Color
+) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = Stroke(width = 1.85.dp.toPx(), cap = StrokeCap.Round)
+        if (filled) {
+            drawRoundRect(tint, Offset(3f * sx, 5f * sy), Size(18f * sx, 6f * sy), CornerRadius(3f * sx, 3f * sy))
+            drawCircle(cutoutColor, radius = 2.0f * sx, center = Offset(8.2f * sx, 8f * sy))
+            drawRoundRect(tint, Offset(3f * sx, 13f * sy), Size(18f * sx, 6f * sy), CornerRadius(3f * sx, 3f * sy))
+            drawCircle(cutoutColor, radius = 2.0f * sx, center = Offset(15.8f * sx, 16f * sy))
+        } else {
+            drawRoundRect(tint, Offset(3f * sx, 5f * sy), Size(18f * sx, 6f * sy), CornerRadius(3f * sx, 3f * sy), style = stroke)
+            drawCircle(tint, radius = 2.0f * sx, center = Offset(8.2f * sx, 8f * sy))
+            drawRoundRect(tint, Offset(3f * sx, 13f * sy), Size(18f * sx, 6f * sy), CornerRadius(3f * sx, 3f * sy), style = stroke)
+            drawCircle(tint, radius = 2.0f * sx, center = Offset(15.8f * sx, 16f * sy))
+        }
+    }
+}
+
+@Composable
+private fun OpticalOutputsIcon(
+    tint: Color,
+    filled: Boolean,
+    cutoutColor: Color
+) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        drawRoundRect(
+            color = tint.copy(alpha = 0.65f),
+            topLeft = Offset(6f * sx, 3f * sy),
+            size = Size(12f * sx, 1.9f * sy),
+            cornerRadius = CornerRadius(1f * sx, 1f * sy)
+        )
+        val play = Path().apply {
+            moveTo(10.2f * sx, 10.6f * sy)
+            lineTo(15.2f * sx, 13.5f * sy)
+            lineTo(10.2f * sx, 16.4f * sy)
+            close()
+        }
+        if (filled) {
+            drawRoundRect(tint, Offset(3f * sx, 6.2f * sy), Size(18f * sx, 14.6f * sy), CornerRadius(3.4f * sx, 3.4f * sy))
+            drawPath(play, cutoutColor)
+        } else {
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(3f * sx, 6.2f * sy),
+                size = Size(18f * sx, 14.6f * sy),
+                cornerRadius = CornerRadius(3.4f * sx, 3.4f * sy),
+                style = Stroke(width = 1.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(play, tint)
+        }
+    }
+}
+
+@Composable
+private fun HomeNavTabItemCustom(
+    label: String,
+    selected: Boolean,
+    badgeCount: Int = 0,
+    onClick: () -> Unit,
+    iconContent: @Composable (Color, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMinabColors.current
+    val tint = if (selected) colors.accent else colors.inkSecondary
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (selected) colors.accent.copy(alpha = 0.14f) else Color.Transparent)
+                .padding(horizontal = 16.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            iconContent(tint, selected)
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = if (badgeCount > 0 && !selected) ltrIsolate("$label ($badgeCount)") else label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 10.5.sp
+            ),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

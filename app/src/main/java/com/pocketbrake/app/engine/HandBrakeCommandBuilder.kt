@@ -42,9 +42,9 @@ object HandBrakeCommandBuilder {
             CompressionPreset.BALANCED -> current.copy(
                 preset = preset,
                 codec = VideoCodec.H264,
-                rf = 23,
-                speed = EncoderSpeed.FAST,
-                resolution = TargetResolution.P1080,
+                rf = 26,
+                speed = EncoderSpeed.MEDIUM,
+                resolution = TargetResolution.P720,
                 framerate = TargetFramerate.VFR_ORIGINAL,
                 audioMode = AudioMode.AAC_128,
                 allowUpscale = false
@@ -52,9 +52,9 @@ object HandBrakeCommandBuilder {
             CompressionPreset.SOCIAL -> current.copy(
                 preset = preset,
                 codec = VideoCodec.H264,
-                rf = 26,
-                speed = EncoderSpeed.FAST,
-                resolution = TargetResolution.P720,
+                rf = 28,
+                speed = EncoderSpeed.MEDIUM,
+                resolution = TargetResolution.P480,
                 framerate = TargetFramerate.FPS_30,
                 audioMode = AudioMode.AAC_96,
                 allowUpscale = false
@@ -62,14 +62,14 @@ object HandBrakeCommandBuilder {
             CompressionPreset.TARGET_SIZE -> current.copy(
                 preset = preset,
                 codec = VideoCodec.H264,
-                speed = EncoderSpeed.FAST,
-                resolution = TargetResolution.P1080,
+                speed = EncoderSpeed.MEDIUM,
+                resolution = TargetResolution.P720,
                 audioMode = AudioMode.AAC_128
             )
             CompressionPreset.ARCHIVE -> current.copy(
                 preset = preset,
                 codec = VideoCodec.H264,
-                rf = 19,
+                rf = 20,
                 speed = EncoderSpeed.MEDIUM,
                 resolution = TargetResolution.ORIGINAL,
                 framerate = TargetFramerate.VFR_ORIGINAL,
@@ -101,8 +101,8 @@ object HandBrakeCommandBuilder {
 
         val optimalSet: Set<TargetResolution> = when {
             src >= 1440 -> setOf(TargetResolution.P1080)
-            src >= 1000 -> setOf(TargetResolution.P1080, TargetResolution.P720)
-            src >= 680 -> setOf(TargetResolution.P720)
+            src >= 1000 -> setOf(TargetResolution.P720)
+            src >= 680 -> setOf(TargetResolution.P480)
             src >= 440 -> setOf(TargetResolution.P480)
             else -> setOf(TargetResolution.ORIGINAL)
         }
@@ -137,6 +137,53 @@ object HandBrakeCommandBuilder {
                 add(ResolutionChoice(resolution = oneAbove, state = ResolutionTierState.UPSCALE_WARN))
             }
         }
+    }
+
+    /**
+     * Item #8: Recommends one resolution step down for 1080p (→ 720p) and 720p (→ 480p),
+     * and never upscales smaller clips.
+     */
+    fun recommendedResolution(video: VideoInfo): TargetResolution {
+        val src = video.shortSide
+        return when {
+            src >= 1440 -> TargetResolution.P1080
+            src >= 1000 -> TargetResolution.P720
+            src >= 680 -> TargetResolution.P480
+            src >= 440 -> TargetResolution.P480
+            else -> TargetResolution.ORIGINAL
+        }
+    }
+
+    /**
+     * Item #9: Smart RF default in 25..28 tuned to source bitrate and size.
+     */
+    fun recommendedRf(video: VideoInfo): Int {
+        val mbps = video.bitrateBps / 1_000_000f
+        return when {
+            mbps >= 18f || video.sizeMb >= 250f -> 28
+            mbps >= 10f || video.sizeMb >= 100f -> 27
+            video.bitrateBps > 0L && mbps < 2f -> 25
+            else -> 26
+        }
+    }
+
+    /**
+     * Builds smart per-video defaults (step-down resolution, RF 25..28, Medium speed, smart audio).
+     */
+    fun smartDefaultsFor(
+        video: VideoInfo,
+        mode: OutputMode = OutputMode.COMPRESS_VIDEO
+    ): CompressionConfig {
+        return CompressionConfig(
+            resolution = recommendedResolution(video),
+            rf = recommendedRf(video),
+            speed = EncoderSpeed.MEDIUM,
+            audioMode = if (mode == OutputMode.COMPRESS_VIDEO) recommendedAudioMode(video) else AudioMode.COPY,
+            outputMode = mode,
+            trimStartMs = 0L,
+            trimEndMs = null,
+            allowUpscale = false
+        )
     }
 
     /**

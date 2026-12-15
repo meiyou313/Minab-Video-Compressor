@@ -82,6 +82,9 @@ class MainActivity : ComponentActivity() {
             val selectedVideos by viewModel.selectedVideos.collectAsStateWithLifecycle()
             val isProbing by viewModel.isProbing.collectAsStateWithLifecycle()
             val config by viewModel.config.collectAsStateWithLifecycle()
+            val batchIndividualMode by viewModel.batchIndividualMode.collectAsStateWithLifecycle()
+            val activeVideoIndex by viewModel.activeVideoIndex.collectAsStateWithLifecycle()
+            val perVideoConfigs by viewModel.perVideoConfigs.collectAsStateWithLifecycle()
             val previewState by viewModel.previewState.collectAsStateWithLifecycle()
             val progress by viewModel.compressionProgress.collectAsStateWithLifecycle()
             val activeResult by viewModel.activeResult.collectAsStateWithLifecycle()
@@ -227,7 +230,9 @@ class MainActivity : ComponentActivity() {
 
             MinabTheme(
                 palette = prefs.palette,
-                appearance = prefs.appearance
+                appearance = prefs.appearance,
+                language = prefs.language,
+                appIcon = prefs.appIcon
             ) {
                 // Requirement #2: Layout direction stays consistently LTR across all 15 languages so
                 // switching language never mirrors or scrambles menus/icons.
@@ -311,9 +316,14 @@ class MainActivity : ComponentActivity() {
                                         videos = selectedVideos,
                                         isProbing = isProbing,
                                         config = config,
+                                        batchIndividualMode = batchIndividualMode,
+                                        activeVideoIndex = activeVideoIndex,
+                                        perVideoConfigs = perVideoConfigs,
                                         savedPresets = prefs.savedPresets,
                                         previewState = previewState,
                                         onBack = { viewModel.navigateTo(AppRoute.HOME) },
+                                        onSetBatchIndividualMode = { viewModel.setBatchIndividualMode(it) },
+                                        onSelectBatchVideoIndex = { viewModel.selectBatchVideoIndex(it) },
                                         onUpdateConfig = { viewModel.updateConfig(it) },
                                         onSelectPreset = { viewModel.selectPreset(it) },
                                         onResetConfig = { viewModel.resetConfig() },
@@ -406,7 +416,8 @@ class MainActivity : ComponentActivity() {
                                         prefs = prefs,
                                         onBack = { viewModel.navigateTo(AppRoute.SETTINGS) },
                                         onSetAppearance = { viewModel.setAppearance(it) },
-                                        onSetPalette = { viewModel.setPalette(it) }
+                                        onSetPalette = { viewModel.setPalette(it) },
+                                        onSetAppIcon = { viewModel.setAppIcon(it) }
                                     )
                                 }
 

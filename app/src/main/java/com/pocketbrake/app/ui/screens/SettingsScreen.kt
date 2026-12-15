@@ -88,12 +88,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.BuildConfig
 import com.pocketbrake.app.R
 import com.pocketbrake.app.data.UpdateCheckResult
 import com.pocketbrake.app.data.UserPreferencesState
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
 import com.pocketbrake.app.model.AudioMode
@@ -120,6 +122,7 @@ import com.pocketbrake.app.ui.components.languageEnglishName
 import com.pocketbrake.app.ui.components.languageNativeName
 import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
+import com.pocketbrake.app.ui.theme.LocalAppIconStyle
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabRadius
@@ -182,14 +185,15 @@ fun SettingsScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(vertical = MinabSpace.Sm)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 MinabToastBanner(
                     visible = !toastMessage.isNullOrBlank(),
                     message = toastMessage.orEmpty(),
                     isError = false,
-                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 6.dp)
+                    modifier = Modifier.padding(bottom = 4.dp)
                 )
             }
 
@@ -197,191 +201,219 @@ fun SettingsScreen(
             item {
                 SectionOverline(
                     text = strings.settingsPreferencesGroup,
-                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                 )
-                SettingsNavRow(
-                    icon = Icons.Rounded.Palette,
-                    iconTint = colors.accent,
-                    title = strings.settingsAppearanceGroup,
-                    subtitle = "${strings.appearanceNames[prefs.appearance] ?: ""} · ${strings.paletteNames[prefs.palette] ?: ""}",
-                    onClick = onOpenAppearance
-                )
-                HorizontalDivider(
-                    color = colors.border,
-                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
-                )
-                SettingsNavRow(
-                    icon = Icons.Rounded.Language,
-                    iconTint = colors.accent,
-                    title = strings.settingsLanguageGroup,
-                    subtitle = languageNativeName(prefs.language),
-                    trailingContent = { CountryFlagIcon(language = prefs.language) },
-                    onClick = onOpenLanguage
-                )
-                HorizontalDivider(
-                    color = colors.border,
-                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
-                )
-                SettingsNavRow(
-                    icon = Icons.Rounded.Tune,
-                    iconTint = colors.accent,
-                    title = strings.customPresetsPageTitle,
-                    subtitle = ltrIsolate("${prefs.savedPresets.size} · Smart Auto"),
-                    onClick = onOpenDefaultQuality
-                )
-                HorizontalDivider(color = colors.border)
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Card),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Palette,
+                            iconTint = colors.accent,
+                            title = strings.settingsAppearanceGroup,
+                            subtitle = "${strings.appearanceNames[prefs.appearance] ?: ""} · ${strings.paletteNames[prefs.palette] ?: ""}",
+                            onClick = onOpenAppearance
+                        )
+                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 52.dp, end = 12.dp))
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Language,
+                            iconTint = colors.accent,
+                            title = strings.settingsLanguageGroup,
+                            subtitle = languageNativeName(prefs.language),
+                            trailingContent = { CountryFlagIcon(language = prefs.language) },
+                            onClick = onOpenLanguage
+                        )
+                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 52.dp, end = 12.dp))
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Tune,
+                            iconTint = colors.accent,
+                            title = strings.customPresetsPageTitle,
+                            subtitle = ltrIsolate("${prefs.savedPresets.size} · Smart Auto"),
+                            onClick = onOpenDefaultQuality
+                        )
+                    }
+                }
             }
 
-            // 2. Processing & Background Group (Item #2: Battery / Background unrestricted setting + Keep screen on)
+            // 2. Processing & Background Group
             item {
                 SectionOverline(
                     text = strings.settingsProcessingGroup,
-                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                 )
-                SettingsNavRow(
-                    icon = Icons.Rounded.BatteryChargingFull,
-                    iconTint = if (bgUnrestricted) colors.success else colors.warning,
-                    title = strings.backgroundProcessingLabel,
-                    subtitle = strings.backgroundProcessingSub,
-                    trailingContent = {
-                        Surface(
-                            shape = RoundedCornerShape(MinabRadius.Micro),
-                            color = (if (bgUnrestricted) colors.success else colors.warning).copy(alpha = 0.14f),
-                            border = BorderStroke(
-                                1.dp,
-                                (if (bgUnrestricted) colors.success else colors.warning).copy(alpha = 0.35f)
-                            )
-                        ) {
-                            Text(
-                                text = if (bgUnrestricted) strings.bgUnrestrictedBadge else strings.bgOptimizedBadge,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (bgUnrestricted) colors.success else colors.warning,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    },
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            val reqIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                data = Uri.parse("package:${context.packageName}")
-                            }
-                            runCatching { context.startActivity(reqIntent) }
-                                .onFailure {
-                                    val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Card),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.BatteryChargingFull,
+                            iconTint = if (bgUnrestricted) colors.success else colors.warning,
+                            title = strings.backgroundProcessingLabel,
+                            subtitle = strings.backgroundProcessingSub,
+                            trailingContent = {
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Micro),
+                                    color = (if (bgUnrestricted) colors.success else colors.warning).copy(alpha = 0.14f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        (if (bgUnrestricted) colors.success else colors.warning).copy(alpha = 0.35f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (bgUnrestricted) strings.bgUnrestrictedBadge else strings.bgOptimizedBadge,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                        color = if (bgUnrestricted) colors.success else colors.warning,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            },
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                    val reqIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                                         data = Uri.parse("package:${context.packageName}")
                                     }
-                                    runCatching { context.startActivity(fallback) }
+                                    runCatching { context.startActivity(reqIntent) }
+                                        .onFailure {
+                                            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.parse("package:${context.packageName}")
+                                            }
+                                            runCatching { context.startActivity(fallback) }
+                                        }
                                 }
+                            }
+                        )
+                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 52.dp, end = 12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSetKeepScreenOn(!prefs.keepScreenOn) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.accent.copy(alpha = 0.11f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ScreenLockPortrait,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.keepScreenOnLabel,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = strings.keepScreenOnSub,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Switch(
+                                checked = prefs.keepScreenOn,
+                                onCheckedChange = onSetKeepScreenOn
+                            )
                         }
                     }
-                )
-                HorizontalDivider(
-                    color = colors.border,
-                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSetKeepScreenOn(!prefs.keepScreenOn) }
-                        .padding(horizontal = MinabSpace.Lg, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ScreenLockPortrait,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.keepScreenOnLabel,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = colors.ink
-                        )
-                        Text(
-                            text = strings.keepScreenOnSub,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.inkSecondary
-                        )
-                    }
-                    Switch(
-                        checked = prefs.keepScreenOn,
-                        onCheckedChange = onSetKeepScreenOn
-                    )
                 }
-                HorizontalDivider(color = colors.border)
             }
 
             // 3. Storage & Data Group
             item {
                 SectionOverline(
                     text = strings.settingsStorageGroup,
-                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                 )
-                SettingsNavRow(
-                    icon = Icons.Rounded.DeleteOutline,
-                    iconTint = colors.danger,
-                    titleColor = colors.danger,
-                    title = strings.clearHistoryLabel,
-                    subtitle = "${prefs.recentRecords.size} • ${formatBytesReadable(prefs.totalBytesSaved)}",
-                    onClick = { showClearDialog = true }
-                )
-                HorizontalDivider(color = colors.border)
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Card),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SettingsNavRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        iconTint = colors.danger,
+                        titleColor = colors.danger,
+                        title = strings.clearHistoryLabel,
+                        subtitle = "${prefs.recentRecords.size} • ${formatBytesReadable(prefs.totalBytesSaved)}",
+                        onClick = { showClearDialog = true }
+                    )
+                }
             }
 
-            // 4. Support & About Group (Item #1: Open Bug Logs, Check for Updates, About moved cleanly to bottom)
+            // 4. Support & About Group
             item {
                 SectionOverline(
                     text = strings.settingsSupportGroup,
-                    modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                 )
-                SettingsNavRow(
-                    icon = Icons.Rounded.BugReport,
-                    iconTint = if (bugErrorCount > 0) colors.danger else colors.accent,
-                    title = strings.openBugLogsBtn,
-                    subtitle = strings.bugLogCountBadge(bugCount),
-                    trailingContent = {
-                        Surface(
-                            shape = RoundedCornerShape(MinabRadius.Micro),
-                            color = if (bugErrorCount > 0) colors.danger.copy(alpha = 0.13f) else colors.surfaceSubtle,
-                            border = BorderStroke(
-                                1.dp,
-                                if (bugErrorCount > 0) colors.danger.copy(alpha = 0.35f) else colors.border
-                            )
-                        ) {
-                            Text(
-                                text = ltrIsolate("$bugCount"),
-                                style = MinabMono.bodySmall,
-                                color = if (bugErrorCount > 0) colors.danger else colors.inkSecondary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    },
-                    onClick = onOpenBugLogs
-                )
-                HorizontalDivider(
-                    color = colors.border,
-                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
-                )
-                SettingsNavRow(
-                    icon = Icons.Rounded.SystemUpdate,
-                    iconTint = colors.accent,
-                    title = strings.checkUpdatesTitle,
-                    subtitle = ltrIsolate("${strings.versionLabel} v${BuildConfig.VERSION_NAME}"),
-                    onClick = onCheckForUpdates
-                )
-                HorizontalDivider(
-                    color = colors.border,
-                    modifier = Modifier.padding(start = 54.dp, end = MinabSpace.Lg)
-                )
-                SettingsNavRow(
-                    icon = Icons.Rounded.Info,
-                    iconTint = colors.inkSecondary,
-                    title = strings.aboutMenuTitle,
-                    subtitle = ltrIsolate("${strings.appName} v${BuildConfig.VERSION_NAME}"),
-                    onClick = onOpenAbout
-                )
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Card),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.BugReport,
+                            iconTint = if (bugErrorCount > 0) colors.danger else colors.accent,
+                            title = strings.openBugLogsBtn,
+                            subtitle = strings.bugLogCountBadge(bugCount),
+                            trailingContent = {
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Micro),
+                                    color = if (bugErrorCount > 0) colors.danger.copy(alpha = 0.13f) else colors.surfaceSubtle,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (bugErrorCount > 0) colors.danger.copy(alpha = 0.35f) else colors.border
+                                    )
+                                ) {
+                                    Text(
+                                        text = ltrIsolate("$bugCount"),
+                                        style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
+                                        color = if (bugErrorCount > 0) colors.danger else colors.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            },
+                            onClick = onOpenBugLogs
+                        )
+                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 52.dp, end = 12.dp))
+                        SettingsNavRow(
+                            icon = Icons.Rounded.SystemUpdate,
+                            iconTint = colors.accent,
+                            title = strings.checkUpdatesTitle,
+                            subtitle = ltrIsolate("${strings.versionLabel} v${BuildConfig.VERSION_NAME}"),
+                            onClick = onCheckForUpdates
+                        )
+                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 52.dp, end = 12.dp))
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Info,
+                            iconTint = colors.inkSecondary,
+                            title = strings.aboutMenuTitle,
+                            subtitle = ltrIsolate("${strings.appName} v${BuildConfig.VERSION_NAME}"),
+                            onClick = onOpenAbout
+                        )
+                    }
+                }
             }
         }
     }
@@ -481,7 +513,8 @@ fun AppearanceSettingsScreen(
     prefs: UserPreferencesState,
     onBack: () -> Unit,
     onSetAppearance: (AppAppearance) -> Unit,
-    onSetPalette: (AppThemePalette) -> Unit
+    onSetPalette: (AppThemePalette) -> Unit,
+    onSetAppIcon: (AppIconStyle) -> Unit
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -595,6 +628,70 @@ fun AppearanceSettingsScreen(
                     }
                 }
             }
+
+            HorizontalDivider(color = colors.border)
+
+            // Switchable App Icon Selector (Item #5: Golden Play default vs Classic Bird)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(strings.appIconTitle, style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(
+                        Triple(AppIconStyle.GOLDEN_PLAY, strings.appIconGolden, R.drawable.ic_minab_bird),
+                        Triple(AppIconStyle.CLASSIC_BIRD, strings.appIconClassic, R.drawable.ic_minab_bird_classic)
+                    ).forEach { (style, label, drawableId) ->
+                        val selected = prefs.appIcon == style
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Card),
+                            color = if (selected) colors.accentSoft else colors.surface,
+                            border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) colors.accent else colors.border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(MinabRadius.Card))
+                                .clickable { onSetAppIcon(style) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFFAF5EB),
+                                    border = BorderStroke(1.dp, colors.border)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = drawableId),
+                                        contentDescription = label,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .padding(4.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) colors.ink else colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = strings.appIconAppliedHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.inkMuted
+                )
+            }
         }
     }
 }
@@ -625,45 +722,69 @@ fun LanguageSettingsScreen(
         )
         HorizontalDivider(color = colors.border)
 
-        LazyColumn(modifier = Modifier.weight(1f)) {
-            itemsIndexed(AppLanguage.entries) { idx, lang ->
-                val isSel = lang == currentLanguage
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val langRows = AppLanguage.entries.chunked(2)
+            itemsIndexed(langRows) { _, rowLangs ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelectLanguage(lang) }
-                        .background(if (isSel) colors.accentSoft else Color.Transparent)
-                        .padding(horizontal = MinabSpace.Lg, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CountryFlagIcon(language = lang)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = languageNativeName(lang),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (isSel) colors.accent else colors.ink
-                        )
-                        Text(
-                            text = languageEnglishName(lang),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.inkSecondary
-                        )
+                    rowLangs.forEach { lang ->
+                        val isSel = lang == currentLanguage
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSel) colors.accentSoft else colors.surface,
+                            border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) colors.accent else colors.border),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectLanguage(lang) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CountryFlagIcon(language = lang)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = languageNativeName(lang),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold
+                                        ),
+                                        color = if (isSel) colors.accent else colors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = languageEnglishName(lang),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isSel) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
-                    if (isSel) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    if (rowLangs.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
-                }
-                if (idx < AppLanguage.entries.lastIndex) {
-                    HorizontalDivider(
-                        color = colors.border,
-                        modifier = Modifier.padding(start = 62.dp, end = MinabSpace.Lg)
-                    )
                 }
             }
         }
@@ -1036,8 +1157,13 @@ fun AboutSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    val heroIconRes = if (LocalAppIconStyle.current == AppIconStyle.CLASSIC_BIRD) {
+                        R.drawable.ic_minab_logo_full_classic
+                    } else {
+                        R.drawable.ic_minab_logo_full
+                    }
                     Image(
-                        painter = painterResource(id = R.drawable.ic_minab_logo_full),
+                        painter = painterResource(id = heroIconRes),
                         contentDescription = strings.appName,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.size(92.dp)
@@ -1314,28 +1440,36 @@ private fun SettingsNavRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = MinabSpace.Lg, vertical = 14.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(20.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(iconTint.copy(alpha = 0.11f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
                 color = titleColor ?: colors.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

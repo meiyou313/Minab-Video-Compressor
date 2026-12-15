@@ -516,13 +516,12 @@ private fun LiveVideoSplitCompareStage(
     LaunchedEffect(compReady, origReady, activeDualCompare) {
         if (!initialSyncDone && compReady && (!activeDualCompare || origReady)) {
             initialSyncDone = true
-            val compDur = compPlayer.duration.coerceAtLeast(0L)
-            val origDur = origPlayer?.duration?.coerceAtLeast(0L) ?: 0L
-            val resolvedSpeed = when {
-                abs(speedMultiplier - 1f) >= 0.02f -> speedMultiplier.coerceIn(0.5f, 4f)
-                origDur > 1500L && compDur > 1500L && abs((origDur.toFloat() / compDur) - 1f) > 0.08f ->
-                    (origDur.toFloat() / compDur.toFloat()).coerceIn(0.5f, 4f)
-                else -> 1f
+            // Only apply explicit playback speed override; never infer speed from origDur/compDur
+            // (older merged videos store clip #1 as sourceUriString and must not slow it down).
+            val resolvedSpeed = if (abs(speedMultiplier - 1f) >= 0.02f) {
+                speedMultiplier.coerceIn(0.5f, 4f)
+            } else {
+                1f
             }
             effectiveSpeed = resolvedSpeed
             compPlayer.seekTo(0L)

@@ -104,8 +104,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.R
+import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import androidx.compose.ui.res.painterResource
+import com.pocketbrake.app.ui.theme.LocalAppIconStyle
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabMotion
@@ -123,8 +125,10 @@ fun MinabBrandMark(
     modifier: Modifier = Modifier,
     containerSize: Dp = 36.dp
 ) {
+    val iconStyle = LocalAppIconStyle.current
+    val resId = if (iconStyle == AppIconStyle.CLASSIC_BIRD) R.drawable.ic_minab_bird_classic else R.drawable.ic_minab_bird
     Image(
-        painter = painterResource(id = R.drawable.ic_minab_bird),
+        painter = painterResource(id = resId),
         contentDescription = "Minab Video Compressor",
         contentScale = ContentScale.Fit,
         modifier = modifier.size(containerSize)

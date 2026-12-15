@@ -64,8 +64,9 @@ class HandBrakeCommandBuilderTest {
         assertEquals(CompressionEngine.SOFTWARE_FFMPEG, cfg.engine)
         assertEquals(VideoCodec.H264, cfg.codec)
         assertEquals(OutputContainer.MP4, cfg.container)
-        assertEquals(23, cfg.rf)
-        assertEquals(TargetResolution.P1080, cfg.resolution)
+        assertEquals(26, cfg.rf)
+        assertEquals(EncoderSpeed.MEDIUM, cfg.speed)
+        assertEquals(TargetResolution.P720, cfg.resolution)
     }
 
     @Test
@@ -90,8 +91,8 @@ class HandBrakeCommandBuilderTest {
         assertTrue(args.contains("libx264"))
         assertFalse(args.contains("libx265"))
         assertTrue(args.contains("-crf"))
-        assertTrue(args.contains("23"))
-        assertTrue(args.contains("scale=-2:'min(ih,1080)'"))
+        assertTrue(args.contains("26"))
+        assertTrue(args.contains("scale=-2:'min(ih,720)'"))
         assertTrue(args.contains("+faststart"))
         assertTrue(args.contains("-fps_mode"))
         assertTrue(args.contains("vfr"))
@@ -247,7 +248,7 @@ class HandBrakeCommandBuilderTest {
             ),
             choices.map { it.resolution }
         )
-        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P720 }.state)
+        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P480 }.state)
         assertEquals(ResolutionTierState.UPSCALE_WARN, choices.first { it.resolution == TargetResolution.P1080 }.state)
         assertFalse(choices.any { it.resolution == TargetResolution.P2160 })
     }
@@ -337,12 +338,13 @@ class HandBrakeCommandBuilderTest {
     }
 
     @Test
-    fun optimalResolutionsFor1080pMarksBoth1080pAnd720pAsOptimal() {
+    fun optimalResolutionsFor1080pStepsDownTo720p() {
         val v1080 = samplePortrait()
         val choices = HandBrakeCommandBuilder.availableResolutions(v1080)
-        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P1080 }.state)
+        assertEquals(ResolutionTierState.NORMAL, choices.first { it.resolution == TargetResolution.P1080 }.state)
         assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P720 }.state)
         assertEquals(ResolutionTierState.UPSCALE_WARN, choices.first { it.resolution == TargetResolution.P2160 }.state)
+        assertEquals(TargetResolution.P720, HandBrakeCommandBuilder.recommendedResolution(v1080))
     }
 
     @Test
@@ -410,7 +412,7 @@ class HandBrakeCommandBuilderTest {
             HandBrakeCommandBuilder.clampResolutionForSource(CompressionConfig(resolution = TargetResolution.P1080), sd240).resolution
         )
         assertEquals(
-            TargetResolution.P720,
+            TargetResolution.P480,
             HandBrakeCommandBuilder.clampResolutionForSource(CompressionConfig(resolution = TargetResolution.P1080), hd720).resolution
         )
         assertEquals(
@@ -487,5 +489,29 @@ class HandBrakeCommandBuilderTest {
         assertEquals(0, grew.savingsPercent)
         assertEquals(-60, shrank.signedSizeDeltaPercent)
         assertEquals(60, shrank.savingsPercent)
+    }
+
+    @Test
+    fun smartDefaultsAndLanguageOrderMatchV026() {
+        assertEquals(AppLanguage.EN, AppLanguage.entries[0])
+        assertEquals(AppLanguage.FA, AppLanguage.entries[1])
+
+        val v1080High = samplePortrait().copy(bitrateBps = 20_000_000L, sizeBytes = 300L * 1024 * 1024)
+        val v720Mid = sample4k().copy(width = 1280, height = 720, bitrateBps = 5_000_000L, sizeBytes = 40L * 1024 * 1024)
+        val vLowBitrate = sample4k().copy(width = 1280, height = 720, bitrateBps = 1_200_000L, sizeBytes = 8L * 1024 * 1024)
+
+        val d1080 = HandBrakeCommandBuilder.smartDefaultsFor(v1080High)
+        val d720 = HandBrakeCommandBuilder.smartDefaultsFor(v720Mid)
+        val dLow = HandBrakeCommandBuilder.smartDefaultsFor(vLowBitrate)
+
+        assertEquals(TargetResolution.P720, d1080.resolution)
+        assertEquals(28, d1080.rf)
+        assertEquals(EncoderSpeed.MEDIUM, d1080.speed)
+
+        assertEquals(TargetResolution.P480, d720.resolution)
+        assertEquals(26, d720.rf)
+        assertEquals(EncoderSpeed.MEDIUM, d720.speed)
+
+        assertEquals(25, dLow.rf)
     }
 }

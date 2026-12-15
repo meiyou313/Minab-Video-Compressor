@@ -19,7 +19,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AppIconStyle
+import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
+
+val LocalAppIconStyle = staticCompositionLocalOf { AppIconStyle.GOLDEN_PLAY }
 
 object MinabRadius {
     val Micro = 6.dp
@@ -181,6 +185,8 @@ private fun buildMinabColors(
 fun MinabTheme(
     palette: AppThemePalette,
     appearance: AppAppearance,
+    language: AppLanguage = AppLanguage.EN,
+    appIcon: AppIconStyle = AppIconStyle.GOLDEN_PLAY,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -277,10 +283,13 @@ fun MinabTheme(
         )
     }
 
-    CompositionLocalProvider(LocalMinabColors provides animated) {
+    CompositionLocalProvider(
+        LocalMinabColors provides animated,
+        LocalAppIconStyle provides appIcon
+    ) {
         MaterialTheme(
             colorScheme = m3Scheme,
-            typography = MinabTypography,
+            typography = typographyFor(language),
             content = content
         )
     }

@@ -1,6 +1,8 @@
 package com.pocketbrake.app.data
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -8,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
 import com.pocketbrake.app.model.AudioMode
@@ -33,6 +36,7 @@ data class UserPreferencesState(
     val palette: AppThemePalette = AppThemePalette.TERRACOTTA,
     val appearance: AppAppearance = AppAppearance.LIGHT,
     val language: AppLanguage = AppLanguage.EN,
+    val appIcon: AppIconStyle = AppIconStyle.GOLDEN_PLAY,
     val totalBytesSaved: Long = 0L,
     val totalCompressedCount: Int = 0,
     val recentRecords: List<CompressionRecord> = emptyList(),
@@ -47,6 +51,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val PALETTE = stringPreferencesKey("theme_palette")
         val APPEARANCE = stringPreferencesKey("theme_appearance")
         val LANGUAGE = stringPreferencesKey("app_language")
+        val APP_ICON = stringPreferencesKey("app_icon_style")
         val TOTAL_SAVED = longPreferencesKey("total_bytes_saved")
         val TOTAL_COUNT = intPreferencesKey("total_compressed_count")
         val HISTORY_JSON = stringPreferencesKey("recent_records_json")
@@ -61,6 +66,8 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             ?: AppAppearance.LIGHT
         val language = AppLanguage.entries.find { it.code == prefs[Keys.LANGUAGE] }
             ?: AppLanguage.EN
+        val appIcon = AppIconStyle.entries.find { it.id == prefs[Keys.APP_ICON] }
+            ?: AppIconStyle.GOLDEN_PLAY
         val totalSaved = prefs[Keys.TOTAL_SAVED] ?: 0L
         val records = decodeRecords(prefs[Keys.HISTORY_JSON])
         val totalCount = prefs[Keys.TOTAL_COUNT] ?: records.size
@@ -72,6 +79,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             palette = palette,
             appearance = appearance,
             language = language,
+            appIcon = appIcon,
             totalBytesSaved = totalSaved,
             totalCompressedCount = totalCount,
             recentRecords = records,
@@ -104,6 +112,28 @@ class PreferencesAndHistoryRepository(private val context: Context) {
 
     suspend fun setLanguage(language: AppLanguage) {
         context.pocketBrakeDataStore.edit { it[Keys.LANGUAGE] = language.code }
+    }
+
+    suspend fun setAppIcon(style: AppIconStyle) {
+        context.pocketBrakeDataStore.edit { it[Keys.APP_ICON] = style.id }
+        val pm = context.packageManager
+        val pkg = context.packageName
+        val golden = ComponentName(pkg, "$pkg.LauncherGoldenAlias")
+        val classic = ComponentName(pkg, "$pkg.LauncherClassicAlias")
+        runCatching {
+            pm.setComponentEnabledSetting(
+                golden,
+                if (style == AppIconStyle.GOLDEN_PLAY) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+            pm.setComponentEnabledSetting(
+                classic,
+                if (style == AppIconStyle.CLASSIC_BIRD) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
     }
 
     suspend fun setKeepScreenOn(enabled: Boolean) {

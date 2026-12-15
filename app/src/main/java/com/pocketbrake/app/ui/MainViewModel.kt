@@ -20,6 +20,7 @@ import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.engine.SoftwareFfmpegCompressor
 import com.pocketbrake.app.engine.VideoProbeRepository
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
 import com.pocketbrake.app.model.AudioMode
@@ -83,6 +84,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _config = MutableStateFlow(CompressionConfig())
     val config: StateFlow<CompressionConfig> = _config.asStateFlow()
 
+    private val _batchIndividualMode = MutableStateFlow(false)
+    val batchIndividualMode: StateFlow<Boolean> = _batchIndividualMode.asStateFlow()
+
+    private val _activeVideoIndex = MutableStateFlow(0)
+    val activeVideoIndex: StateFlow<Int> = _activeVideoIndex.asStateFlow()
+
+    private val _perVideoConfigs = MutableStateFlow<Map<Int, CompressionConfig>>(emptyMap())
+    val perVideoConfigs: StateFlow<Map<Int, CompressionConfig>> = _perVideoConfigs.asStateFlow()
+
     private val _previewState = MutableStateFlow<Preview5sState>(Preview5sState.Hidden)
     val previewState: StateFlow<Preview5sState> = _previewState.asStateFlow()
 
@@ -115,7 +125,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _route.value = AppRoute.STUDIO
         _isProbing.value = true
         _selectedVideos.value = emptyList()
-        // Item #15: Always start from safe Smart Auto defaults so users never ruin videos with forgotten defaults
+        _batchIndividualMode.value = false
+        _activeVideoIndex.value = 0
+        _perVideoConfigs.value = emptyMap()
+        // Always start from safe Smart Auto defaults (step-down res, RF 25..28, Medium speed, smart audio)
         _config.value = CompressionConfig(
             outputMode = initialMode,
             trimStartMs = 0L,
@@ -143,12 +156,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val first = probed.first()
-            val clamped = HandBrakeCommandBuilder.clampResolutionForSource(_config.value, first)
-            _config.value = if (clamped.audioMode != AudioMode.MUTE && clamped.outputMode == OutputMode.COMPRESS_VIDEO) {
-                clamped.copy(audioMode = HandBrakeCommandBuilder.recommendedAudioMode(first))
-            } else {
-                clamped
-            }
+            val smartMap = probed.mapIndexed { idx, info ->
+                idx to HandBrakeCommandBuilder.smartDefaultsFor(info, initialMode)
+            }.toMap()
+            _perVideoConfigs.value = smartMap
+            _activeVideoIndex.value = 0
+            _config.value = smartMap[0] ?: HandBrakeCommandBuilder.smartDefaultsFor(first, initialMode)
             val firstUri = first.uri
             if (firstUri != null) {
                 filmstripJob = viewModelScope.launch {
@@ -183,29 +196,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _route.value = bugLogsReturnRoute
     }
 
+    fun setBatchIndividualMode(enabled: Boolean) {
+        _batchIndividualMode.value = enabled
+        val videos = _selectedVideos.value
+        if (enabled && videos.isNotEmpty()) {
+            val idx = _activeVideoIndex.value.coerceIn(0, videos.lastIndex)
+            _activeVideoIndex.value = idx
+            val curMap = _perVideoConfigs.value.toMutableMap()
+            videos.forEachIndexed { i, v ->
+                if (i !in curMap) {
+                    curMap[i] = HandBrakeCommandBuilder.clampResolutionForSource(_config.value, v)
+                }
+            }
+            _perVideoConfigs.value = curMap
+            _config.value = curMap[idx] ?: _config.value
+        }
+    }
+
+    fun selectBatchVideoIndex(index: Int) {
+        val videos = _selectedVideos.value
+        if (index !in videos.indices) return
+        // Save current active edits before switching
+        if (_batchIndividualMode.value) {
+            val saved = _perVideoConfigs.value.toMutableMap()
+            saved[_activeVideoIndex.value] = _config.value
+            _perVideoConfigs.value = saved
+        }
+        _activeVideoIndex.value = index
+        val targetVideo = videos[index]
+        _config.value = _perVideoConfigs.value[index]
+            ?: HandBrakeCommandBuilder.smartDefaultsFor(targetVideo, _config.value.outputMode)
+    }
+
     fun updateConfig(newConfig: CompressionConfig) {
         _config.value = newConfig
+        if (_batchIndividualMode.value) {
+            val updated = _perVideoConfigs.value.toMutableMap()
+            updated[_activeVideoIndex.value] = newConfig
+            _perVideoConfigs.value = updated
+        }
     }
 
     fun selectPreset(preset: CompressionPreset) {
-        _config.value = HandBrakeCommandBuilder.applyPreset(_config.value, preset)
+        val next = HandBrakeCommandBuilder.applyPreset(_config.value, preset)
+        updateConfig(next)
     }
 
     fun resetConfig() {
-        val first = _selectedVideos.value.firstOrNull()
-        val base = CompressionConfig(
-            outputMode = _config.value.outputMode,
-            trimStartMs = _config.value.trimStartMs,
-            trimEndMs = _config.value.trimEndMs
-        )
-        _config.value = if (first != null) {
-            val clamped = HandBrakeCommandBuilder.clampResolutionForSource(base, first)
-            if (clamped.outputMode == OutputMode.COMPRESS_VIDEO) {
-                clamped.copy(audioMode = HandBrakeCommandBuilder.recommendedAudioMode(first))
-            } else clamped
+        val videos = _selectedVideos.value
+        val activeIdx = _activeVideoIndex.value.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
+        val targetVideo = videos.getOrNull(activeIdx)
+        val next = if (targetVideo != null) {
+            HandBrakeCommandBuilder.smartDefaultsFor(targetVideo, _config.value.outputMode)
+                .copy(trimStartMs = _config.value.trimStartMs, trimEndMs = _config.value.trimEndMs)
         } else {
-            base
+            CompressionConfig(
+                outputMode = _config.value.outputMode,
+                trimStartMs = _config.value.trimStartMs,
+                trimEndMs = _config.value.trimEndMs
+            )
         }
+        updateConfig(next)
     }
 
     fun run5sPreview() {
@@ -255,7 +306,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _previewState.value = Preview5sState.Hidden
         _route.value = AppRoute.PROCESSING
         val ctx = getApplication<Application>()
-        CompressionCoordinator.startQueue(ctx, list, _config.value)
+        val perMap = if (_batchIndividualMode.value && _config.value.outputMode != OutputMode.MERGE_VIDEOS) {
+            _perVideoConfigs.value.toMutableMap().apply {
+                this[_activeVideoIndex.value] = _config.value
+            }
+        } else {
+            emptyMap()
+        }
+        CompressionCoordinator.startQueue(ctx, list, _config.value, perMap)
         CompressionForegroundService.start(ctx)
     }
 
@@ -429,5 +487,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAppearance(appearance: AppAppearance) {
         viewModelScope.launch { prefsRepo.setAppearance(appearance) }
+    }
+
+    fun setAppIcon(style: AppIconStyle) {
+        viewModelScope.launch { prefsRepo.setAppIcon(style) }
     }
 }

@@ -60,7 +60,16 @@ data class AppUiExtras(
     val watermarkDragHint: String = "Drag watermark directly on preview",
     val watermarkFontLabel: String = "Watermark Font",
     val customPresetsPageTitle: String = "Custom Presets",
-    val customPresetsSafeNote: String = "Videos always open with Smart Auto defaults so nothing gets misconfigured. Save custom presets here and apply them from the Presets menu."
+    val customPresetsSafeNote: String = "Videos always open with Smart Auto defaults so nothing gets misconfigured. Save custom presets here and apply them from the Presets menu.",
+    val batchBoxTitle: String = "Compress Multiple Videos",
+    val batchBoxSub: String = "Batch queue from Gallery or Files",
+    val fastestBadge: String = "Fastest",
+    val batchModeShared: String = "Shared Settings",
+    val batchModeIndividual: String = "Per Video",
+    val appIconTitle: String = "App Icon",
+    val appIconGolden: String = "Golden Play",
+    val appIconClassic: String = "Classic Bird",
+    val appIconAppliedHint: String = "Launcher icon updates within a few seconds."
 )
 
 @Immutable
@@ -354,6 +363,15 @@ class AppStrings(
     val watermarkFontLabel: String get() = extras.watermarkFontLabel
     val customPresetsPageTitle: String get() = extras.customPresetsPageTitle
     val customPresetsSafeNote: String get() = extras.customPresetsSafeNote
+    val batchBoxTitle: String get() = extras.batchBoxTitle
+    val batchBoxSub: String get() = extras.batchBoxSub
+    val fastestBadge: String get() = extras.fastestBadge
+    val batchModeShared: String get() = extras.batchModeShared
+    val batchModeIndividual: String get() = extras.batchModeIndividual
+    val appIconTitle: String get() = extras.appIconTitle
+    val appIconGolden: String get() = extras.appIconGolden
+    val appIconClassic: String get() = extras.appIconClassic
+    val appIconAppliedHint: String get() = extras.appIconAppliedHint
 
     fun copyLocalized(
         tagline: String = this.tagline,
@@ -651,7 +669,7 @@ val PersianStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "فشرده‌ساز آفلاین ویدیو",
-    versionBadge = "v0.2.5",
+    versionBadge = "v0.2.6",
     gplBadge = "GPLv3",
     dropZoneTitle = "ویدیو را انتخاب کنید",
     dropZoneSub = "MP4 · MOV · MKV · WebM — پردازش کاملاً آفلاین",
@@ -722,8 +740,8 @@ val PersianStrings = AppStrings(
     discardChangesBtn = "نادیده گرفتن",
     previewSpeedBtn = "پخش آزمایشی سرعت",
     stopPreviewBtn = "توقف پخش",
-    rfHigherQualLarger = "← کیفیت بالاتر",
-    rfSmallerLowerQual = "حجم کمتر →",
+    rfHigherQualLarger = "کیفیت بالاتر →",
+    rfSmallerLowerQual = "← حجم کمتر",
     subtitleDefaultLabel = "زیرنویس پیش‌فرض (حفظ زیرنویس اصلی)",
     aboutLines = listOf(
         "موتور کیفیت: FFmpeg + libx264 (پیش‌فرض)، libx265 و AV1 با منطق HandBrake دستکتاپ.",
@@ -993,7 +1011,16 @@ val PersianStrings = AppStrings(
         watermarkDragHint = "واترمارک را روی تصویر بکشید",
         watermarkFontLabel = "فونت واترمارک",
         customPresetsPageTitle = "پریست‌های شخصی",
-        customPresetsSafeNote = "ویدیوها همیشه با تنظیمات ایمن و هوشمند باز می‌شوند تا خرابکاری پیش نیاید؛ پریست‌های دلخواهتان را اینجا بسازید و از منوی پریست‌ها انتخاب کنید."
+        customPresetsSafeNote = "ویدیوها همیشه با تنظیمات ایمن و هوشمند باز می‌شوند تا خرابکاری پیش نیاید؛ پریست‌های دلخواهتان را اینجا بسازید و از منوی پریست‌ها انتخاب کنید.",
+        batchBoxTitle = "فشرده‌سازی چند ویدیو همزمان",
+        batchBoxSub = "انتخاب دسته‌ای از گالری یا فایل منیجر",
+        fastestBadge = "سریع‌تر",
+        batchModeShared = "تنظیم مشترک",
+        batchModeIndividual = "تکی برای هر ویدیو",
+        appIconTitle = "آیکون برنامه",
+        appIconGolden = "پلی طلایی (جدید)",
+        appIconClassic = "پرنده کلاسیک",
+        appIconAppliedHint = "تغییر آیکون صفحه اصلی چند ثانیه زمان می‌برد."
     )
 )
 
@@ -1001,7 +1028,7 @@ val EnglishStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "Offline Video & HandBrake Studio",
-    versionBadge = "v0.2.5",
+    versionBadge = "v0.2.6",
     gplBadge = "GPLv3",
     dropZoneTitle = "Select a video to compress",
     dropZoneSub = "MP4 · MOV · MKV · WebM — 100% offline",
@@ -1072,8 +1099,8 @@ val EnglishStrings = AppStrings(
     discardChangesBtn = "Discard",
     previewSpeedBtn = "Preview Speed",
     stopPreviewBtn = "Stop Preview",
-    rfHigherQualLarger = "← Higher quality",
-    rfSmallerLowerQual = "Smaller size →",
+    rfHigherQualLarger = "Higher quality →",
+    rfSmallerLowerQual = "← Smaller size",
     subtitleDefaultLabel = "Default Subtitle Mode",
     aboutLines = listOf(
         "Quality Engine: FFmpeg + libx264 (default), libx265 & AV1 tuned with HandBrake CRF logic.",

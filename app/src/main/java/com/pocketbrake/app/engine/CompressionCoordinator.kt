@@ -52,12 +52,16 @@ object CompressionCoordinator {
     @Volatile
     private var lastConfig: CompressionConfig = CompressionConfig()
 
+    @Volatile
+    private var lastPerVideoConfigs: Map<Int, CompressionConfig> = emptyMap()
+
     fun currentQueue(): List<VideoInfo> = lastQueue
 
     fun startQueue(
         context: Context,
         videos: List<VideoInfo>,
-        config: CompressionConfig
+        config: CompressionConfig,
+        perVideoConfigs: Map<Int, CompressionConfig> = emptyMap()
     ) {
         if (videos.isEmpty()) return
         val appCtx = context.applicationContext
@@ -65,6 +69,7 @@ object CompressionCoordinator {
 
         lastQueue = videos
         lastConfig = config
+        lastPerVideoConfigs = perVideoConfigs
 
         val sw = SoftwareFfmpegCompressor(appCtx)
         val hw = HardwareMedia3Compressor(appCtx)
@@ -148,7 +153,9 @@ object CompressionCoordinator {
                     val record = CompressionRecord(
                         id = UUID.randomUUID().toString(),
                         fileName = activeVideoName,
-                        sourceUriString = primary.uri?.toString().orEmpty(),
+                        // Merged output combines multiple clips; leave sourceUriString blank so ResultScreen
+                        // plays the merged output cleanly instead of comparing clip #1 against total duration.
+                        sourceUriString = "",
                         outputUriString = galleryUri.toString(),
                         originalBytes = totalSourceBytes,
                         compressedBytes = compressedBytes,
@@ -164,14 +171,16 @@ object CompressionCoordinator {
                 } else {
                     for ((index, video) in videos.withIndex()) {
                         activeVideoName = video.displayName
-                        val needsSoftware = HandBrakeCommandBuilder.requiresSoftwareEngine(config, video)
-                        var currentEngine = if (needsSoftware) CompressionEngine.SOFTWARE_FFMPEG else config.engine
+                        val itemConfig = perVideoConfigs[index]
+                            ?: HandBrakeCommandBuilder.clampResolutionForSource(config, video)
+                        val needsSoftware = HandBrakeCommandBuilder.requiresSoftwareEngine(itemConfig, video)
+                        var currentEngine = if (needsSoftware) CompressionEngine.SOFTWARE_FFMPEG else itemConfig.engine
                         var fallbackTriggered = false
 
-                        val effectiveConfig = if (currentEngine != config.engine) {
-                            config.copy(engine = currentEngine)
+                        val effectiveConfig = if (currentEngine != itemConfig.engine) {
+                            itemConfig.copy(engine = currentEngine)
                         } else {
-                            config
+                            itemConfig
                         }
                         activeEngine = currentEngine
 
@@ -420,7 +429,7 @@ object CompressionCoordinator {
 
     fun retryLast(context: Context) {
         if (lastQueue.isNotEmpty()) {
-            startQueue(context, lastQueue, lastConfig)
+            startQueue(context, lastQueue, lastConfig, lastPerVideoConfigs)
         }
     }
 

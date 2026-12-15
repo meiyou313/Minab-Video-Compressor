@@ -192,21 +192,26 @@ enum class AppAppearance(val id: String) {
     SYSTEM("system")
 }
 
+enum class AppIconStyle(val id: String) {
+    GOLDEN_PLAY("golden_play"),
+    CLASSIC_BIRD("classic_bird")
+}
+
 enum class AppLanguage(val code: String) {
-    FA("fa"),
     EN("en"),
+    FA("fa"),
     AR("ar"),
-    TR("tr"),
     ES("es"),
+    ZH("zh"),
+    HI("hi"),
     FR("fr"),
     DE("de"),
     RU("ru"),
-    ZH("zh"),
-    HI("hi"),
     PT("pt"),
-    IT("it"),
+    TR("tr"),
     JA("ja"),
     KO("ko"),
+    IT("it"),
     ID("id")
 }
 
@@ -247,9 +252,9 @@ data class CompressionConfig(
     val engine: CompressionEngine = CompressionEngine.SOFTWARE_FFMPEG,
     val codec: VideoCodec = VideoCodec.H264,
     val container: OutputContainer = OutputContainer.MP4,
-    val rf: Int = 23,
-    val speed: EncoderSpeed = EncoderSpeed.FAST,
-    val resolution: TargetResolution = TargetResolution.P1080,
+    val rf: Int = 26,
+    val speed: EncoderSpeed = EncoderSpeed.MEDIUM,
+    val resolution: TargetResolution = TargetResolution.P720,
     val framerate: TargetFramerate = TargetFramerate.VFR_ORIGINAL,
     val audioMode: AudioMode = AudioMode.AAC_128,
     val autoCrop: Boolean = true,
