@@ -364,26 +364,27 @@ fun ImageStudioScreen(
                                     }
                             ) {
                                 val fullW = constraints.maxWidth
+                                val boxMaxH = maxHeight
                                 val density = LocalDensity.current
                                 Image(after.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                                 Box(
                                     modifier = Modifier
                                         .fillMaxHeight()
-                                        .size(width = with(density) { (fullW * splitFraction).toDp() }, height = maxHeight)
+                                        .size(width = with(density) { (fullW * splitFraction).toDp() }, height = boxMaxH)
                                         .clipToBounds()
                                 ) {
                                     Image(
                                         before.asImageBitmap(),
                                         contentDescription = null,
                                         contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(width = with(density) { fullW.toDp() }, height = maxHeight)
+                                        modifier = Modifier.size(width = with(density) { fullW.toDp() }, height = boxMaxH)
                                     )
                                 }
                                 Box(
                                     modifier = Modifier
                                         .offset { IntOffset((fullW * splitFraction).roundToInt() - 1, 0) }
                                         .fillMaxHeight()
-                                        .size(width = 2.dp, height = maxHeight)
+                                        .size(width = 2.dp, height = boxMaxH)
                                         .background(Color.White)
                                 )
                             }
