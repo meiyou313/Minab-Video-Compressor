@@ -1455,7 +1455,7 @@ private fun ThemeAppearancePreviewCard(
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = colors.onAccent,
+                        tint = Color.White,
                         modifier = Modifier.size(11.dp)
                     )
                 }
