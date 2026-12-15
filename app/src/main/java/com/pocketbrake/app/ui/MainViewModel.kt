@@ -24,11 +24,13 @@ import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
 import com.pocketbrake.app.model.AudioMode
+import com.pocketbrake.app.model.AudioStudioTab
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.VideoInfo
@@ -54,7 +56,10 @@ enum class AppRoute {
     SETTINGS_LANGUAGE,
     SETTINGS_DEFAULT_QUALITY,
     SETTINGS_ABOUT,
-    BUG_LOGS
+    BUG_LOGS,
+    AUDIO_STUDIO,
+    IMAGE_STUDIO,
+    MEDIA_INFO
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -110,9 +115,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var comparisonJob: Job? = null
     private var bugLogsReturnRoute: AppRoute = AppRoute.HOME
 
+    private val _audioStudioInitialTab = MutableStateFlow(AudioStudioTab.COMPRESS)
+    val audioStudioInitialTab: StateFlow<AudioStudioTab> = _audioStudioInitialTab.asStateFlow()
+
+    private val _imageStudioInitialTab = MutableStateFlow(ImageStudioTab.COMPRESS)
+    val imageStudioInitialTab: StateFlow<ImageStudioTab> = _imageStudioInitialTab.asStateFlow()
+
+    private val _mediaInfoInitialUri = MutableStateFlow<Uri?>(null)
+    val mediaInfoInitialUri: StateFlow<Uri?> = _mediaInfoInitialUri.asStateFlow()
+
+    private val _studioInitialProTab = MutableStateFlow<Int?>(null)
+    val studioInitialProTab: StateFlow<Int?> = _studioInitialProTab.asStateFlow()
+
+    private val _bannerUpdate = MutableStateFlow<UpdateCheckResult.UpdateAvailable?>(null)
+    val bannerUpdate: StateFlow<UpdateCheckResult.UpdateAvailable?> = _bannerUpdate.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            runCatching { UpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME) }
+                .getOrNull()
+                ?.let { res ->
+                    if (res is UpdateCheckResult.UpdateAvailable) {
+                        _bannerUpdate.value = res
+                    }
+                }
+        }
+    }
+
     fun loadPickedVideos(
         uris: List<Uri>,
-        initialMode: OutputMode = OutputMode.COMPRESS_VIDEO
+        initialMode: OutputMode = OutputMode.COMPRESS_VIDEO,
+        openProTab: Int? = null
     ) {
         if (uris.isEmpty()) return
         filmstripJob?.cancel()
@@ -122,6 +155,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
+        _studioInitialProTab.value = openProTab
         _route.value = AppRoute.STUDIO
         _isProbing.value = true
         _selectedVideos.value = emptyList()
@@ -182,6 +216,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun navigateTo(route: AppRoute) {
         _route.value = route
+    }
+
+    fun consumeStudioInitialProTab() {
+        _studioInitialProTab.value = null
+    }
+
+    fun openAudioStudio(tab: AudioStudioTab) {
+        _audioStudioInitialTab.value = tab
+        _route.value = AppRoute.AUDIO_STUDIO
+    }
+
+    fun openImageStudio(tab: ImageStudioTab) {
+        _imageStudioInitialTab.value = tab
+        _route.value = AppRoute.IMAGE_STUDIO
+    }
+
+    fun openMediaInfo(uri: Uri? = null) {
+        _mediaInfoInitialUri.value = uri
+        _route.value = AppRoute.MEDIA_INFO
+    }
+
+    fun moveSelectedVideo(fromIndex: Int, toIndex: Int) {
+        val current = _selectedVideos.value.toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val item = current.removeAt(fromIndex)
+        current.add(toIndex, item)
+        _selectedVideos.value = current
+
+        val oldMap = _perVideoConfigs.value
+        val newMap = mutableMapOf<Int, CompressionConfig>()
+        val order = oldMap.keys.sorted().map { it to oldMap[it] }.toMutableList()
+        if (order.size == current.size) {
+            val movedCfg = order.removeAt(fromIndex).second
+            order.add(toIndex, toIndex to movedCfg)
+            order.forEachIndexed { idx, (_, cfg) ->
+                if (cfg != null) newMap[idx] = cfg
+            }
+            _perVideoConfigs.value = newMap
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _bannerUpdate.value = null
     }
 
     fun openBugLogs() {
@@ -368,7 +445,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun buildShareIntent(record: CompressionRecord): Intent {
         return outputManager.createShareIntent(
             Uri.parse(record.outputUriString),
-            record.outputContainer.mimeType
+            record.outputMimeType.ifBlank { record.outputContainer.mimeType }
         )
     }
 
@@ -455,6 +532,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = UpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
             _updateState.value = UpdateUiState.Result(res)
+            if (res is UpdateCheckResult.UpdateAvailable) {
+                _bannerUpdate.value = res
+            }
         }
     }
 

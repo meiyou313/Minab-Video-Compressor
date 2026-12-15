@@ -28,7 +28,9 @@ enum class OutputMode {
     EXTRACT_AUDIO_M4A,
     EXPORT_GIF,
     EXPORT_WEBP,
-    MERGE_VIDEOS
+    MERGE_VIDEOS,
+    LOSSLESS_REMUX,
+    EXTRACT_SUBTITLES
 }
 
 enum class CompressionPreset {
@@ -296,7 +298,24 @@ data class CompressionConfig(
     val watermarkOpacity: Float = 0.72f,
     val watermarkFont: WatermarkFont = WatermarkFont.MODERN,
     val watermarkPosX: Float = 0.92f,
-    val watermarkPosY: Float = 0.90f
+    val watermarkPosY: Float = 0.90f,
+    val cutMiddle: Boolean = false,
+    val blurBackgroundFit: Boolean = false,
+    val freeformCrop: FreeformCropRect = FreeformCropRect(),
+    val blurBox: BlurBoxConfig = BlurBoxConfig(),
+    val stabilizeVideo: Boolean = false,
+    val flipVertical: Boolean = false,
+    val vignette: Boolean = false,
+    val fadeInOutSec: Float = 0f,
+    val colorPreset: ColorFilterPreset = ColorFilterPreset.NONE,
+    val audioDenoise: Boolean = false,
+    val customAudioUriString: String? = null,
+    val customAudioName: String = "",
+    val customAudioReplace: Boolean = true,
+    val originalAudioVolume: Float = 0.55f,
+    val musicAudioVolume: Float = 0.85f,
+    val mergeLayout: MergeLayout = MergeLayout.SEQUENTIAL,
+    val mergeCrossfadeSec: Float = 0f
 )
 
 data class SavedUserPreset(
@@ -357,7 +376,8 @@ data class CompressionRecord(
     val timestampMs: Long,
     val originalDeleted: Boolean = false,
     val outputContainer: OutputContainer = OutputContainer.MP4,
-    val speedMultiplier: Float = 1f
+    val speedMultiplier: Float = 1f,
+    val outputMimeType: String = ""
 ) {
     val originalMb: Float get() = originalBytes / (1024f * 1024f)
     val compressedMb: Float get() = compressedBytes / (1024f * 1024f)

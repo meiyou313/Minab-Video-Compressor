@@ -1,5 +1,6 @@
 package com.pocketbrake.app.data
 
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -18,7 +19,8 @@ sealed interface UpdateCheckResult {
         val latestVersion: String,
         val changelog: String,
         val downloadUrl: String,
-        val releaseUrl: String
+        val releaseUrl: String,
+        val assetFileName: String = ""
     ) : UpdateCheckResult
 
     data class Error(val message: String) : UpdateCheckResult
@@ -60,7 +62,7 @@ object UpdateChecker {
             val htmlUrl = json.optString("html_url", RELEASES_PAGE_FALLBACK).ifBlank { RELEASES_PAGE_FALLBACK }
             val changelog = json.optString("body", "").trim()
 
-            var bestApkUrl = ""
+            val apkAssets = mutableListOf<Pair<String, String>>()
             val assets = json.optJSONArray("assets")
             if (assets != null) {
                 for (i in 0 until assets.length()) {
@@ -68,23 +70,22 @@ object UpdateChecker {
                     val name = asset.optString("name", "")
                     val url = asset.optString("browser_download_url", "")
                     if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
-                        if (name.contains("arm64", ignoreCase = true)) {
-                            bestApkUrl = url
-                            break
-                        } else if (bestApkUrl.isBlank()) {
-                            bestApkUrl = url
-                        }
+                        apkAssets.add(name to url)
                     }
                 }
             }
+
+            val abis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList())
+            val (bestApkUrl, bestAssetName) = selectBestApkAsset(apkAssets, abis, htmlUrl)
 
             if (tagName.isNotBlank() && isRemoteVersionNewer(tagName, currentVersion)) {
                 UpdateCheckResult.UpdateAvailable(
                     currentVersion = currentVersion,
                     latestVersion = tagName,
                     changelog = changelog,
-                    downloadUrl = bestApkUrl.ifBlank { htmlUrl },
-                    releaseUrl = htmlUrl
+                    downloadUrl = bestApkUrl,
+                    releaseUrl = htmlUrl,
+                    assetFileName = bestAssetName
                 )
             } else {
                 UpdateCheckResult.UpToDate(
@@ -98,6 +99,28 @@ object UpdateChecker {
         } finally {
             conn?.disconnect()
         }
+    }
+
+    fun selectBestApkAsset(
+        apkAssets: List<Pair<String, String>>,
+        supportedAbis: List<String>,
+        fallbackReleaseUrl: String
+    ): Pair<String, String> {
+        val valid = apkAssets.filter { (name, url) ->
+            name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()
+        }
+        if (valid.isEmpty()) return fallbackReleaseUrl to ""
+        val supportsArm64 = supportedAbis.any { it.equals("arm64-v8a", ignoreCase = true) }
+        val chosen = if (supportsArm64) {
+            valid.firstOrNull { it.first.contains("arm64", ignoreCase = true) }
+                ?: valid.firstOrNull { it.first.contains("universal", ignoreCase = true) }
+                ?: valid.first()
+        } else {
+            valid.firstOrNull { it.first.contains("universal", ignoreCase = true) }
+                ?: valid.firstOrNull { !it.first.contains("arm64", ignoreCase = true) }
+                ?: valid.first()
+        }
+        return chosen.second to chosen.first
     }
 
     fun isRemoteVersionNewer(remoteTag: String, currentVersion: String): Boolean {

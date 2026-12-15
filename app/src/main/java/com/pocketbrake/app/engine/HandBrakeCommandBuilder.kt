@@ -4,6 +4,7 @@ import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.AudioSampleRate
+import com.pocketbrake.app.model.ColorFilterPreset
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
@@ -13,6 +14,7 @@ import com.pocketbrake.app.model.EncoderProfile
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.EncoderTune
 import com.pocketbrake.app.model.FramerateMode
+import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ResolutionChoice
@@ -266,12 +268,17 @@ object HandBrakeCommandBuilder {
         durationMs: Long,
         trimStartMs: Long,
         trimEndMs: Long?,
-        speedMultiplier: Float = 1f
+        speedMultiplier: Float = 1f,
+        cutMiddle: Boolean = false
     ): Float {
         val totalMs = durationMs.coerceAtLeast(1000L)
         val start = trimStartMs.coerceIn(0L, totalMs - 1000L)
         val end = (trimEndMs ?: totalMs).coerceIn(start + 1000L, totalMs)
-        val rawSec = ((end - start) / 1000f).coerceAtLeast(1f)
+        val rawSec = if (cutMiddle && start > 300L && end < totalMs - 300L) {
+            ((totalMs - (end - start)) / 1000f).coerceAtLeast(1f)
+        } else {
+            ((end - start) / 1000f).coerceAtLeast(1f)
+        }
         val safeSpeed = speedMultiplier.coerceIn(0.5f, 4f)
         return (rawSec / safeSpeed).coerceAtLeast(0.5f)
     }
@@ -282,22 +289,35 @@ object HandBrakeCommandBuilder {
             video.durationMs,
             config.trimStartMs,
             config.trimEndMs,
-            if (config.outputMode == OutputMode.COMPRESS_VIDEO) config.speedMultiplier else 1f
+            if (config.outputMode == OutputMode.COMPRESS_VIDEO) config.speedMultiplier else 1f,
+            cutMiddle = config.cutMiddle
         )
-        val rawTrimSec = effectiveDurationSec(video.durationMs, config.trimStartMs, config.trimEndMs, 1f)
+        val rawTrimSec = effectiveDurationSec(video.durationMs, config.trimStartMs, config.trimEndMs, 1f, cutMiddle = config.cutMiddle)
         val trimFraction = (rawTrimSec / totalSec).coerceIn(0.02f, 1f)
         val effOrigMb = (video.sizeMb * trimFraction).coerceAtLeast(0.5f)
 
         when (config.outputMode) {
-            OutputMode.LOSSLESS_TRIM -> {
+            OutputMode.LOSSLESS_TRIM, OutputMode.LOSSLESS_REMUX -> {
                 return CompressionEstimate(
                     effectiveSourceMb = effOrigMb,
                     effectiveDurationSec = effSec,
                     estimatedOutputMb = effOrigMb,
                     savingsPercent = 0,
-                    estimatedSpeedFps = 600,
+                    estimatedSpeedFps = 900,
                     estimatedTimeSec = 2,
                     targetVideoBitrateKbps = (video.bitrateBps / 1000L).toInt().coerceAtLeast(500),
+                    estimatedVmaf = 100f
+                )
+            }
+            OutputMode.EXTRACT_SUBTITLES -> {
+                return CompressionEstimate(
+                    effectiveSourceMb = effOrigMb,
+                    effectiveDurationSec = effSec,
+                    estimatedOutputMb = 0.05f,
+                    savingsPercent = 99,
+                    estimatedSpeedFps = 999,
+                    estimatedTimeSec = 1,
+                    targetVideoBitrateKbps = 0,
                     estimatedVmaf = 100f
                 )
             }
@@ -517,18 +537,67 @@ object HandBrakeCommandBuilder {
         return filters
     }
 
+    private fun audioCompatibleWithContainer(audioCodec: String, container: OutputContainer): Boolean {
+        val c = audioCodec.lowercase(java.util.Locale.US)
+        if (c.isBlank()) return true
+        return when (container) {
+            OutputContainer.MKV -> true
+            OutputContainer.MP4, OutputContainer.MOV -> c in setOf("aac", "mp3", "alac", "mp4a", "pcm_s16le") || c.startsWith("aac")
+            OutputContainer.WEBM -> c in setOf("opus", "libopus", "vorbis", "libvorbis")
+        }
+    }
+
+    private fun computeOutputDimsForFit(video: VideoInfo, config: CompressionConfig): Pair<Int, Int> {
+        val ratio = config.aspectCrop.ratio ?: (video.width.toFloat() / video.height.coerceAtLeast(1))
+        val targetShort = (config.resolution.shortSidePx ?: video.shortSide).coerceIn(240, 2160)
+        val rawW: Int
+        val rawH: Int
+        if (ratio >= 1f) {
+            rawH = targetShort
+            rawW = (targetShort * ratio).roundToInt()
+        } else {
+            rawW = targetShort
+            rawH = (targetShort / ratio).roundToInt()
+        }
+        return ((rawW / 2) * 2).coerceAtLeast(16) to ((rawH / 2) * 2).coerceAtLeast(16)
+    }
+
     fun buildVideoFilterChain(
         video: VideoInfo,
         config: CompressionConfig,
-        detectedCrop: String? = null
+        detectedCrop: String? = null,
+        includeAspectCrop: Boolean = true,
+        vidstabTransformPath: String? = null,
+        effectiveDurationSec: Float? = null
     ): List<String> {
         val vf = mutableListOf<String>()
+
+        if (!vidstabTransformPath.isNullOrBlank()) {
+            if (vidstabTransformPath == "DESHAKE_FALLBACK") {
+                vf.add("deshake=rx=16:ry=16:edge=mirror")
+            } else {
+                val escaped = vidstabTransformPath.replace("'", "\\'")
+                vf.add("vidstabtransform=input='$escaped':smoothing=12:optzoom=1,unsharp=5:5:0.4:3:3:0.0")
+            }
+        }
 
         if (config.deinterlace) {
             vf.add("yadif=0:-1:0")
         }
 
-        if (config.aspectCrop != AspectCropPreset.NONE && config.aspectCrop.ratio != null) {
+        if (config.freeformCrop.isActive) {
+            val l = config.freeformCrop.left.coerceIn(0f, 0.85f)
+            val t = config.freeformCrop.top.coerceIn(0f, 0.85f)
+            val w = config.freeformCrop.widthFraction.coerceIn(0.10f, 1f - l)
+            val h = config.freeformCrop.heightFraction.coerceIn(0.10f, 1f - t)
+            vf.add(
+                String.format(
+                    java.util.Locale.US,
+                    "crop=w='max(16,trunc(iw*%.4f/2)*2)':h='max(16,trunc(ih*%.4f/2)*2)':x='trunc(iw*%.4f)':y='trunc(ih*%.4f)'",
+                    w, h, l, t
+                )
+            )
+        } else if (includeAspectCrop && config.aspectCrop != AspectCropPreset.NONE && config.aspectCrop.ratio != null && !config.blurBackgroundFit) {
             val r = config.aspectCrop.ratio
             val expr = String.format(
                 java.util.Locale.US,
@@ -537,7 +606,7 @@ object HandBrakeCommandBuilder {
                 r
             )
             vf.add(expr)
-        } else if (config.autoCrop && !detectedCrop.isNullOrBlank()) {
+        } else if (config.autoCrop && !detectedCrop.isNullOrBlank() && !config.blurBackgroundFit) {
             vf.add(detectedCrop)
         }
 
@@ -553,6 +622,9 @@ object HandBrakeCommandBuilder {
         if (config.flipHorizontal) {
             vf.add("hflip")
         }
+        if (config.flipVertical) {
+            vf.add("vflip")
+        }
 
         config.denoise.filterArgs?.let { vf.add(it) }
 
@@ -561,10 +633,20 @@ object HandBrakeCommandBuilder {
         } else {
             video
         }
-        buildScaleFilter(rotatedVideo, config.resolution, config.allowUpscale)?.let { vf.add(it) }
+        if (!config.blurBackgroundFit || config.aspectCrop == AspectCropPreset.NONE) {
+            buildScaleFilter(rotatedVideo, config.resolution, config.allowUpscale)?.let { vf.add(it) }
+        }
 
         if (config.sharpen) {
             vf.add("unsharp=5:5:0.75:5:5:0.0")
+        }
+
+        when (config.colorPreset) {
+            ColorFilterPreset.NONE -> Unit
+            ColorFilterPreset.WARM -> vf.add("colorbalance=rs=0.08:gs=0.02:bs=-0.08")
+            ColorFilterPreset.COOL -> vf.add("colorbalance=rs=-0.08:gs=0.01:bs=0.10")
+            ColorFilterPreset.VINTAGE -> vf.add("colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131,eq=contrast=0.95:saturation=0.85")
+            ColorFilterPreset.CINEMA -> vf.add("eq=contrast=1.10:saturation=0.88:brightness=-0.02,colorbalance=rs=-0.03:gs=0.01:bs=0.06:rh=0.06:gh=0.02:bh=-0.04")
         }
 
         if (abs(config.brightness) > 0.02f || abs(config.contrast - 1f) > 0.02f || abs(config.saturation - 1f) > 0.02f) {
@@ -587,9 +669,23 @@ object HandBrakeCommandBuilder {
             vf.add("eq=contrast=1.08:saturation=1.12,format=yuv420p")
         }
 
+        if (config.vignette) {
+            vf.add("vignette=PI/4")
+        }
+
         if (abs(config.speedMultiplier - 1f) >= 0.02f) {
             val ptsFactor = 1f / config.speedMultiplier.coerceIn(0.5f, 4f)
             vf.add(String.format(java.util.Locale.US, "setpts=%.4f*PTS", ptsFactor))
+        }
+
+        if (config.fadeInOutSec > 0.1f) {
+            val d = config.fadeInOutSec.coerceIn(0.2f, 3.0f)
+            val totalOutSec = (effectiveDurationSec ?: HandBrakeCommandBuilder.effectiveDurationSec(
+                video.durationMs, config.trimStartMs, config.trimEndMs, config.speedMultiplier, config.cutMiddle
+            )).coerceAtLeast(d * 2.2f)
+            val outStart = (totalOutSec - d).coerceAtLeast(0.1f)
+            vf.add(String.format(java.util.Locale.US, "fade=t=in:st=0:d=%.2f", d))
+            vf.add(String.format(java.util.Locale.US, "fade=t=out:st=%.2f:d=%.2f", outStart, d))
         }
 
         return vf
@@ -607,11 +703,19 @@ object HandBrakeCommandBuilder {
         passNumber: Int? = null,
         passLogPrefix: String? = null,
         watermarkPngPath: String? = null,
-        externalSrtPath: String? = null
+        externalSrtPath: String? = null,
+        customAudioPath: String? = null,
+        vidstabTransformPath: String? = null
     ): List<String> {
         val args = mutableListOf("-y")
 
         val totalMs = video.durationMs.coerceAtLeast(5000L)
+        val hasCutMiddle = !preview5s &&
+            config.cutMiddle &&
+            config.trimStartMs > 300L &&
+            config.trimEndMs != null &&
+            config.trimEndMs < totalMs - 300L
+
         if (preview5s) {
             val startSec = ((totalMs * 0.35f) / 1000f).coerceAtLeast(0f)
             val durSec = min(5f, (totalMs / 1000f))
@@ -619,7 +723,7 @@ object HandBrakeCommandBuilder {
             args.add(formatSecArg(startSec))
             args.add("-t")
             args.add(formatSecArg(durSec))
-        } else {
+        } else if (!hasCutMiddle && config.outputMode != OutputMode.EXTRACT_SUBTITLES) {
             val hasStartTrim = config.trimStartMs > 0L
             val hasEndTrim = config.trimEndMs != null && config.trimEndMs < totalMs
             if (hasStartTrim || hasEndTrim) {
@@ -643,6 +747,54 @@ object HandBrakeCommandBuilder {
         // Special Fast Output Modes (when not in 5s preview)
         if (!preview5s) {
             when (config.outputMode) {
+                OutputMode.EXTRACT_SUBTITLES -> {
+                    args.add("-map")
+                    args.add("0:s:0")
+                    args.add("-c:s")
+                    args.add("srt")
+                    args.add(outputPath)
+                    return args
+                }
+
+                OutputMode.LOSSLESS_REMUX -> {
+                    args.add("-map")
+                    args.add("0:v:0")
+                    args.add("-c:v")
+                    args.add("copy")
+                    if (config.audioMode == AudioMode.MUTE) {
+                        args.add("-an")
+                    } else {
+                        args.add("-map")
+                        args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+                        if (audioCompatibleWithContainer(video.audioCodec, config.container)) {
+                            args.add("-c:a")
+                            args.add("copy")
+                        } else {
+                            val srcKbps = video.audioBitrateKbps.coerceIn(128, 256)
+                            args.add("-c:a")
+                            args.add(if (config.container == OutputContainer.WEBM) "libopus" else "aac")
+                            args.add("-b:a")
+                            args.add("${srcKbps}k")
+                        }
+                    }
+                    if (config.subtitleMode == SubtitleMode.COPY && config.container != OutputContainer.WEBM && video.subtitleTrackCount > 0) {
+                        args.add("-map")
+                        args.add("0:s?")
+                        args.add("-c:s")
+                        args.add(if (config.container == OutputContainer.MKV) "copy" else "mov_text")
+                    }
+                    if (config.stripMetadata) {
+                        args.add("-map_metadata")
+                        args.add("-1")
+                    }
+                    if (config.fastStart && (config.container == OutputContainer.MP4 || config.container == OutputContainer.MOV)) {
+                        args.add("-movflags")
+                        args.add("+faststart")
+                    }
+                    args.add(outputPath)
+                    return args
+                }
+
                 OutputMode.LOSSLESS_TRIM -> {
                     args.add("-map")
                     args.add("0:v:0")
@@ -731,6 +883,13 @@ object HandBrakeCommandBuilder {
         }
 
         val hasWatermark = !watermarkPngPath.isNullOrBlank() && passNumber != 1
+        val hasCustomAudio = !customAudioPath.isNullOrBlank() && passNumber != 1 && config.audioMode != AudioMode.MUTE
+        val hasBlurBgFit = config.blurBackgroundFit && config.aspectCrop != AspectCropPreset.NONE && passNumber != 1
+        val hasBlurBox = config.blurBox.enabled && passNumber != 1
+        val hasSrcAudio = video.audioTrackCount > 0 && config.audioMode != AudioMode.MUTE
+        val shouldMixAudio = hasCustomAudio && !config.customAudioReplace && hasSrcAudio
+        val shouldCutMiddleAudio = hasCutMiddle && hasSrcAudio && !(hasCustomAudio && config.customAudioReplace)
+
         var extraInputIdx = 1
         val watermarkIdx = if (hasWatermark) {
             args.add("-i")
@@ -749,21 +908,168 @@ object HandBrakeCommandBuilder {
         } else {
             -1
         }
+        val customAudioIdx = if (hasCustomAudio) {
+            args.add("-stream_loop")
+            args.add("-1")
+            args.add("-i")
+            args.add(customAudioPath!!)
+            extraInputIdx++
+        } else {
+            -1
+        }
 
-        val vfParts = buildVideoFilterChain(video, config, detectedCrop)
+        val effDurSec = if (preview5s) 5f else effectiveDurationSec(
+            video.durationMs, config.trimStartMs, config.trimEndMs, config.speedMultiplier, config.cutMiddle
+        )
+        val vfParts = buildVideoFilterChain(
+            video = video,
+            config = config,
+            detectedCrop = detectedCrop,
+            includeAspectCrop = !hasBlurBgFit,
+            vidstabTransformPath = if (preview5s) null else vidstabTransformPath,
+            effectiveDurationSec = effDurSec
+        )
 
-        if (hasWatermark && watermarkIdx >= 0) {
-            val nx = config.watermarkPosX.coerceIn(0.02f, 0.98f)
-            val ny = config.watermarkPosY.coerceIn(0.02f, 0.98f)
-            val posExpr = String.format(java.util.Locale.US, "(W-w)*%.3f:(H-h)*%.3f", nx, ny)
-            val preFilter = if (vfParts.isNotEmpty()) "${vfParts.joinToString(",")}," else ""
-            val filterComplex = "[0:v]${preFilter}format=rgba[base];" +
-                "[$watermarkIdx:v]format=rgba[wm];" +
-                "[base][wm]overlay=$posExpr:format=auto[vout]"
+        val afBaseParts = mutableListOf<String>()
+        if (config.audioDenoise) {
+            afBaseParts.add("highpass=f=80,lowpass=f=12000,afftdn=nf=-25")
+        }
+        afBaseParts.addAll(buildAtempoChain(config.speedMultiplier))
+        if (config.audioNormalize) {
+            afBaseParts.add("dynaudnorm=f=150:g=15")
+        }
+        if (config.fadeInOutSec > 0.1f) {
+            val d = config.fadeInOutSec.coerceIn(0.2f, 3.0f)
+            val safeTotal = effDurSec.coerceAtLeast(d * 2.2f)
+            val outSt = (safeTotal - d).coerceAtLeast(0.1f)
+            afBaseParts.add(String.format(java.util.Locale.US, "afade=t=in:st=0:d=%.2f", d))
+            afBaseParts.add(String.format(java.util.Locale.US, "afade=t=out:st=%.2f:d=%.2f", outSt, d))
+        }
+
+        val needsComplex = hasCutMiddle || hasBlurBgFit || hasBlurBox || hasWatermark || shouldMixAudio
+        var audioMappedByComplex = false
+
+        if (needsComplex) {
+            val chains = mutableListOf<String>()
+            var vPad = "[0:v:0]"
+
+            if (hasCutMiddle) {
+                val startSec = (config.trimStartMs.coerceAtLeast(100L) / 1000f)
+                val endSec = ((config.trimEndMs ?: totalMs) / 1000f)
+                val totalSecF = totalMs / 1000f
+                chains.add(
+                    String.format(
+                        java.util.Locale.US,
+                        "[0:v:0]trim=start=0:end=%.2f,setpts=PTS-STARTPTS[cv1];[0:v:0]trim=start=%.2f:end=%.2f,setpts=PTS-STARTPTS[cv2];[cv1][cv2]concat=n=2:v=1:a=0[cvout]",
+                        startSec, endSec, totalSecF
+                    )
+                )
+                vPad = "[cvout]"
+            }
+
+            if (vfParts.isNotEmpty()) {
+                chains.add("$vPad${vfParts.joinToString(",")}[vfilt]")
+                vPad = "[vfilt]"
+            }
+
+            if (hasBlurBgFit) {
+                val (fitW, fitH) = computeOutputDimsForFit(video, config)
+                chains.add(
+                    "${vPad}split=2[bg_in][fg_in];" +
+                        "[bg_in]scale=$fitW:$fitH:force_original_aspect_ratio=increase,crop=$fitW:$fitH,boxblur=20:5[bg_b];" +
+                        "[fg_in]scale=$fitW:$fitH:force_original_aspect_ratio=decrease[fg_s];" +
+                        "[bg_b][fg_s]overlay=(W-w)/2:(H-h)/2[vfit]"
+                )
+                vPad = "[vfit]"
+            }
+
+            if (hasBlurBox) {
+                val bb = config.blurBox
+                val sx = bb.x.coerceIn(0f, 0.90f)
+                val sy = bb.y.coerceIn(0f, 0.90f)
+                val sw = bb.w.coerceIn(0.08f, 1f - sx)
+                val sh = bb.h.coerceIn(0.08f, 1f - sy)
+                val radius = bb.strength.coerceIn(6, 40)
+                val bxExpr = String.format(java.util.Locale.US, "trunc(iw*%.3f)", sx)
+                val byExpr = String.format(java.util.Locale.US, "trunc(ih*%.3f)", sy)
+                val bwExpr = String.format(java.util.Locale.US, "max(8,trunc(iw*%.3f/2)*2)", sw)
+                val bhExpr = String.format(java.util.Locale.US, "max(8,trunc(ih*%.3f/2)*2)", sh)
+                val overlayExpr = if (bb.keyframeEnabled) {
+                    val ex = bb.endX.coerceIn(0f, 0.90f)
+                    val ey = bb.endY.coerceIn(0f, 0.90f)
+                    val durSafe = effDurSec.coerceAtLeast(1f)
+                    String.format(
+                        java.util.Locale.US,
+                        "x='W*(%.3f+(%.3f-%.3f)*min(1,t/%.2f))':y='H*(%.3f+(%.3f-%.3f)*min(1,t/%.2f))'",
+                        sx, ex, sx, durSafe, sy, ey, sy, durSafe
+                    )
+                } else {
+                    String.format(java.util.Locale.US, "x='W*%.3f':y='H*%.3f'", sx, sy)
+                }
+                chains.add(
+                    "${vPad}split=2[bb_base][bb_src];" +
+                        "[bb_src]crop=w='$bwExpr':h='$bhExpr':x='$bxExpr':y='$byExpr',boxblur=$radius:2[bb_blur];" +
+                        "[bb_base][bb_blur]overlay=$overlayExpr[vblur]"
+                )
+                vPad = "[vblur]"
+            }
+
+            if (hasWatermark && watermarkIdx >= 0) {
+                val nx = config.watermarkPosX.coerceIn(0.02f, 0.98f)
+                val ny = config.watermarkPosY.coerceIn(0.02f, 0.98f)
+                val posExpr = String.format(java.util.Locale.US, "(W-w)*%.3f:(H-h)*%.3f", nx, ny)
+                chains.add(
+                    "${vPad}format=rgba[base];" +
+                        "[$watermarkIdx:v]format=rgba[wm];" +
+                        "[base][wm]overlay=$posExpr:format=auto[vout]"
+                )
+                vPad = "[vout]"
+            }
+
+            var aPad = "[0:a:${config.audioTrackIndex.coerceAtLeast(0)}]"
+            if (shouldCutMiddleAudio) {
+                val startSec = (config.trimStartMs.coerceAtLeast(100L) / 1000f)
+                val endSec = ((config.trimEndMs ?: totalMs) / 1000f)
+                val totalSecF = totalMs / 1000f
+                chains.add(
+                    String.format(
+                        java.util.Locale.US,
+                        "${aPad}atrim=start=0:end=%.2f,asetpts=PTS-STARTPTS[ca1];${aPad}atrim=start=%.2f:end=%.2f,asetpts=PTS-STARTPTS[ca2];[ca1][ca2]concat=n=2:v=0:a=1[caout]",
+                        startSec, endSec, totalSecF
+                    )
+                )
+                aPad = "[caout]"
+                audioMappedByComplex = true
+            }
+
+            if (shouldMixAudio && customAudioIdx >= 0) {
+                val ov = config.originalAudioVolume.coerceIn(0f, 1.5f)
+                val mv = config.musicAudioVolume.coerceIn(0f, 1.5f)
+                val postChain = if (afBaseParts.isNotEmpty()) ",${afBaseParts.joinToString(",")}" else ""
+                chains.add(
+                    String.format(
+                        java.util.Locale.US,
+                        "${aPad}volume=%.2f[aorig];[$customAudioIdx:a:0]volume=%.2f[amusic];[aorig][amusic]amix=inputs=2:duration=first:dropout_transition=2$postChain[aout]",
+                        ov, mv
+                    )
+                )
+                aPad = "[aout]"
+                audioMappedByComplex = true
+            } else if (shouldCutMiddleAudio) {
+                if (afBaseParts.isNotEmpty()) {
+                    chains.add("$aPad${afBaseParts.joinToString(",")}[aout]")
+                    aPad = "[aout]"
+                }
+            }
+
             args.add("-filter_complex")
-            args.add(filterComplex)
+            args.add(chains.joinToString(";"))
             args.add("-map")
-            args.add("[vout]")
+            args.add(vPad)
+            if (audioMappedByComplex && passNumber != 1) {
+                args.add("-map")
+                args.add(aPad)
+            }
         } else {
             args.add("-map")
             args.add("0:v:0")
@@ -774,9 +1080,14 @@ object HandBrakeCommandBuilder {
         }
 
         val suppressAudioForPass1 = passNumber == 1
-        if (!suppressAudioForPass1 && config.audioMode != AudioMode.MUTE) {
+        val useReplacedAudio = hasCustomAudio && config.customAudioReplace && customAudioIdx >= 0
+        if (!suppressAudioForPass1 && config.audioMode != AudioMode.MUTE && !audioMappedByComplex) {
             args.add("-map")
-            args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+            if (useReplacedAudio) {
+                args.add("$customAudioIdx:a:0")
+            } else {
+                args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+            }
         }
 
         // Subtitles
@@ -944,12 +1255,11 @@ object HandBrakeCommandBuilder {
         if (suppressAudioForPass1 || config.audioMode == AudioMode.MUTE) {
             args.add("-an")
         } else {
-            val afParts = mutableListOf<String>()
-            afParts.addAll(buildAtempoChain(config.speedMultiplier))
-            if (config.audioNormalize) {
-                afParts.add("dynaudnorm=f=150:g=15")
+            val afParts = afBaseParts.toMutableList()
+            if (useReplacedAudio && abs(config.musicAudioVolume - 1f) > 0.04f) {
+                afParts.add(0, String.format(java.util.Locale.US, "volume=%.2f", config.musicAudioVolume.coerceIn(0f, 1.5f)))
             }
-            val needsReencode = afParts.isNotEmpty() || config.audioMono ||
+            val needsReencode = audioMappedByComplex || useReplacedAudio || afParts.isNotEmpty() || config.audioMono ||
                 config.audioSampleRate != AudioSampleRate.AUTO ||
                 config.audioCodec == AudioCodecChoice.OPUS || isWebm
 
@@ -968,10 +1278,13 @@ object HandBrakeCommandBuilder {
                     args.add("-ar")
                     args.add(hz.toString())
                 }
-                if (afParts.isNotEmpty()) {
+                if (!audioMappedByComplex && afParts.isNotEmpty()) {
                     args.add("-af")
                     args.add(afParts.joinToString(","))
                 }
+            }
+            if (hasCustomAudio) {
+                args.add("-shortest")
             }
         }
 
@@ -1045,7 +1358,20 @@ object HandBrakeCommandBuilder {
             !config.keepChapters ||
             config.stripMetadata ||
             config.watermarkText.isNotBlank() ||
-            !config.watermarkImageUriString.isNullOrBlank()
+            !config.watermarkImageUriString.isNullOrBlank() ||
+            config.cutMiddle ||
+            config.blurBackgroundFit ||
+            config.freeformCrop.isActive ||
+            config.blurBox.enabled ||
+            config.stabilizeVideo ||
+            config.flipVertical ||
+            config.vignette ||
+            config.fadeInOutSec > 0.05f ||
+            config.colorPreset != ColorFilterPreset.NONE ||
+            config.audioDenoise ||
+            !config.customAudioUriString.isNullOrBlank() ||
+            config.outputMode == OutputMode.LOSSLESS_REMUX ||
+            config.outputMode == OutputMode.EXTRACT_SUBTITLES
     }
 
     fun outputExtension(config: CompressionConfig): String = when (config.outputMode) {
@@ -1053,6 +1379,7 @@ object HandBrakeCommandBuilder {
         OutputMode.EXTRACT_AUDIO_M4A -> "m4a"
         OutputMode.EXPORT_GIF -> "gif"
         OutputMode.EXPORT_WEBP -> "webp"
+        OutputMode.EXTRACT_SUBTITLES -> "srt"
         else -> config.container.ext
     }
 
@@ -1061,6 +1388,7 @@ object HandBrakeCommandBuilder {
         OutputMode.EXTRACT_AUDIO_M4A -> "audio/mp4"
         OutputMode.EXPORT_GIF -> "image/gif"
         OutputMode.EXPORT_WEBP -> "image/webp"
+        OutputMode.EXTRACT_SUBTITLES -> "application/x-subrip"
         else -> config.container.mimeType
     }
 

@@ -20,6 +20,13 @@ import java.io.File
 
 class MediaStoreOutputManager(private val context: Context) {
 
+    enum class MediaTargetDir {
+        MOVIES,
+        MUSIC,
+        PICTURES,
+        DOWNLOADS
+    }
+
     suspend fun saveToGallery(
         tempFile: File,
         originalDisplayName: String,
@@ -38,26 +45,49 @@ class MediaStoreOutputManager(private val context: Context) {
         ext: String,
         mimeType: String,
         outputMode: OutputMode
-    ): Uri = withContext(Dispatchers.IO) {
-        val baseName = originalDisplayName.substringBeforeLast(".")
-            .replace(Regex("""[^\w\u0600-\u06FF\- ]"""), "_")
-            .take(48)
-            .ifBlank { "minab" }
-        val outName = "${baseName}_Minab_${System.currentTimeMillis() % 100000}.$ext"
+    ): Uri {
+        val targetDir = when (outputMode) {
+            OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> MediaTargetDir.MUSIC
+            OutputMode.EXPORT_GIF, OutputMode.EXPORT_WEBP -> MediaTargetDir.PICTURES
+            OutputMode.EXTRACT_SUBTITLES -> MediaTargetDir.DOWNLOADS
+            else -> MediaTargetDir.MOVIES
+        }
+        return saveCustomFile(
+            tempFile = tempFile,
+            displayNameBase = originalDisplayName,
+            ext = ext,
+            mimeType = mimeType,
+            targetDir = targetDir
+        )
+    }
 
-        val isAudio = outputMode == OutputMode.EXTRACT_AUDIO_MP3 || outputMode == OutputMode.EXTRACT_AUDIO_M4A
-        val isImage = outputMode == OutputMode.EXPORT_GIF || outputMode == OutputMode.EXPORT_WEBP
+    suspend fun saveCustomFile(
+        tempFile: File,
+        displayNameBase: String,
+        ext: String,
+        mimeType: String,
+        targetDir: MediaTargetDir,
+        suffix: String = ""
+    ): Uri = withContext(Dispatchers.IO) {
+        val baseName = displayNameBase.substringBeforeLast(".")
+            .replace(Regex("""[^\w\u0600-\u06FF\- ]"""), "_")
+            .take(42)
+            .ifBlank { "minab" }
+        val cleanSuffix = if (suffix.isNotBlank()) "_$suffix" else ""
+        val outName = "${baseName}_Minab${cleanSuffix}_${System.currentTimeMillis() % 100000}.$ext"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val baseDir = when {
-                isAudio -> Environment.DIRECTORY_MUSIC
-                isImage -> Environment.DIRECTORY_PICTURES
-                else -> Environment.DIRECTORY_MOVIES
+            val baseDir = when (targetDir) {
+                MediaTargetDir.MUSIC -> Environment.DIRECTORY_MUSIC
+                MediaTargetDir.PICTURES -> Environment.DIRECTORY_PICTURES
+                MediaTargetDir.DOWNLOADS -> Environment.DIRECTORY_DOWNLOADS
+                MediaTargetDir.MOVIES -> Environment.DIRECTORY_MOVIES
             }
-            val collection = when {
-                isAudio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-                isImage -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                else -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            val collection = when (targetDir) {
+                MediaTargetDir.MUSIC -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                MediaTargetDir.PICTURES -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                MediaTargetDir.DOWNLOADS -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                MediaTargetDir.MOVIES -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, outName)
@@ -84,10 +114,11 @@ class MediaStoreOutputManager(private val context: Context) {
                 throw t
             }
         } else {
-            val baseDir = when {
-                isAudio -> Environment.DIRECTORY_MUSIC
-                isImage -> Environment.DIRECTORY_PICTURES
-                else -> Environment.DIRECTORY_MOVIES
+            val baseDir = when (targetDir) {
+                MediaTargetDir.MUSIC -> Environment.DIRECTORY_MUSIC
+                MediaTargetDir.PICTURES -> Environment.DIRECTORY_PICTURES
+                MediaTargetDir.DOWNLOADS -> Environment.DIRECTORY_DOWNLOADS
+                MediaTargetDir.MOVIES -> Environment.DIRECTORY_MOVIES
             }
             @Suppress("DEPRECATION")
             val destFolder = File(
@@ -116,6 +147,20 @@ class MediaStoreOutputManager(private val context: Context) {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(sendIntent, null).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    fun createShareMultipleIntent(uris: List<Uri>, mimeType: String = "*/*"): Intent {
+        if (uris.size <= 1) {
+            return createShareIntent(uris.first(), mimeType)
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = mimeType
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return Intent.createChooser(sendIntent, null).apply {

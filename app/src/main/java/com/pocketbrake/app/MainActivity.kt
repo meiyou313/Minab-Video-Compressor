@@ -2,12 +2,16 @@ package com.pocketbrake.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.OpenableColumns
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,6 +45,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketbrake.app.data.BugLogLevel
+import com.pocketbrake.app.data.UpdateCheckResult
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.model.AppAppearance
@@ -54,10 +59,13 @@ import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.i18n.stringsFor
 import com.pocketbrake.app.ui.screens.AboutSettingsScreen
 import com.pocketbrake.app.ui.screens.AppearanceSettingsScreen
+import com.pocketbrake.app.ui.screens.AudioStudioScreen
 import com.pocketbrake.app.ui.screens.BugLogScreen
 import com.pocketbrake.app.ui.screens.DefaultQualitySettingsScreen
 import com.pocketbrake.app.ui.screens.HomeScreen
+import com.pocketbrake.app.ui.screens.ImageStudioScreen
 import com.pocketbrake.app.ui.screens.LanguageSettingsScreen
+import com.pocketbrake.app.ui.screens.MediaInfoScreen
 import com.pocketbrake.app.ui.screens.ProcessingScreen
 import com.pocketbrake.app.ui.screens.ResultScreen
 import com.pocketbrake.app.ui.screens.SettingsScreen
@@ -92,9 +100,15 @@ class MainActivity : ComponentActivity() {
             val comparisonFraction by viewModel.comparisonFraction.collectAsStateWithLifecycle()
             val bugLogs by viewModel.bugLogs.collectAsStateWithLifecycle()
             val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+            val bannerUpdate by viewModel.bannerUpdate.collectAsStateWithLifecycle()
+            val audioStudioTab by viewModel.audioStudioInitialTab.collectAsStateWithLifecycle()
+            val imageStudioTab by viewModel.imageStudioInitialTab.collectAsStateWithLifecycle()
+            val mediaInfoInitialUri by viewModel.mediaInfoInitialUri.collectAsStateWithLifecycle()
+            val studioInitialProTab by viewModel.studioInitialProTab.collectAsStateWithLifecycle()
 
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
             var pendingToolMode by remember { mutableStateOf(OutputMode.COMPRESS_VIDEO) }
+            var pendingProTab by remember { mutableStateOf<Int?>(null) }
 
             val bugErrorCount = remember(bugLogs) {
                 bugLogs.count { it.level == BugLogLevel.ERROR || it.level == BugLogLevel.CRASH }
@@ -132,9 +146,11 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.PickVisualMedia()
             ) { uri ->
                 val mode = pendingToolMode
+                val proTab = pendingProTab
                 pendingToolMode = OutputMode.COMPRESS_VIDEO
+                pendingProTab = null
                 if (uri != null) {
-                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode)
+                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode, openProTab = proTab)
                 }
             }
 
@@ -142,9 +158,11 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.OpenDocument()
             ) { uri ->
                 val mode = pendingToolMode
+                val proTab = pendingProTab
                 pendingToolMode = OutputMode.COMPRESS_VIDEO
+                pendingProTab = null
                 if (uri != null) {
-                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode)
+                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode, openProTab = proTab)
                 }
             }
 
@@ -152,9 +170,11 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
             ) { uris ->
                 val mode = pendingToolMode
+                val proTab = pendingProTab
                 pendingToolMode = OutputMode.COMPRESS_VIDEO
+                pendingProTab = null
                 if (uris.isNotEmpty()) {
-                    viewModel.loadPickedVideos(uris, initialMode = mode)
+                    viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab)
                 }
             }
 
@@ -162,9 +182,29 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.OpenMultipleDocuments()
             ) { uris ->
                 val mode = pendingToolMode
+                val proTab = pendingProTab
                 pendingToolMode = OutputMode.COMPRESS_VIDEO
+                pendingProTab = null
                 if (uris.isNotEmpty()) {
-                    viewModel.loadPickedVideos(uris, initialMode = mode)
+                    viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab)
+                }
+            }
+
+            val customAudioPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    val name = runCatching {
+                        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                    }.getOrNull().orEmpty().ifBlank { "audio_track" }
+                    viewModel.updateConfig(
+                        config.copy(
+                            customAudioUriString = uri.toString(),
+                            customAudioName = name
+                        )
+                    )
                 }
             }
 
@@ -217,7 +257,11 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = route != AppRoute.HOME && route != AppRoute.PROCESSING) {
                 when (route) {
-                    AppRoute.STUDIO, AppRoute.SETTINGS -> viewModel.navigateTo(AppRoute.HOME)
+                    AppRoute.STUDIO,
+                    AppRoute.SETTINGS,
+                    AppRoute.AUDIO_STUDIO,
+                    AppRoute.IMAGE_STUDIO,
+                    AppRoute.MEDIA_INFO -> viewModel.navigateTo(AppRoute.HOME)
                     AppRoute.SETTINGS_APPEARANCE,
                     AppRoute.SETTINGS_LANGUAGE,
                     AppRoute.SETTINGS_DEFAULT_QUALITY,
@@ -282,8 +326,9 @@ class MainActivity : ComponentActivity() {
                                             pendingToolMode = OutputMode.COMPRESS_VIDEO
                                             multiFilesPicker.launch(arrayOf("video/*"))
                                         },
-                                        onLaunchToolFromGallery = { toolMode ->
+                                        onLaunchToolFromGallery = { toolMode, proTab ->
                                             pendingToolMode = toolMode
+                                            pendingProTab = proTab
                                             if (toolMode == OutputMode.MERGE_VIDEOS) {
                                                 multiGalleryPicker.launch(
                                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -294,8 +339,9 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         },
-                                        onLaunchToolFromFiles = { toolMode ->
+                                        onLaunchToolFromFiles = { toolMode, proTab ->
                                             pendingToolMode = toolMode
+                                            pendingProTab = proTab
                                             if (toolMode == OutputMode.MERGE_VIDEOS) {
                                                 multiFilesPicker.launch(arrayOf("video/*"))
                                             } else {
@@ -307,7 +353,15 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onOpenRecord = { rec ->
                                             viewModel.openResult(rec)
-                                        }
+                                        },
+                                        availableUpdate = bannerUpdate,
+                                        onDownloadUpdate = { upd ->
+                                            triggerUpdateDownload(upd, stringsFor(prefs.language).v3.downloadingUpdateToast)
+                                        },
+                                        onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
+                                        onOpenAudioStudio = { tab -> viewModel.openAudioStudio(tab) },
+                                        onOpenImageStudio = { tab -> viewModel.openImageStudio(tab) },
+                                        onOpenMediaInfo = { viewModel.openMediaInfo(null) }
                                     )
                                 }
 
@@ -337,6 +391,14 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onRun5sTest = { viewModel.run5sPreview() },
                                         onDismiss5sTest = { viewModel.dismiss5sPreview() },
+                                        initialOpenProTab = studioInitialProTab,
+                                        onConsumeInitialProTab = { viewModel.consumeStudioInitialProTab() },
+                                        onPickCustomAudio = { customAudioPicker.launch(arrayOf("audio/*")) },
+                                        onMoveBatchVideo = { from, to -> viewModel.moveSelectedVideo(from, to) },
+                                        onInspectMediaInfo = {
+                                            val uri = selectedVideos.getOrNull(activeVideoIndex)?.uri
+                                            viewModel.openMediaInfo(uri)
+                                        },
                                         onStartCompression = {
                                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                                 ContextCompat.checkSelfPermission(
@@ -457,6 +519,27 @@ class MainActivity : ComponentActivity() {
                                         onClearLogs = { viewModel.clearBugLogs() }
                                     )
                                 }
+
+                                AppRoute.AUDIO_STUDIO -> {
+                                    AudioStudioScreen(
+                                        initialTab = audioStudioTab,
+                                        onBack = { viewModel.navigateTo(AppRoute.HOME) }
+                                    )
+                                }
+
+                                AppRoute.IMAGE_STUDIO -> {
+                                    ImageStudioScreen(
+                                        initialTab = imageStudioTab,
+                                        onBack = { viewModel.navigateTo(AppRoute.HOME) }
+                                    )
+                                }
+
+                                AppRoute.MEDIA_INFO -> {
+                                    MediaInfoScreen(
+                                        initialUri = mediaInfoInitialUri,
+                                        onBack = { viewModel.navigateTo(AppRoute.HOME) }
+                                    )
+                                }
                             }
                         }
 
@@ -479,6 +562,28 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingShareIntent(intent)
+    }
+
+    private fun triggerUpdateDownload(update: UpdateCheckResult.UpdateAvailable, toastMsg: String) {
+        val url = update.downloadUrl.ifBlank { update.releaseUrl }
+        if (url.endsWith(".apk", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val fileName = update.assetFileName.ifBlank { "MinabVideoCompressor-v${update.latestVersion}.apk" }
+            val enqueued = runCatching {
+                val req = DownloadManager.Request(Uri.parse(url))
+                    .setTitle(fileName)
+                    .setDescription("Minab Video Compressor v${update.latestVersion}")
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                    .setMimeType("application/vnd.android.package-archive")
+                val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                dm.enqueue(req)
+                Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
+            }.isSuccess
+            if (enqueued) return
+        }
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
     }
 
     private fun handleIncomingShareIntent(intent: Intent?) {

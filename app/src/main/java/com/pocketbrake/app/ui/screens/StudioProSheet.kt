@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,9 +80,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -106,6 +110,8 @@ import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.AudioSampleRate
+import com.pocketbrake.app.model.BlurBoxConfig
+import com.pocketbrake.app.model.ColorFilterPreset
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
@@ -115,6 +121,7 @@ import com.pocketbrake.app.model.EncoderProfile
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.EncoderTune
 import com.pocketbrake.app.model.FramerateMode
+import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.SavedUserPreset
@@ -163,17 +170,21 @@ fun StudioProSheetContent(
     onPickSrtFile: () -> Unit,
     onPickWatermarkImage: () -> Unit,
     onRun5sTest: () -> Unit,
-    onCompressNow: () -> Unit
+    onCompressNow: () -> Unit,
+    initialTab: Int = 0,
+    onPickCustomAudio: () -> Unit = {}
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
-    var activeTab by remember { mutableIntStateOf(0) }
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showEngineCommand by remember { mutableStateOf(false) }
     var previewSpeedPlayer by remember { mutableStateOf(false) }
     var audioSheetWarn by remember(primaryVideo.uri) { mutableStateOf<String?>(null) }
     var sampleRateWarn by remember(primaryVideo.uri) { mutableStateOf<String?>(null) }
+    var editFreeformCrop by remember { mutableStateOf(config.freeformCrop.isActive) }
+    var blurDragEndMode by remember { mutableStateOf(false) }
 
     val hasChanges = config != initialSnapshot
     val isHw = config.engine == CompressionEngine.HARDWARE_MEDIACODEC &&
@@ -263,12 +274,23 @@ fun StudioProSheetContent(
                 config.sharpen,
                 config.brightness,
                 config.contrast,
-                config.saturation
+                config.saturation,
+                config.colorPreset
             ) {
-                val sat = if (config.grayscale) 0f else config.saturation * (if (config.hdrToSdr) 1.12f else 1f)
+                val presetSat = when (config.colorPreset) {
+                    ColorFilterPreset.VINTAGE -> 0.85f
+                    ColorFilterPreset.CINEMA -> 0.88f
+                    else -> 1f
+                }
+                val presetContrast = when (config.colorPreset) {
+                    ColorFilterPreset.VINTAGE -> 0.95f
+                    ColorFilterPreset.CINEMA -> 1.10f
+                    else -> 1f
+                }
+                val sat = if (config.grayscale) 0f else config.saturation * presetSat * (if (config.hdrToSdr) 1.12f else 1f)
                 val m = ColorMatrix().apply { setToSaturation(sat) }
-                val c = config.contrast * (if (config.hdrToSdr) 1.08f else if (config.sharpen) 1.07f else 1f)
-                val b = config.brightness * 255f
+                val c = config.contrast * presetContrast * (if (config.hdrToSdr) 1.08f else if (config.sharpen) 1.07f else 1f)
+                val b = config.brightness * 255f + (if (config.colorPreset == ColorFilterPreset.CINEMA) -5f else 0f)
                 val t = (1f - c) * 127.5f + b
                 if (abs(c - 1f) > 0.005f || abs(b) > 0.5f) {
                     m.timesAssign(
@@ -282,14 +304,35 @@ fun StudioProSheetContent(
                         )
                     )
                 }
+                when (config.colorPreset) {
+                    ColorFilterPreset.WARM -> m.timesAssign(
+                        ColorMatrix(floatArrayOf(1.08f, 0f, 0f, 0f, 6f, 0f, 1.01f, 0f, 0f, 2f, 0f, 0f, 0.90f, 0f, -6f, 0f, 0f, 0f, 1f, 0f))
+                    )
+                    ColorFilterPreset.COOL -> m.timesAssign(
+                        ColorMatrix(floatArrayOf(0.92f, 0f, 0f, 0f, -5f, 0f, 1.01f, 0f, 0f, 2f, 0f, 0f, 1.10f, 0f, 7f, 0f, 0f, 0f, 1f, 0f))
+                    )
+                    ColorFilterPreset.VINTAGE -> m.timesAssign(
+                        ColorMatrix(floatArrayOf(1.05f, 0.14f, 0.04f, 0f, 8f, 0.06f, 0.96f, 0.05f, 0f, 4f, 0.04f, 0.08f, 0.78f, 0f, -4f, 0f, 0f, 0f, 1f, 0f))
+                    )
+                    ColorFilterPreset.CINEMA -> m.timesAssign(
+                        ColorMatrix(floatArrayOf(1.04f, 0f, 0f, 0f, 3f, 0f, 1.0f, 0f, 0f, 0f, 0f, 0f, 1.06f, 0f, 4f, 0f, 0f, 0f, 1f, 0f))
+                    )
+                    ColorFilterPreset.NONE -> Unit
+                }
                 m
             }
             val hasWatermark = config.watermarkText.isNotBlank() || !config.watermarkImageUriString.isNullOrBlank()
             val srcAspect = (primaryVideo.width.toFloat() / primaryVideo.height.coerceAtLeast(1)).coerceIn(0.42f, 2.2f)
             val activeTags = buildList {
-                if (config.aspectCrop != AspectCropPreset.NONE) add(config.aspectCrop.label)
+                if (config.freeformCrop.isActive) add("Crop")
+                else if (config.aspectCrop != AspectCropPreset.NONE) add(if (config.blurBackgroundFit) "${config.aspectCrop.label} Blur" else config.aspectCrop.label)
                 if (config.rotation != VideoRotation.R0) add("${config.rotation.degrees}°")
-                if (config.flipHorizontal) add("Flip")
+                if (config.flipHorizontal) add("FlipH")
+                if (config.flipVertical) add("FlipV")
+                if (config.stabilizeVideo) add("Stab")
+                if (config.blurBox.enabled) add("Blur")
+                if (config.vignette) add("Vig")
+                if (config.colorPreset != ColorFilterPreset.NONE) add(config.colorPreset.label)
                 if (config.denoise != DenoiseLevel.OFF) add(config.denoise.name)
                 if (config.sharpen) add("Sharpen")
                 if (config.grayscale) add("B&W")
@@ -340,7 +383,30 @@ fun StudioProSheetContent(
                         modifier = stageModifier
                             .clipToBounds()
                             .let { mod ->
-                                if (hasWatermark) {
+                                if (config.blurBox.enabled) {
+                                    mod.pointerInput(config.blurBox, blurDragEndMode) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            val bb = config.blurBox
+                                            val maxX = (1f - bb.w).coerceAtLeast(0.05f)
+                                            val maxY = (1f - bb.h).coerceAtLeast(0.05f)
+                                            val nextBb = if (blurDragEndMode && bb.keyframeEnabled) {
+                                                bb.copy(
+                                                    endX = (bb.endX + dragAmount.x / w).coerceIn(0f, maxX),
+                                                    endY = (bb.endY + dragAmount.y / h).coerceIn(0f, maxY)
+                                                )
+                                            } else {
+                                                bb.copy(
+                                                    x = (bb.x + dragAmount.x / w).coerceIn(0f, maxX),
+                                                    y = (bb.y + dragAmount.y / h).coerceIn(0f, maxY)
+                                                )
+                                            }
+                                            onUpdateConfig(config.copy(blurBox = nextBb))
+                                        }
+                                    }
+                                } else if (hasWatermark) {
                                     mod.pointerInput(config.watermarkPosX, config.watermarkPosY) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
@@ -369,15 +435,28 @@ fun StudioProSheetContent(
                                 .graphicsLayer {
                                     rotationZ = config.rotation.degrees.toFloat()
                                     scaleX = if (config.flipHorizontal) -1f else 1f
+                                    scaleY = if (config.flipVertical) -1f else 1f
                                 }
                         )
 
-                        if (config.aspectCrop != AspectCropPreset.NONE) {
+                        if (config.vignette) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))
+                                        )
+                                    )
+                            )
+                        }
+
+                        if (config.aspectCrop != AspectCropPreset.NONE && !config.freeformCrop.isActive) {
                             val targetRatio = config.aspectCrop.ratio ?: srcAspect
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.56f))
+                                    .background(Color.Black.copy(alpha = if (config.blurBackgroundFit) 0.44f else 0.56f))
                             )
                             val cropBoxModifier = if (targetRatio >= srcAspect) {
                                 Modifier.fillMaxWidth().aspectRatio(targetRatio)
@@ -387,29 +466,99 @@ fun StudioProSheetContent(
                             Box(
                                 modifier = cropBoxModifier
                                     .clip(RoundedCornerShape(3.dp))
-                                    .border(2.dp, colors.accent, RoundedCornerShape(3.dp))
+                                    .border(2.dp, if (config.blurBackgroundFit) colors.success else colors.accent, RoundedCornerShape(3.dp))
                             ) {
                                 Image(
                                     bitmap = primaryVideo.thumbnail.asImageBitmap(),
                                     contentDescription = null,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = if (config.blurBackgroundFit) ContentScale.Fit else ContentScale.Crop,
                                     colorFilter = ColorFilter.colorMatrix(combinedColorMatrix),
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .background(if (config.blurBackgroundFit) Color(0x5522262C) else Color.Transparent)
                                         .graphicsLayer {
                                             rotationZ = config.rotation.degrees.toFloat()
                                             scaleX = if (config.flipHorizontal) -1f else 1f
+                                            scaleY = if (config.flipVertical) -1f else 1f
                                         }
                                 )
                                 Text(
-                                    text = ltrIsolate(config.aspectCrop.label),
+                                    text = ltrIsolate(if (config.blurBackgroundFit) "${config.aspectCrop.label} Blur" else config.aspectCrop.label),
                                     style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                                     color = Color.White,
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(3.dp)
-                                        .background(colors.accent.copy(alpha = 0.88f), RoundedCornerShape(3.dp))
+                                        .background((if (config.blurBackgroundFit) colors.success else colors.accent).copy(alpha = 0.88f), RoundedCornerShape(3.dp))
                                         .padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+
+                        // #11 Interactive Freeform Manual Crop frame + corner handles
+                        if (editFreeformCrop || config.freeformCrop.isActive) {
+                            val fc = config.freeformCrop
+                            val fLeft = (boxW * fc.left).roundToInt()
+                            val fTop = (boxH * fc.top).roundToInt()
+                            val fW = (boxW * fc.widthFraction).roundToInt().coerceAtLeast(24)
+                            val fH = (boxH * fc.heightFraction).roundToInt().coerceAtLeast(24)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .offset { IntOffset(fLeft, fTop) }
+                                    .size(
+                                        width = with(androidx.compose.ui.platform.LocalDensity.current) { fW.toDp() },
+                                        height = with(androidx.compose.ui.platform.LocalDensity.current) { fH.toDp() }
+                                    )
+                                    .border(2.dp, colors.success, RoundedCornerShape(2.dp))
+                            )
+                        }
+
+                        // #5 Interactive Blur Area / Privacy Box preview (+ Start -> End Keyframe trajectory)
+                        if (config.blurBox.enabled) {
+                            val bb = config.blurBox
+                            val density = androidx.compose.ui.platform.LocalDensity.current
+                            if (bb.keyframeEnabled) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawLine(
+                                        color = Color(0xFF22C55E),
+                                        start = Offset((bb.x + bb.w / 2f) * size.width, (bb.y + bb.h / 2f) * size.height),
+                                        end = Offset((bb.endX + bb.w / 2f) * size.width, (bb.endY + bb.h / 2f) * size.height),
+                                        strokeWidth = 2.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .offset { IntOffset((boxW * bb.endX).roundToInt(), (boxH * bb.endY).roundToInt()) }
+                                        .size(
+                                            width = with(density) { (boxW * bb.w).toDp() },
+                                            height = with(density) { (boxH * bb.h).toDp() }
+                                        )
+                                        .background(Color(0x4422C55E), RoundedCornerShape(4.dp))
+                                        .border(1.5.dp, Color(0xFF22C55E), RoundedCornerShape(4.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("END", style = MinabMono.bodySmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold), color = Color.White)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .offset { IntOffset((boxW * bb.x).roundToInt(), (boxH * bb.y).roundToInt()) }
+                                    .size(
+                                        width = with(density) { (boxW * bb.w).toDp() },
+                                        height = with(density) { (boxH * bb.h).toDp() }
+                                    )
+                                    .background(Color.White.copy(alpha = 0.28f), RoundedCornerShape(4.dp))
+                                    .border(1.5.dp, colors.accent, RoundedCornerShape(4.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (bb.keyframeEnabled) "START" else "BLUR",
+                                    style = MinabMono.bodySmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                                    color = Color.White
                                 )
                             }
                         }
@@ -894,6 +1043,109 @@ fun StudioProSheetContent(
                                 TactileChip(ltrIsolate(aspect.label), config.aspectCrop == aspect, { onUpdateConfig(config.copy(aspectCrop = aspect)) }, Modifier.weight(1f))
                             }
                         }
+                        if (config.aspectCrop != AspectCropPreset.NONE) {
+                            EditorialSegmentedControl(
+                                options = listOf(
+                                    SegmentOption(false, strings.v3.aspectModeCrop),
+                                    SegmentOption(true, strings.v3.aspectModeBlurFill)
+                                ),
+                                selected = config.blurBackgroundFit,
+                                onSelect = { onUpdateConfig(config.copy(blurBackgroundFit = it)) },
+                                useAccentFill = true,
+                                height = 34.dp,
+                                compact = true
+                            )
+                        }
+                    }
+
+                    // #11 Freeform Manual Crop Sliders
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = colors.surfaceSubtle.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(strings.v3.freeformCropLabel, style = MaterialTheme.typography.labelMedium, color = colors.ink)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (config.freeformCrop.isActive) {
+                                        TextButton(onClick = { onUpdateConfig(config.copy(freeformCrop = FreeformCropRect())) }) {
+                                            Text("Reset", style = MaterialTheme.typography.labelSmall, color = colors.danger)
+                                        }
+                                    }
+                                    Switch(
+                                        checked = editFreeformCrop || config.freeformCrop.isActive,
+                                        onCheckedChange = { on ->
+                                            editFreeformCrop = on
+                                            if (!on) onUpdateConfig(config.copy(freeformCrop = FreeformCropRect()))
+                                        }
+                                    )
+                                }
+                            }
+                            if (editFreeformCrop || config.freeformCrop.isActive) {
+                                val fc = config.freeformCrop
+                                CompactFilterSlider("Left", "${(fc.left * 100).roundToInt()}%", fc.left, 0f..(fc.right - 0.15f).coerceAtLeast(0.05f)) {
+                                    onUpdateConfig(config.copy(freeformCrop = fc.copy(left = it)))
+                                }
+                                CompactFilterSlider("Right", "${(fc.right * 100).roundToInt()}%", fc.right, (fc.left + 0.15f).coerceAtMost(0.95f)..1f) {
+                                    onUpdateConfig(config.copy(freeformCrop = fc.copy(right = it)))
+                                }
+                                CompactFilterSlider("Top", "${(fc.top * 100).roundToInt()}%", fc.top, 0f..(fc.bottom - 0.15f).coerceAtLeast(0.05f)) {
+                                    onUpdateConfig(config.copy(freeformCrop = fc.copy(top = it)))
+                                }
+                                CompactFilterSlider("Bottom", "${(fc.bottom * 100).roundToInt()}%", fc.bottom, (fc.top + 0.15f).coerceAtMost(0.95f)..1f) {
+                                    onUpdateConfig(config.copy(freeformCrop = fc.copy(bottom = it)))
+                                }
+                            }
+                        }
+                    }
+
+                    // #5 Blur Area / Privacy Box
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = colors.surfaceSubtle.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SheetSwitchRow(strings.v3.blurAreaLabel, config.blurBox.enabled) { on ->
+                                onUpdateConfig(config.copy(blurBox = config.blurBox.copy(enabled = on)))
+                            }
+                            if (config.blurBox.enabled) {
+                                val bb = config.blurBox
+                                CompactFilterSlider("Width", "${(bb.w * 100).roundToInt()}%", bb.w, 0.10f..0.75f) {
+                                    onUpdateConfig(config.copy(blurBox = bb.copy(w = it, x = bb.x.coerceAtMost(1f - it), endX = bb.endX.coerceAtMost(1f - it))))
+                                }
+                                CompactFilterSlider("Height", "${(bb.h * 100).roundToInt()}%", bb.h, 0.10f..0.75f) {
+                                    onUpdateConfig(config.copy(blurBox = bb.copy(h = it, y = bb.y.coerceAtMost(1f - it), endY = bb.endY.coerceAtMost(1f - it))))
+                                }
+                                CompactFilterSlider(strings.v3.blurStrengthLabel, "${bb.strength}", bb.strength.toFloat(), 6f..36f) {
+                                    onUpdateConfig(config.copy(blurBox = bb.copy(strength = it.roundToInt())))
+                                }
+                                SheetSwitchRow(strings.v3.blurKeyframeToggle, bb.keyframeEnabled) { kf ->
+                                    blurDragEndMode = false
+                                    onUpdateConfig(config.copy(blurBox = bb.copy(keyframeEnabled = kf)))
+                                }
+                                if (bb.keyframeEnabled) {
+                                    EditorialSegmentedControl(
+                                        options = listOf(
+                                            SegmentOption(false, strings.v3.blurStartLabel),
+                                            SegmentOption(true, strings.v3.blurEndLabel)
+                                        ),
+                                        selected = blurDragEndMode,
+                                        onSelect = { blurDragEndMode = it },
+                                        useAccentFill = true,
+                                        height = 32.dp,
+                                        compact = true
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     SheetSwitchRow(strings.autoCropLabel, config.autoCrop) { onUpdateConfig(config.copy(autoCrop = it)) }
@@ -908,6 +1160,18 @@ fun StudioProSheetContent(
                     }
 
                     SheetSwitchRow(strings.flipLabel, config.flipHorizontal) { onUpdateConfig(config.copy(flipHorizontal = it)) }
+                    SheetSwitchRow(strings.v3.flipVerticalLabel, config.flipVertical) { onUpdateConfig(config.copy(flipVertical = it)) }
+                    SheetSwitchRow(strings.v3.stabilizeVideoLabel, config.stabilizeVideo) { onUpdateConfig(config.copy(stabilizeVideo = it)) }
+                    SheetSwitchRow(strings.v3.vignetteLabel, config.vignette) { onUpdateConfig(config.copy(vignette = it)) }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(strings.v3.fadeInOutLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(0f to "Off", 0.5f to "0.5s", 1.0f to "1.0s", 2.0f to "2.0s").forEach { (sec, lbl) ->
+                                TactileChip(ltrIsolate(lbl), abs(config.fadeInOutSec - sec) < 0.05f, { onUpdateConfig(config.copy(fadeInOutSec = sec)) }, Modifier.weight(1f))
+                            }
+                        }
+                    }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.denoiseLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
@@ -923,7 +1187,7 @@ fun StudioProSheetContent(
                     SheetSwitchRow(strings.grayscaleLabel, config.grayscale) { onUpdateConfig(config.copy(grayscale = it)) }
                     SheetSwitchRow(strings.hdrToSdrLabel, config.hdrToSdr) { onUpdateConfig(config.copy(hdrToSdr = it)) }
 
-                    // Item #10: Compact Color & Tone Controls (live result shown in pinned preview above)
+                    // Item #10: Compact Color & Tone Controls + Presets (live result shown in pinned preview above)
                     Surface(
                         shape = RoundedCornerShape(MinabRadius.Control),
                         color = colors.surfaceSubtle.copy(alpha = 0.55f),
@@ -934,6 +1198,18 @@ fun StudioProSheetContent(
                             modifier = Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Text(strings.v3.colorPresetLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ColorFilterPreset.entries.forEach { cp ->
+                                    TactileChip(
+                                        text = cp.label,
+                                        selected = config.colorPreset == cp,
+                                        onClick = { onUpdateConfig(config.copy(colorPreset = cp)) },
+                                        modifier = Modifier.weight(1f),
+                                        height = 28.dp
+                                    )
+                                }
+                            }
                             Text(strings.colorPreviewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                             CompactFilterSlider(strings.brightnessLabel, String.format(Locale.US, "%+.2f", config.brightness), config.brightness, -0.35f..0.35f) {
                                 onUpdateConfig(config.copy(brightness = it))
@@ -1135,6 +1411,55 @@ fun StudioProSheetContent(
 
                     SheetSwitchRow(strings.audioMonoLabel, config.audioMono) { onUpdateConfig(config.copy(audioMono = it)) }
                     SheetSwitchRow(strings.audioNormalizeLabel, config.audioNormalize) { onUpdateConfig(config.copy(audioNormalize = it)) }
+                    SheetSwitchRow(strings.v3.audioDenoiseLabel, config.audioDenoise) { onUpdateConfig(config.copy(audioDenoise = it)) }
+
+                    // #6 Replace or Mix Background Music
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = colors.surfaceSubtle.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(strings.v3.bgMusicLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TactileChip(
+                                    text = if (config.customAudioUriString.isNullOrBlank()) strings.v3.pickMusicBtn else config.customAudioName.ifBlank { "Audio Selected" },
+                                    selected = !config.customAudioUriString.isNullOrBlank(),
+                                    onClick = onPickCustomAudio,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!config.customAudioUriString.isNullOrBlank()) {
+                                    TactileChip(
+                                        text = strings.watermarkClear,
+                                        selected = false,
+                                        onClick = { onUpdateConfig(config.copy(customAudioUriString = null, customAudioName = "")) }
+                                    )
+                                }
+                            }
+                            if (!config.customAudioUriString.isNullOrBlank()) {
+                                EditorialSegmentedControl(
+                                    options = listOf(
+                                        SegmentOption(true, strings.v3.musicModeReplace),
+                                        SegmentOption(false, strings.v3.musicModeMix)
+                                    ),
+                                    selected = config.customAudioReplace,
+                                    onSelect = { onUpdateConfig(config.copy(customAudioReplace = it)) },
+                                    useAccentFill = true,
+                                    height = 32.dp,
+                                    compact = true
+                                )
+                                if (!config.customAudioReplace) {
+                                    CompactFilterSlider(strings.v3.origVolLabel, "${(config.originalAudioVolume * 100).roundToInt()}%", config.originalAudioVolume, 0f..1.5f) {
+                                        onUpdateConfig(config.copy(originalAudioVolume = it))
+                                    }
+                                }
+                                CompactFilterSlider(strings.v3.musicVolLabel, "${(config.musicAudioVolume * 100).roundToInt()}%", config.musicAudioVolume, 0.1f..1.5f) {
+                                    onUpdateConfig(config.copy(musicAudioVolume = it))
+                                }
+                            }
+                        }
+                    }
 
                     HorizontalDivider(color = colors.border)
 
@@ -1144,6 +1469,18 @@ fun StudioProSheetContent(
                             TactileChip(strings.subtitleKeep, config.subtitleMode == SubtitleMode.COPY, { onUpdateConfig(config.copy(subtitleMode = SubtitleMode.COPY)) }, Modifier.weight(1f))
                             TactileChip(strings.subtitleNone, config.subtitleMode == SubtitleMode.NONE, { onUpdateConfig(config.copy(subtitleMode = SubtitleMode.NONE)) }, Modifier.weight(1f))
                             TactileChip(strings.subtitlePickSrt, config.subtitleMode == SubtitleMode.BURN_SRT, onPickSrtFile, Modifier.weight(1f))
+                        }
+                        if (primaryVideo.subtitleTrackCount > 0) {
+                            EditorialSecondaryButton(
+                                text = "${strings.v3.extractSubtitlesBtn} (${primaryVideo.subtitleTrackCount})",
+                                onClick = {
+                                    onUpdateConfig(config.copy(outputMode = OutputMode.EXTRACT_SUBTITLES))
+                                    previewSpeedPlayer = false
+                                    onCompressNow()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 38.dp
+                            )
                         }
                     }
 

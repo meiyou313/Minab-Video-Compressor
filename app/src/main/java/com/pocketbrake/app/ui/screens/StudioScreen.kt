@@ -49,6 +49,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
@@ -87,6 +89,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import kotlin.math.abs
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,6 +122,7 @@ import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ResolutionChoice
@@ -178,7 +182,12 @@ fun StudioScreen(
     onPickWatermarkImage: () -> Unit,
     onRun5sTest: () -> Unit,
     onDismiss5sTest: () -> Unit,
-    onStartCompression: () -> Unit
+    onStartCompression: () -> Unit,
+    initialOpenProTab: Int? = null,
+    onConsumeInitialProTab: () -> Unit = {},
+    onPickCustomAudio: () -> Unit = {},
+    onMoveBatchVideo: (Int, Int) -> Unit = { _, _ -> },
+    onInspectMediaInfo: () -> Unit = {}
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -187,6 +196,7 @@ fun StudioScreen(
 
     var showTrim by remember { mutableStateOf(false) }
     var showProSheet by remember { mutableStateOf(false) }
+    var proSheetInitialTab by remember { mutableStateOf(0) }
     var showPresetsMenu by remember { mutableStateOf(false) }
     var speedToggleExpanded by remember(primaryVideo?.uri) { mutableStateOf(abs(config.speedMultiplier - 1f) >= 0.02f) }
     var audioWarnMsg by remember(primaryVideo?.uri) { mutableStateOf<String?>(null) }
@@ -194,6 +204,15 @@ fun StudioScreen(
     var isInlinePlaying by remember(primaryVideo?.uri) { mutableStateOf(false) }
     var pendingUpscaleResolution by remember { mutableStateOf<TargetResolution?>(null) }
     var showQuickSavePresetDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialOpenProTab, primaryVideo?.uri) {
+        if (initialOpenProTab != null && primaryVideo != null) {
+            proSheetInitialTab = initialOpenProTab
+            sheetEntrySnapshot = config
+            showProSheet = true
+            onConsumeInitialProTab()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -266,6 +285,24 @@ fun StudioScreen(
                                 color = if (isMerge) Color.White else colors.inkSecondary
                             )
                         }
+                    }
+                }
+
+                // Item #24: Quick MediaInfo Inspector icon
+                if (primaryVideo != null) {
+                    IconButton(
+                        onClick = {
+                            isInlinePlaying = false
+                            onInspectMediaInfo()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = strings.v3.mediaInfoTitle,
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
 
@@ -658,15 +695,173 @@ fun StudioScreen(
                             enter = fadeIn(tween(MinabMotion.MEDIUM)) + expandVertically(),
                             exit = fadeOut(tween(MinabMotion.FAST)) + shrinkVertically()
                         ) {
-                            FilmstripTrimTimeline(
-                                frames = primaryVideo.filmstripFrames,
-                                totalMs = primaryVideo.durationMs,
-                                trimStartMs = config.trimStartMs,
-                                trimEndMs = config.trimEndMs,
-                                onTrimChanged = { start, end ->
-                                    onUpdateConfig(config.copy(trimStartMs = start, trimEndMs = end))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (config.outputMode == OutputMode.COMPRESS_VIDEO) {
+                                    EditorialSegmentedControl(
+                                        options = listOf(
+                                            SegmentOption(false, strings.v3.trimKeepSelection, null, colors.accent),
+                                            SegmentOption(true, strings.v3.trimCutMiddle, null, colors.danger)
+                                        ),
+                                        selected = config.cutMiddle,
+                                        onSelect = { onUpdateConfig(config.copy(cutMiddle = it)) },
+                                        height = 34.dp,
+                                        compact = true
+                                    )
                                 }
-                            )
+                                FilmstripTrimTimeline(
+                                    frames = primaryVideo.filmstripFrames,
+                                    totalMs = primaryVideo.durationMs,
+                                    trimStartMs = config.trimStartMs,
+                                    trimEndMs = config.trimEndMs,
+                                    onTrimChanged = { start, end ->
+                                        onUpdateConfig(config.copy(trimStartMs = start, trimEndMs = end))
+                                    }
+                                )
+                            }
+                        }
+
+                        // #1 Lossless Format Converter (Remux) Card
+                        if (config.outputMode == OutputMode.LOSSLESS_REMUX) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Card),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.success.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = strings.v3.toolRemuxTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.ink
+                                    )
+                                    Text(
+                                        text = strings.v3.remuxNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.success
+                                    )
+                                    val remuxContainers = listOf(OutputContainer.MP4, OutputContainer.MKV, OutputContainer.MOV)
+                                    EditorialSegmentedControl(
+                                        options = remuxContainers.map { SegmentOption(it, it.label) },
+                                        selected = if (config.container in remuxContainers) config.container else OutputContainer.MP4,
+                                        onSelect = { onUpdateConfig(config.copy(container = it)) },
+                                        useAccentFill = true,
+                                        height = 38.dp
+                                    )
+                                }
+                            }
+                        }
+
+                        // #25 Extract Internal Subtitles Card
+                        if (config.outputMode == OutputMode.EXTRACT_SUBTITLES) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Card),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, if (primaryVideo.subtitleTrackCount > 0) colors.accent.copy(alpha = 0.45f) else colors.warning.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = strings.v3.toolExtractSubTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.ink
+                                    )
+                                    Text(
+                                        text = if (primaryVideo.subtitleTrackCount > 0) {
+                                            "${strings.v3.subtitlesFoundCount} ${primaryVideo.subtitleTrackCount} (.srt)"
+                                        } else {
+                                            strings.v3.noSubtitlesFound
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (primaryVideo.subtitleTrackCount > 0) colors.success else colors.warning
+                                    )
+                                }
+                            }
+                        }
+
+                        // #8 Advanced Merge Card (Order + Layout + Crossfade)
+                        if (videos.size > 1 && config.outputMode == OutputMode.MERGE_VIDEOS) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Card),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(strings.v3.mergeLayoutLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                    EditorialSegmentedControl(
+                                        options = listOf(
+                                            SegmentOption(MergeLayout.SEQUENTIAL, strings.v3.mergeSequential),
+                                            SegmentOption(MergeLayout.SIDE_BY_SIDE, strings.v3.mergeSideBySide),
+                                            SegmentOption(MergeLayout.TOP_BOTTOM, strings.v3.mergeTopBottom)
+                                        ),
+                                        selected = config.mergeLayout,
+                                        onSelect = { onUpdateConfig(config.copy(mergeLayout = it)) },
+                                        useAccentFill = true,
+                                        height = 36.dp,
+                                        compact = true
+                                    )
+                                    if (config.mergeLayout == MergeLayout.SEQUENTIAL) {
+                                        Text(strings.v3.mergeCrossfadeLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf(0f to "Off", 0.5f to "0.5s", 1.0f to "1.0s").forEach { (sec, lbl) ->
+                                                TactileChip(
+                                                    text = ltrIsolate(lbl),
+                                                    selected = abs(config.mergeCrossfadeSec - sec) < 0.05f,
+                                                    onClick = { onUpdateConfig(config.copy(mergeCrossfadeSec = sec)) },
+                                                    modifier = Modifier.weight(1f),
+                                                    height = 30.dp
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(strings.v3.mergeOrderLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                    videos.forEachIndexed { idx, vid ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(colors.surfaceSubtle)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = ltrIsolate("${idx + 1}. ${vid.displayName}"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Row {
+                                                IconButton(
+                                                    onClick = { onMoveBatchVideo(idx, idx - 1) },
+                                                    enabled = idx > 0,
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = if (idx > 0) colors.accent else colors.inkMuted, modifier = Modifier.size(15.dp))
+                                                }
+                                                IconButton(
+                                                    onClick = { onMoveBatchVideo(idx, idx + 1) },
+                                                    enabled = idx < videos.lastIndex,
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = if (idx < videos.lastIndex) colors.accent else colors.inkMuted, modifier = Modifier.size(15.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         if (alreadyCompressed) {
@@ -701,6 +896,7 @@ fun StudioScreen(
                         }
 
                         // 2. Target Exact Size (MB) + Item #7: Playback Speed directly underneath
+                        if (config.outputMode != OutputMode.LOSSLESS_REMUX && config.outputMode != OutputMode.EXTRACT_SUBTITLES) {
                         val isTargetSize = config.preset == CompressionPreset.TARGET_SIZE
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -1091,6 +1287,7 @@ fun StudioScreen(
                         }
 
                         // 6. Minimal Zero-Truncation Before -> After Comparison Box
+                        }
                         val beforeCompactBitrate = if (primaryVideo.bitrateBps > 0L) {
                             String.format(Locale.US, "%.1fM", primaryVideo.bitrateBps / 1_000_000f)
                         } else {
@@ -1198,6 +1395,7 @@ fun StudioScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(MinabRadius.Card))
                                 .clickable {
+                                    proSheetInitialTab = 0
                                     sheetEntrySnapshot = config
                                     showProSheet = true
                                 }
@@ -1282,9 +1480,11 @@ fun StudioScreen(
                                 else ->
                                     "${strings.startCompression} · ${ltrIsolate("~${formatMb(estimate.estimatedOutputMb)} · ~${formatEtaDuration(estimate.estimatedTimeSec)}")}"
                             }
+                            val ctaEnabled = config.outputMode != OutputMode.EXTRACT_SUBTITLES || primaryVideo.subtitleTrackCount > 0
                             EditorialPrimaryButton(
                                 text = ctaLabel,
                                 icon = Icons.Rounded.PlayArrow,
+                                enabled = ctaEnabled,
                                 accentOverride = if (isHw) colors.hardwareAccent else colors.accent,
                                 onClick = {
                                     isInlinePlaying = false
@@ -1318,6 +1518,7 @@ fun StudioScreen(
                             initialSnapshot = sheetEntrySnapshot ?: config,
                             savedPresets = savedPresets,
                             estimate = estimate,
+                            initialTab = proSheetInitialTab,
                             onUpdateConfig = onUpdateConfig,
                             onSelectPreset = { preset ->
                                 val applied = HandBrakeCommandBuilder.applyPreset(config, preset)
@@ -1333,6 +1534,7 @@ fun StudioScreen(
                             onDeleteCustomPreset = onDeleteCustomPreset,
                             onPickSrtFile = onPickSrtFile,
                             onPickWatermarkImage = onPickWatermarkImage,
+                            onPickCustomAudio = onPickCustomAudio,
                             onRun5sTest = {
                                 isInlinePlaying = false
                                 showProSheet = false

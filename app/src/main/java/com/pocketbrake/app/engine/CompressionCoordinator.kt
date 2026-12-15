@@ -11,6 +11,7 @@ import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ThermalLevel
 import com.pocketbrake.app.model.VideoInfo
@@ -94,8 +95,13 @@ object CompressionCoordinator {
                     val tempOut = File(appCtx.cacheDir, "minab_merge_${System.currentTimeMillis()}.$ext")
                     val totalSourceBytes = videos.sumOf { it.sizeBytes }
                     val totalSourceMb = totalSourceBytes / (1024f * 1024f)
+                    val estDurMs = if (config.mergeLayout == MergeLayout.SIDE_BY_SIDE || config.mergeLayout == MergeLayout.TOP_BOTTOM) {
+                        videos.maxOf { it.durationMs }
+                    } else {
+                        videos.sumOf { it.durationMs }
+                    }
                     val est = HandBrakeCommandBuilder.estimate(
-                        primary.copy(sizeBytes = totalSourceBytes, durationMs = videos.sumOf { it.durationMs }),
+                        primary.copy(sizeBytes = totalSourceBytes, durationMs = estDurMs),
                         config.copy(outputMode = OutputMode.COMPRESS_VIDEO)
                     )
                     val resLabel = config.resolution.shortSidePx?.let { "${it}p" } ?: primary.resolutionBadge
@@ -164,7 +170,8 @@ object CompressionCoordinator {
                         resolutionLabel = resLabel,
                         elapsedMs = elapsedMs,
                         timestampMs = System.currentTimeMillis(),
-                        outputContainer = config.container
+                        outputContainer = config.container,
+                        outputMimeType = mime
                     )
                     prefsRepo.addCompressionRecord(record)
                     latestCompleted = record
@@ -265,7 +272,8 @@ object CompressionCoordinator {
                             elapsedMs = elapsedMs,
                             timestampMs = System.currentTimeMillis(),
                             outputContainer = effectiveConfig.container,
-                            speedMultiplier = if (effectiveConfig.outputMode == OutputMode.COMPRESS_VIDEO) effectiveConfig.speedMultiplier else 1f
+                            speedMultiplier = if (effectiveConfig.outputMode == OutputMode.COMPRESS_VIDEO) effectiveConfig.speedMultiplier else 1f,
+                            outputMimeType = mime
                         )
                         prefsRepo.addCompressionRecord(record)
                         latestCompleted = record

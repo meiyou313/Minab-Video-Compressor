@@ -76,7 +76,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.2.6"
+            VERSION_TAG="v0.3.0"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -103,8 +103,8 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Replaced bottom navigation icons with Smooth Optical Solid icons and upgraded English/Persian fonts
-            - Redesigned Home with thumb-friendly bottom sheets for single and batch queues, streamlining Tools
-            - Added the Golden Play app icon as default with a Classic Bird switch option in Appearance settings
-            - Upgraded country flags, priority language ordering, compact 2-column picker, and grouped Settings cards
-            - Added smart defaults (1080p→720p, 720p→480p, RF 25–28, Medium), tapered quality slider, per-video batch settings, and merged-video playback fix
+            - Added automatic update banner across all tabs with direct architecture-matched APK download
+            - Added Audio Studio with batch compression/conversion, voice denoise, trim/merge/boost, auto-split (by parts, time, or size), and audio-to-video visualizer
+            - Added Image Studio with batch compression, exact KB targeting, before/after comparison, resize/crop, format conversion, EXIF removal, batch watermark, and slideshow maker
+            - Expanded Video Studio with lossless format converter, middle cut, blur background fit, privacy blur box with motion, background music mixing, advanced merge layouts, stabilization, freeform crop, color presets, and subtitle extraction
+            - Added MediaInfo technical inspector with GPS metadata check and one-tap report copy

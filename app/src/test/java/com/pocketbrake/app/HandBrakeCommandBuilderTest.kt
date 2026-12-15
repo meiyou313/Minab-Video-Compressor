@@ -6,6 +6,9 @@ import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.AudioSampleRate
+import com.pocketbrake.app.model.AudioSplitMode
+import com.pocketbrake.app.model.BlurBoxConfig
+import com.pocketbrake.app.model.ColorFilterPreset
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
@@ -14,6 +17,8 @@ import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.EncoderTune
 import com.pocketbrake.app.model.FramerateMode
+import com.pocketbrake.app.model.FreeformCropRect
+import com.pocketbrake.app.model.ImageResizePreset
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ResolutionTierState
@@ -25,6 +30,7 @@ import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.model.VideoRotation
 import com.pocketbrake.app.ui.i18n.AppStrings
 import com.pocketbrake.app.ui.i18n.AppUiExtras
+import com.pocketbrake.app.ui.i18n.AppV3Extras
 import com.pocketbrake.app.ui.i18n.stringsFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -513,5 +519,125 @@ class HandBrakeCommandBuilderTest {
         assertEquals(EncoderSpeed.MEDIUM, d720.speed)
 
         assertEquals(25, dLow.rf)
+    }
+
+    @Test
+    fun updateCheckerSelectsAbiMatchedApkAsset() {
+        val assets = listOf(
+            "MinabVideoCompressor-v0.3.0-universal.apk" to "https://example.com/universal.apk",
+            "MinabVideoCompressor-v0.3.0-arm64-v8a.apk" to "https://example.com/arm64.apk"
+        )
+        val (armUrl, armName) = UpdateChecker.selectBestApkAsset(assets, listOf("arm64-v8a", "armeabi-v7a"), "https://example.com/rel")
+        assertEquals("https://example.com/arm64.apk", armUrl)
+        assertTrue(armName.contains("arm64"))
+
+        val (uniUrl, uniName) = UpdateChecker.selectBestApkAsset(assets, listOf("armeabi-v7a"), "https://example.com/rel")
+        assertEquals("https://example.com/universal.apk", uniUrl)
+        assertTrue(uniName.contains("universal"))
+
+        val (fbUrl, fbName) = UpdateChecker.selectBestApkAsset(emptyList(), listOf("arm64-v8a"), "https://example.com/rel")
+        assertEquals("https://example.com/rel", fbUrl)
+        assertEquals("", fbName)
+    }
+
+    @Test
+    fun v030RemuxAndSubtitleExtractionArgs() {
+        val vAac = sample4k().copy(audioCodec = "aac", subtitleTrackCount = 1)
+        val remuxCopy = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mkv", "/out.mp4", vAac,
+            CompressionConfig(outputMode = OutputMode.LOSSLESS_REMUX, container = OutputContainer.MP4)
+        )
+        assertTrue(remuxCopy.contains("-c:v") && remuxCopy.contains("copy"))
+        assertTrue(remuxCopy.contains("-c:a") && remuxCopy.contains("copy"))
+        assertTrue(remuxCopy.contains("+faststart"))
+
+        val vDts = sample4k().copy(audioCodec = "dts")
+        val remuxTranscodeAudio = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mkv", "/out.mp4", vDts,
+            CompressionConfig(outputMode = OutputMode.LOSSLESS_REMUX, container = OutputContainer.MP4)
+        )
+        assertTrue(remuxTranscodeAudio.contains("-c:v") && remuxTranscodeAudio.contains("copy"))
+        assertTrue(remuxTranscodeAudio.contains("aac"))
+
+        val subArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mkv", "/out.srt", vAac,
+            CompressionConfig(outputMode = OutputMode.EXTRACT_SUBTITLES)
+        )
+        assertEquals(listOf("-y", "-i", "/in.mkv", "-map", "0:s:0", "-c:s", "srt", "/out.srt"), subArgs)
+    }
+
+    @Test
+    fun v030CutMiddleBlurFitBlurBoxAndFilters() {
+        val v = sample4k()
+        val cutArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", v,
+            CompressionConfig(cutMiddle = true, trimStartMs = 10_000L, trimEndMs = 30_000L)
+        )
+        assertFalse(cutArgs.contains("-ss"))
+        assertTrue(cutArgs.contains("-filter_complex"))
+        val cutFc = cutArgs[cutArgs.indexOf("-filter_complex") + 1]
+        assertTrue(cutFc.contains("trim=start=0:end=10.00"))
+        assertTrue(cutFc.contains("concat=n=2"))
+
+        val blurFitArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", v,
+            CompressionConfig(aspectCrop = AspectCropPreset.R9_16, blurBackgroundFit = true)
+        )
+        val bfFc = blurFitArgs[blurFitArgs.indexOf("-filter_complex") + 1]
+        assertTrue(bfFc.contains("boxblur"))
+        assertTrue(bfFc.contains("overlay"))
+
+        val blurBoxArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", v,
+            CompressionConfig(blurBox = BlurBoxConfig(enabled = true, keyframeEnabled = true, x = 0.1f, y = 0.2f, endX = 0.5f, endY = 0.6f))
+        )
+        val bbFc = blurBoxArgs[blurBoxArgs.indexOf("-filter_complex") + 1]
+        assertTrue(bbFc.contains("boxblur") && bbFc.contains("crop=") && bbFc.contains("min(1,t/"))
+
+        val fxArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", v,
+            CompressionConfig(
+                flipVertical = true,
+                vignette = true,
+                fadeInOutSec = 1.0f,
+                colorPreset = ColorFilterPreset.VINTAGE,
+                freeformCrop = FreeformCropRect(0.1f, 0.1f, 0.8f, 0.9f),
+                audioDenoise = true
+            )
+        )
+        val vf = fxArgs[fxArgs.indexOf("-vf") + 1]
+        val af = fxArgs[fxArgs.indexOf("-af") + 1]
+        assertTrue(vf.contains("vflip"))
+        assertTrue(vf.contains("vignette="))
+        assertTrue(vf.contains("fade=t=in"))
+        assertTrue(vf.contains("colorchannelmixer="))
+        assertTrue(vf.contains("crop=w="))
+        assertTrue(af.contains("afftdn"))
+    }
+
+    @Test
+    fun audioAutoSplitAndImageResizeHelpers() {
+        val equalParts = AudioStudioEngine.computeAudioSplitSegments(180f, AudioSplitMode.EQUAL_PARTS, partsCount = 3)
+        assertEquals(3, equalParts.size)
+        assertEquals(60f, equalParts[0].durationSec, 0.05f)
+        assertEquals(120f, equalParts[2].startSec, 0.05f)
+
+        val byDur = AudioStudioEngine.computeAudioSplitSegments(130f, AudioSplitMode.BY_DURATION, chunkDurationSec = 60)
+        assertEquals(3, byDur.size)
+        assertEquals(10f, byDur.last().durationSec, 0.05f)
+
+        val byMb = AudioStudioEngine.computeAudioSplitSegments(1200f, AudioSplitMode.BY_MAX_MB, maxSizeMb = 5f, effectiveBitrateKbps = 128)
+        assertTrue(byMb.size >= 3)
+        assertTrue(byMb.first().durationSec < 320f)
+
+        assertEquals(1920 to 1080, ImageStudioEngine.computeResizedDimensions(3840, 2160, ImageResizePreset.P1920))
+        assertEquals(500 to 250, ImageStudioEngine.computeResizedDimensions(1000, 500, ImageResizePreset.HALF))
+        assertEquals(800 to 400, ImageStudioEngine.computeResizedDimensions(1600, 800, ImageResizePreset.CUSTOM, customW = 800))
+
+        for (ctor in AppV3Extras::class.java.declaredConstructors) {
+            assertTrue("AppV3Extras exceeded DEX safe param ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)
+        }
+        assertTrue(stringsFor(AppLanguage.EN).v3.newUpdateBanner.isNotBlank())
+        assertTrue(stringsFor(AppLanguage.FA).v3.newUpdateBanner.isNotBlank())
     }
 }

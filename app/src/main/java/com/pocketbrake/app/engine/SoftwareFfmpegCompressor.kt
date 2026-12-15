@@ -17,6 +17,7 @@ import com.pocketbrake.app.data.AppBugLogger
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.SubtitleMode
@@ -61,6 +62,9 @@ class SoftwareFfmpegCompressor(private val context: Context) {
     @Volatile
     private var cachedUseAomForAv1: Boolean? = null
 
+    @Volatile
+    private var cachedVidstabSupported: Boolean? = null
+
     suspend fun encode(
         video: VideoInfo,
         config: CompressionConfig,
@@ -79,7 +83,9 @@ class SoftwareFfmpegCompressor(private val context: Context) {
 
         val watermarkFile = prepareWatermarkPng(config)
         val srtFile = prepareExternalSrt(config)
+        val customAudioFile = prepareCustomAudio(config)
         val passPrefix = File(context.cacheDir, "minab_pass_${System.currentTimeMillis()}").absolutePath
+        var vidstabTrfFile: File? = null
 
         try {
             val useAom = if (config.codec == VideoCodec.AV1) detectShouldUseAom() else false
@@ -87,7 +93,8 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             val shouldAutoCrop = config.autoCrop &&
                 !preview5s &&
                 config.outputMode == OutputMode.COMPRESS_VIDEO &&
-                config.aspectCrop.ratio == null
+                config.aspectCrop.ratio == null &&
+                !config.freeformCrop.isActive
 
             val detectedCrop = if (shouldAutoCrop) {
                 val cropInput = when (resolved) {
@@ -118,9 +125,46 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     video.durationMs,
                     config.trimStartMs,
                     config.trimEndMs,
-                    if (config.outputMode == OutputMode.COMPRESS_VIDEO) config.speedMultiplier else 1f
+                    if (config.outputMode == OutputMode.COMPRESS_VIDEO) config.speedMultiplier else 1f,
+                    cutMiddle = config.cutMiddle
                 ) * 1000f
             }.coerceAtLeast(1000f)
+
+            val runStabilize = !preview5s &&
+                config.outputMode == OutputMode.COMPRESS_VIDEO &&
+                config.stabilizeVideo
+            val vidstabTransformPath: String? = if (runStabilize) {
+                if (detectVidstabSupported()) {
+                    val trf = File(context.cacheDir, "minab_stab_${System.currentTimeMillis()}.trf")
+                    vidstabTrfFile = trf
+                    val stabIn = openInputPath(resolved)
+                    val stabArgs = listOf(
+                        "-y", "-i", stabIn,
+                        "-vf", "vidstabdetect=shakiness=5:accuracy=10:result='${trf.absolutePath.replace("'", "\\'")}'",
+                        "-f", "null", "/dev/null"
+                    )
+                    executeFfmpegSession(
+                        args = stabArgs,
+                        video = video,
+                        inputMode = "$inputMode(vidstab_p1)",
+                        preview5s = false,
+                        containerLabel = config.container.label,
+                        targetDurationMs = targetDurationMs,
+                        outputFileForSize = null,
+                        requireNonEmptyOutput = false,
+                        onProgress = { upd ->
+                            onUpdate(upd.copy(progress = (upd.progress * 0.35f).coerceIn(0f, 0.35f)))
+                        }
+                    )
+                    if (trf.exists() && trf.length() > 0L) trf.absolutePath else "DESHAKE_FALLBACK"
+                } else {
+                    "DESHAKE_FALLBACK"
+                }
+            } else {
+                null
+            }
+            val baseProgressOffset = if (runStabilize && vidstabTransformPath != "DESHAKE_FALLBACK") 0.35f else 0f
+            val mainProgressScale = 1f - baseProgressOffset
 
             val runTwoPass = !preview5s &&
                 config.outputMode == OutputMode.COMPRESS_VIDEO &&
@@ -142,7 +186,9 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     passNumber = 1,
                     passLogPrefix = passPrefix,
                     watermarkPngPath = null,
-                    externalSrtPath = null
+                    externalSrtPath = null,
+                    customAudioPath = null,
+                    vidstabTransformPath = vidstabTransformPath
                 )
                 executeFfmpegSession(
                     args = pass1Args,
@@ -154,7 +200,7 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     outputFileForSize = null,
                     requireNonEmptyOutput = false,
                     onProgress = { upd ->
-                        onUpdate(upd.copy(progress = (upd.progress * 0.45f).coerceIn(0f, 0.45f)))
+                        onUpdate(upd.copy(progress = (baseProgressOffset + upd.progress * 0.45f * mainProgressScale).coerceIn(0f, 0.99f)))
                     }
                 )
 
@@ -171,7 +217,9 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     passNumber = 2,
                     passLogPrefix = passPrefix,
                     watermarkPngPath = watermarkFile?.absolutePath,
-                    externalSrtPath = srtFile?.absolutePath
+                    externalSrtPath = srtFile?.absolutePath,
+                    customAudioPath = customAudioFile?.absolutePath,
+                    vidstabTransformPath = vidstabTransformPath
                 )
                 executeFfmpegSession(
                     args = pass2Args,
@@ -183,7 +231,7 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     outputFileForSize = outputFile,
                     requireNonEmptyOutput = true,
                     onProgress = { upd ->
-                        onUpdate(upd.copy(progress = (0.45f + upd.progress * 0.54f).coerceIn(0.45f, 0.99f)))
+                        onUpdate(upd.copy(progress = (baseProgressOffset + (0.45f + upd.progress * 0.54f) * mainProgressScale).coerceIn(0f, 0.99f)))
                     }
                 )
             } else {
@@ -200,7 +248,9 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     passNumber = null,
                     passLogPrefix = null,
                     watermarkPngPath = if (preview5s) null else watermarkFile?.absolutePath,
-                    externalSrtPath = if (preview5s) null else srtFile?.absolutePath
+                    externalSrtPath = if (preview5s) null else srtFile?.absolutePath,
+                    customAudioPath = if (preview5s) null else customAudioFile?.absolutePath,
+                    vidstabTransformPath = vidstabTransformPath
                 )
                 executeFfmpegSession(
                     args = args,
@@ -211,7 +261,9 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     targetDurationMs = targetDurationMs,
                     outputFileForSize = outputFile,
                     requireNonEmptyOutput = true,
-                    onProgress = onUpdate
+                    onProgress = { upd ->
+                        onUpdate(upd.copy(progress = (baseProgressOffset + upd.progress * mainProgressScale).coerceIn(0f, 0.99f)))
+                    }
                 )
             }
 
@@ -220,8 +272,10 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             runCatching { tempCopy?.delete() }
             runCatching { watermarkFile?.delete() }
             runCatching { srtFile?.delete() }
+            runCatching { customAudioFile?.delete() }
+            runCatching { vidstabTrfFile?.delete() }
             runCatching {
-                context.cacheDir.listFiles { f -> f.name.startsWith("minab_pass_") }?.forEach { it.delete() }
+                context.cacheDir.listFiles { f -> f.name.startsWith("minab_pass_") || f.name.startsWith("minab_stab_") }?.forEach { it.delete() }
             }
         }
     }
@@ -262,19 +316,96 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             }
 
             val n = videos.size
+            val wantAudio = config.audioMode != AudioMode.MUTE
+            val xfadeD = config.mergeCrossfadeSec.coerceIn(0f, 1.5f)
+            val canXfade = config.mergeLayout == MergeLayout.SEQUENTIAL &&
+                xfadeD > 0.05f &&
+                videos.all { it.durationSec > xfadeD * 2.2f }
+
             val filterGraph = buildString {
-                for (i in 0 until n) {
-                    append("[$i:v:0]scale=$outW:$outH:force_original_aspect_ratio=decrease,pad=$outW:$outH:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v$i];")
-                    if (config.audioMode != AudioMode.MUTE) {
-                        append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
+                when (config.mergeLayout) {
+                    MergeLayout.SIDE_BY_SIDE -> {
+                        val cellW = ((outW / n) / 2) * 2
+                        for (i in 0 until n) {
+                            append("[$i:v:0]scale=$cellW:$outH:force_original_aspect_ratio=increase,crop=$cellW:$outH,setsar=1,fps=30,format=yuv420p[v$i];")
+                            if (wantAudio) {
+                                if (videos[i].audioTrackCount > 0) {
+                                    append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
+                                } else {
+                                    val durF = (videos[i].durationMs.coerceAtLeast(1000L) / 1000f)
+                                    append("anullsrc=r=48000:cl=stereo:d=${String.format(Locale.US, "%.2f", durF)}[a$i];")
+                                }
+                            }
+                        }
+                        for (i in 0 until n) append("[v$i]")
+                        append("hstack=inputs=$n[vout]")
+                        if (wantAudio) {
+                            append(";")
+                            for (i in 0 until n) append("[a$i]")
+                            append("amix=inputs=$n:duration=longest:dropout_transition=2[aout]")
+                        }
+                    }
+                    MergeLayout.TOP_BOTTOM -> {
+                        val cellH = ((outH / n) / 2) * 2
+                        for (i in 0 until n) {
+                            append("[$i:v:0]scale=$outW:$cellH:force_original_aspect_ratio=increase,crop=$outW:$cellH,setsar=1,fps=30,format=yuv420p[v$i];")
+                            if (wantAudio) {
+                                if (videos[i].audioTrackCount > 0) {
+                                    append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
+                                } else {
+                                    val durF = (videos[i].durationMs.coerceAtLeast(1000L) / 1000f)
+                                    append("anullsrc=r=48000:cl=stereo:d=${String.format(Locale.US, "%.2f", durF)}[a$i];")
+                                }
+                            }
+                        }
+                        for (i in 0 until n) append("[v$i]")
+                        append("vstack=inputs=$n[vout]")
+                        if (wantAudio) {
+                            append(";")
+                            for (i in 0 until n) append("[a$i]")
+                            append("amix=inputs=$n:duration=longest:dropout_transition=2[aout]")
+                        }
+                    }
+                    MergeLayout.SEQUENTIAL -> {
+                        for (i in 0 until n) {
+                            append("[$i:v:0]scale=$outW:$outH:force_original_aspect_ratio=decrease,pad=$outW:$outH:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v$i];")
+                            if (wantAudio) {
+                                if (videos[i].audioTrackCount > 0) {
+                                    append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
+                                } else {
+                                    val durF = (videos[i].durationMs.coerceAtLeast(1000L) / 1000f)
+                                    append("anullsrc=r=48000:cl=stereo:d=${String.format(Locale.US, "%.2f", durF)}[a$i];")
+                                }
+                            }
+                        }
+                        if (canXfade) {
+                            var runningOff = videos[0].durationSec - xfadeD
+                            var prevV = "[v0]"
+                            for (i in 1 until n) {
+                                val outLbl = if (i == n - 1) "[vout]" else "[vx$i]"
+                                append("${prevV}[v$i]xfade=transition=fade:duration=${String.format(Locale.US, "%.2f", xfadeD)}:offset=${String.format(Locale.US, "%.2f", runningOff.coerceAtLeast(0.1f))}$outLbl;")
+                                prevV = outLbl
+                                if (i < n - 1) runningOff += videos[i].durationSec - xfadeD
+                            }
+                            if (wantAudio) {
+                                var prevA = "[a0]"
+                                for (i in 1 until n) {
+                                    val outLbl = if (i == n - 1) "[aout]" else "[ax$i]"
+                                    append("${prevA}[a$i]acrossfade=d=${String.format(Locale.US, "%.2f", xfadeD)}$outLbl")
+                                    if (i < n - 1) append(";")
+                                    prevA = outLbl
+                                }
+                            }
+                        } else {
+                            for (i in 0 until n) {
+                                append("[v$i]")
+                                if (wantAudio) append("[a$i]")
+                            }
+                            append("concat=n=$n:v=1:a=")
+                            append(if (wantAudio) "1[vout][aout]" else "0[vout]")
+                        }
                     }
                 }
-                for (i in 0 until n) {
-                    append("[v$i]")
-                    if (config.audioMode != AudioMode.MUTE) append("[a$i]")
-                }
-                append("concat=n=$n:v=1:a=")
-                append(if (config.audioMode != AudioMode.MUTE) "1[vout][aout]" else "0[vout]")
             }
 
             args.add("-filter_complex")
@@ -310,7 +441,11 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             }
             args.add(outputFile.absolutePath)
 
-            val totalDurMs = videos.sumOf { it.durationMs.coerceAtLeast(1000L) }.toFloat().coerceAtLeast(1000f)
+            val totalDurMs = if (config.mergeLayout == MergeLayout.SIDE_BY_SIDE || config.mergeLayout == MergeLayout.TOP_BOTTOM) {
+                videos.maxOf { it.durationMs.coerceAtLeast(1000L) }.toFloat().coerceAtLeast(1000f)
+            } else {
+                videos.sumOf { it.durationMs.coerceAtLeast(1000L) }.toFloat().coerceAtLeast(1000f)
+            }
             executeFfmpegSession(
                 args = args,
                 video = first,
@@ -516,6 +651,31 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                 bmp.recycle()
             }
         }.getOrNull()
+    }
+
+    private fun prepareCustomAudio(config: CompressionConfig): File? {
+        val uriStr = config.customAudioUriString?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            val ext = config.customAudioName.substringAfterLast('.', "").lowercase(Locale.US)
+                .takeIf { it in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "amr") } ?: "m4a"
+            val out = File(context.cacheDir, "minab_bgm_${System.currentTimeMillis()}.$ext")
+            context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { inp ->
+                out.outputStream().use { dst -> inp.copyTo(dst) }
+            } ?: return null
+            if (out.exists() && out.length() > 0L) out else {
+                out.delete()
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun detectVidstabSupported(): Boolean {
+        cachedVidstabSupported?.let { return it }
+        val session = runCatching { FFmpegKit.execute("-filters") }.getOrNull()
+        val out = session?.allLogsAsString ?: ""
+        val supported = out.contains("vidstabtransform") && out.contains("vidstabdetect")
+        cachedVidstabSupported = supported
+        return supported
     }
 
     private fun prepareExternalSrt(config: CompressionConfig): File? {

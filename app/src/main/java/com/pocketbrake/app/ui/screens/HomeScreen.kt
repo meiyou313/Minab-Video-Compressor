@@ -34,16 +34,28 @@ import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GifBox
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -80,9 +92,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pocketbrake.app.data.UpdateCheckResult
+import com.pocketbrake.app.model.AudioStudioTab
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.ui.components.MinabBrandMark
 import com.pocketbrake.app.ui.components.SectionOverline
@@ -102,7 +117,7 @@ import com.pocketbrake.app.ui.theme.staggeredEntrance
 private sealed interface SourceSheetRequest {
     data object Single : SourceSheetRequest
     data object Batch : SourceSheetRequest
-    data class Tool(val mode: OutputMode, val title: String) : SourceSheetRequest
+    data class Tool(val mode: OutputMode, val title: String, val openProTab: Int? = null) : SourceSheetRequest
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,10 +133,16 @@ fun HomeScreen(
     onPickSingleFile: () -> Unit,
     onPickBatchGallery: () -> Unit,
     onPickBatchFiles: () -> Unit,
-    onLaunchToolFromGallery: (OutputMode) -> Unit,
-    onLaunchToolFromFiles: (OutputMode) -> Unit,
+    onLaunchToolFromGallery: (OutputMode, Int?) -> Unit,
+    onLaunchToolFromFiles: (OutputMode, Int?) -> Unit,
     onResumeProcessingView: () -> Unit,
-    onOpenRecord: (CompressionRecord) -> Unit
+    onOpenRecord: (CompressionRecord) -> Unit,
+    availableUpdate: UpdateCheckResult.UpdateAvailable? = null,
+    onDownloadUpdate: (UpdateCheckResult.UpdateAvailable) -> Unit = {},
+    onDismissUpdateBanner: () -> Unit = {},
+    onOpenAudioStudio: (AudioStudioTab) -> Unit = {},
+    onOpenImageStudio: (ImageStudioTab) -> Unit = {},
+    onOpenMediaInfo: () -> Unit = {}
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -175,6 +196,70 @@ fun HomeScreen(
                                 .clip(CircleShape)
                                 .background(colors.danger)
                         )
+                    }
+                }
+            }
+        }
+
+        // Thin Green Auto-Update Banner (visible at the top of ALL 3 tabs: Home, Tools, Output Files)
+        AnimatedVisibility(
+            visible = availableUpdate != null,
+            enter = fadeIn() + slideInVertically(),
+            exit = androidx.compose.animation.fadeOut()
+        ) {
+            availableUpdate?.let { upd ->
+                Surface(
+                    color = Color(0xFF15803D).copy(alpha = if (colors.isDark) 0.24f else 0.12f),
+                    border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = Color(0xFF15803D),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${strings.v3.newUpdateBanner} v${upd.latestVersion}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (colors.isDark) Color(0xFF86EFAC) else Color(0xFF14532D),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF16A34A),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onDownloadUpdate(upd) }
+                        ) {
+                            Text(
+                                text = strings.updateDownloadBtn,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismissUpdateBanner,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = strings.close,
+                                tint = if (colors.isDark) Color(0xFF86EFAC) else Color(0xFF166534),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -363,7 +448,7 @@ fun HomeScreen(
                     }
                 }
 
-                // TAB 1: TOOLS (Streamlined 4 Studio Utilities — Batch moved to Home card)
+                // TAB 1: TOOLS (Categorized: Video Tools, Audio Studio, Image Studio, Utilities)
                 1 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -371,23 +456,23 @@ fun HomeScreen(
                             horizontal = MinabSpace.Lg,
                             vertical = MinabSpace.Sm
                         ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // 1. Video Tools
                         item {
                             SectionOverline(
-                                text = strings.toolsUtilsGroup,
+                                text = strings.v3.toolsVideoGroup,
                                 modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                             )
                         }
-
                         item {
                             StudioUtilityRowCard(
-                                title = strings.toolExtractAudioTitle,
-                                subtitle = strings.toolExtractAudioSub,
-                                icon = Icons.Rounded.AudioFile,
+                                title = strings.v3.toolRemuxTitle,
+                                subtitle = strings.v3.toolRemuxSub,
+                                icon = Icons.Rounded.SwapHoriz,
                                 tint = colors.success,
                                 onClick = {
-                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_AUDIO_M4A, strings.toolExtractAudioTitle)
+                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.LOSSLESS_REMUX, strings.v3.toolRemuxTitle)
                                 }
                             )
                         }
@@ -415,6 +500,39 @@ fun HomeScreen(
                         }
                         item {
                             StudioUtilityRowCard(
+                                title = strings.v3.toolFreeformCropTitle,
+                                subtitle = strings.v3.toolFreeformCropSub,
+                                icon = Icons.Rounded.Crop,
+                                tint = colors.accent,
+                                onClick = {
+                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.COMPRESS_VIDEO, strings.v3.toolFreeformCropTitle, openProTab = 1)
+                                }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.toolExtractAudioTitle,
+                                subtitle = strings.toolExtractAudioSub,
+                                icon = Icons.Rounded.AudioFile,
+                                tint = colors.success,
+                                onClick = {
+                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_AUDIO_M4A, strings.toolExtractAudioTitle)
+                                }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolExtractSubTitle,
+                                subtitle = strings.v3.toolExtractSubSub,
+                                icon = Icons.Rounded.Subtitles,
+                                tint = colors.accent,
+                                onClick = {
+                                    pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_SUBTITLES, strings.v3.toolExtractSubTitle)
+                                }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
                                 title = strings.toolGifTitle,
                                 subtitle = strings.toolGifSub,
                                 icon = Icons.Rounded.GifBox,
@@ -424,6 +542,112 @@ fun HomeScreen(
                                 }
                             )
                         }
+
+                        // 2. Audio Studio
+                        item {
+                            SectionOverline(
+                                text = strings.v3.toolsAudioGroup,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolAudioCompressTitle,
+                                subtitle = strings.v3.toolAudioCompressSub,
+                                icon = Icons.Rounded.GraphicEq,
+                                tint = colors.success,
+                                onClick = { onOpenAudioStudio(AudioStudioTab.COMPRESS) }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolAudioEditTitle,
+                                subtitle = strings.v3.toolAudioEditSub,
+                                icon = Icons.Rounded.MusicNote,
+                                tint = colors.accent,
+                                onClick = { onOpenAudioStudio(AudioStudioTab.EDIT_MERGE) }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolAudioSplitTitle,
+                                subtitle = strings.v3.toolAudioSplitSub,
+                                icon = Icons.Rounded.CallSplit,
+                                tint = colors.accent,
+                                onClick = { onOpenAudioStudio(AudioStudioTab.AUTO_SPLIT) }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolAudioToVideoTitle,
+                                subtitle = strings.v3.toolAudioToVideoSub,
+                                icon = Icons.Rounded.Movie,
+                                tint = colors.accent,
+                                onClick = { onOpenAudioStudio(AudioStudioTab.AUDIO_TO_VIDEO) }
+                            )
+                        }
+
+                        // 3. Image Studio
+                        item {
+                            SectionOverline(
+                                text = strings.v3.toolsImageGroup,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolImageCompressTitle,
+                                subtitle = strings.v3.toolImageCompressSub,
+                                icon = Icons.Rounded.Image,
+                                tint = colors.success,
+                                onClick = { onOpenImageStudio(ImageStudioTab.COMPRESS) }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolImageResizeTitle,
+                                subtitle = strings.v3.toolImageResizeSub,
+                                icon = Icons.Rounded.Crop,
+                                tint = colors.accent,
+                                onClick = { onOpenImageStudio(ImageStudioTab.RESIZE_CROP) }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolImageWatermarkTitle,
+                                subtitle = strings.v3.toolImageWatermarkSub,
+                                icon = Icons.Rounded.BrandingWatermark,
+                                tint = colors.accent,
+                                onClick = { onOpenImageStudio(ImageStudioTab.WATERMARK) }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolSlideshowTitle,
+                                subtitle = strings.v3.toolSlideshowSub,
+                                icon = Icons.Rounded.Slideshow,
+                                tint = colors.accent,
+                                onClick = { onOpenImageStudio(ImageStudioTab.SLIDESHOW) }
+                            )
+                        }
+
+                        // 4. Utilities
+                        item {
+                            SectionOverline(
+                                text = strings.v3.toolsUtilityGroup,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.v3.toolMediaInfoTitle,
+                                subtitle = strings.v3.toolMediaInfoSub,
+                                icon = Icons.Rounded.Info,
+                                tint = colors.accent,
+                                onClick = onOpenMediaInfo
+                            )
+                        }
+                        item { Spacer(modifier = Modifier.height(6.dp)) }
                     }
                 }
 
@@ -616,7 +840,7 @@ fun HomeScreen(
                             when (sheetReq) {
                                 SourceSheetRequest.Single -> onPickSingleVideo()
                                 SourceSheetRequest.Batch -> onPickBatchGallery()
-                                is SourceSheetRequest.Tool -> onLaunchToolFromGallery(sheetReq.mode)
+                                is SourceSheetRequest.Tool -> onLaunchToolFromGallery(sheetReq.mode, sheetReq.openProTab)
                             }
                         }
                 ) {
@@ -683,7 +907,7 @@ fun HomeScreen(
                             when (sheetReq) {
                                 SourceSheetRequest.Single -> onPickSingleFile()
                                 SourceSheetRequest.Batch -> onPickBatchFiles()
-                                is SourceSheetRequest.Tool -> onLaunchToolFromFiles(sheetReq.mode)
+                                is SourceSheetRequest.Tool -> onLaunchToolFromFiles(sheetReq.mode, sheetReq.openProTab)
                             }
                         }
                 ) {
