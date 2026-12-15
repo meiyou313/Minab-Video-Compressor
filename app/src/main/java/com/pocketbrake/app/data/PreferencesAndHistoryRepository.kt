@@ -86,6 +86,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             "terracotta", "coral", "sunset" -> AppThemePalette.TERRACOTTA
             "cobalt", "aurora" -> AppThemePalette.COBALT
             "sage", "emerald" -> AppThemePalette.SAGE
+            "amethyst" -> AppThemePalette.AMETHYST
+            "ocean" -> AppThemePalette.OCEAN
+            "crimson" -> AppThemePalette.CRIMSON
             "dynamic" -> AppThemePalette.DYNAMIC
             else -> AppThemePalette.TERRACOTTA
         }
@@ -286,6 +289,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                 put("timestampMs", r.timestampMs)
                 put("originalDeleted", r.originalDeleted)
                 put("outputContainer", r.outputContainer.name)
+                put("speedMultiplier", r.speedMultiplier.toDouble())
             }
             arr.put(obj)
         }
@@ -320,7 +324,8 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                             elapsedMs = o.getLong("elapsedMs"),
                             timestampMs = o.getLong("timestampMs"),
                             originalDeleted = o.optBoolean("originalDeleted", false),
-                            outputContainer = container
+                            outputContainer = container,
+                            speedMultiplier = o.optDouble("speedMultiplier", 1.0).toFloat().coerceIn(0.5f, 4f)
                         )
                     )
                 }

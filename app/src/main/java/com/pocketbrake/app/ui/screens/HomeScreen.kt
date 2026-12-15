@@ -29,14 +29,21 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CallMerge
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,10 +51,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.ui.components.MinabBrandMark
 import com.pocketbrake.app.ui.components.SectionOverline
 import com.pocketbrake.app.ui.components.formatBytesReadable
@@ -88,8 +98,11 @@ fun HomeScreen(
     bugErrorCount: Int,
     onOpenSettings: () -> Unit,
     onPickSingleVideo: () -> Unit,
+    onPickSingleFile: () -> Unit,
     onPickBatchGallery: () -> Unit,
     onPickBatchFiles: () -> Unit,
+    onLaunchToolFromGallery: (OutputMode) -> Unit,
+    onLaunchToolFromFiles: (OutputMode) -> Unit,
     onResumeProcessingView: () -> Unit,
     onOpenRecord: (CompressionRecord) -> Unit
 ) {
@@ -97,6 +110,7 @@ fun HomeScreen(
     val strings = LocalAppStrings.current
     val reducedMotion = rememberReducedMotion()
     var activeTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var pendingToolForSourceDialog by remember { mutableStateOf<Pair<OutputMode, String>?>(null) }
 
     Column(
         modifier = Modifier
@@ -202,8 +216,13 @@ fun HomeScreen(
         }
 
         // Active Tab Body
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
             when (activeTabIndex) {
+                // TAB 0: HOME (Calm Single Picker '+' from Gallery + Single File Manager Box below)
                 0 -> {
                     Column(
                         modifier = Modifier
@@ -213,7 +232,6 @@ fun HomeScreen(
                     ) {
                         Spacer(modifier = Modifier.weight(1f))
 
-                        // Centered large circular '+' button to pick single video from Gallery (Screenshot 22)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -269,7 +287,7 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.weight(1.1f))
 
-                        // Dual Batch Picker Bar directly above the Bottom Nav Bar (Screenshot 22)
+                        // Sleek Boxed Single Video from File Manager button (Item #1)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = colors.surface,
@@ -277,73 +295,150 @@ fun HomeScreen(
                             shadowElevation = 2.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(onClick = onPickSingleFile)
                                 .staggeredEntrance(2, reducedMotion)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(46.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
+                                Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable(onClick = onPickBatchGallery)
-                                        .padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhotoLibrary,
-                                        contentDescription = null,
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = strings.batchGalleryBtn,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                                        color = colors.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                VerticalDivider(
-                                    color = colors.border,
-                                    modifier = Modifier.height(24.dp)
-                                )
-
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable(onClick = onPickBatchFiles)
-                                        .padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(MinabRadius.Control))
+                                        .background(colors.accentSoft),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.FolderOpen,
                                         contentDescription = null,
                                         tint = colors.accent,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = strings.batchFilesBtn,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                        text = strings.singleFileBoxTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.ink,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Text(
+                                        text = strings.singleFileBoxSub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colors.inkSecondary
+                                )
                             }
                         }
                     }
                 }
 
+                // TAB 1: TOOLS (Batch Gallery/File Manager + Extract Audio + Trim + Merge + GIF/WebP)
+                1 -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            horizontal = MinabSpace.Lg,
+                            vertical = MinabSpace.Sm
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            SectionOverline(
+                                text = strings.toolsBatchGroup,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ToolSourceGridCard(
+                                    title = strings.fromGalleryBtn,
+                                    subtitle = strings.toolBatchSub,
+                                    icon = Icons.Rounded.PhotoLibrary,
+                                    tint = colors.accent,
+                                    onClick = onPickBatchGallery,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ToolSourceGridCard(
+                                    title = strings.fromFilesBtn,
+                                    subtitle = strings.toolBatchSub,
+                                    icon = Icons.Rounded.FolderOpen,
+                                    tint = colors.accent,
+                                    onClick = onPickBatchFiles,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        item {
+                            SectionOverline(
+                                text = strings.toolsUtilsGroup,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                            )
+                        }
+
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.toolExtractAudioTitle,
+                                subtitle = strings.toolExtractAudioSub,
+                                icon = Icons.Rounded.AudioFile,
+                                tint = colors.success,
+                                onClick = {
+                                    pendingToolForSourceDialog = OutputMode.EXTRACT_AUDIO_M4A to strings.toolExtractAudioTitle
+                                }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.toolLosslessTrimTitle,
+                                subtitle = strings.toolLosslessTrimSub,
+                                icon = Icons.Rounded.ContentCut,
+                                tint = colors.accent,
+                                onClick = {
+                                    pendingToolForSourceDialog = OutputMode.LOSSLESS_TRIM to strings.toolLosslessTrimTitle
+                                }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.toolMergeTitle,
+                                subtitle = strings.toolMergeSub,
+                                icon = Icons.Rounded.CallMerge,
+                                tint = colors.accent,
+                                onClick = {
+                                    pendingToolForSourceDialog = OutputMode.MERGE_VIDEOS to strings.toolMergeTitle
+                                }
+                            )
+                        }
+                        item {
+                            StudioUtilityRowCard(
+                                title = strings.toolGifTitle,
+                                subtitle = strings.toolGifSub,
+                                icon = Icons.Rounded.GifBox,
+                                tint = colors.accent,
+                                onClick = {
+                                    pendingToolForSourceDialog = OutputMode.EXPORT_GIF to strings.toolGifTitle
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // TAB 2: OUTPUT FILES
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -434,7 +529,7 @@ fun HomeScreen(
             }
         }
 
-        // Sleek 2-Tab Bottom Navigation Bar (Home | Output Files) matching Screenshot 11
+        // Sleek 3-Tab Bottom Navigation Bar (Home | Tools | Output Files)
         Surface(
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border)
@@ -453,14 +548,183 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 HomeNavTabItem(
-                    label = strings.navOutputFiles,
-                    icon = Icons.Rounded.FolderCopy,
+                    label = strings.navTools,
+                    icon = Icons.Rounded.Build,
                     selected = activeTabIndex == 1,
-                    badgeCount = recentRecords.size,
                     onClick = { activeTabIndex = 1 },
                     modifier = Modifier.weight(1f)
                 )
+                HomeNavTabItem(
+                    label = strings.navOutputFiles,
+                    icon = Icons.Rounded.FolderCopy,
+                    selected = activeTabIndex == 2,
+                    badgeCount = recentRecords.size,
+                    onClick = { activeTabIndex = 2 },
+                    modifier = Modifier.weight(1f)
+                )
             }
+        }
+    }
+
+    // Source Choice Dialog for Tools utilities (Gallery vs File Manager)
+    val toolRequest = pendingToolForSourceDialog
+    if (toolRequest != null) {
+        val (toolMode, toolTitle) = toolRequest
+        AlertDialog(
+            onDismissRequest = { pendingToolForSourceDialog = null },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = "$toolTitle — ${strings.pickSourceTitle}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ToolSourceGridCard(
+                        title = strings.fromGalleryBtn,
+                        subtitle = strings.pickVideoBtn,
+                        icon = Icons.Rounded.PhotoLibrary,
+                        tint = colors.accent,
+                        onClick = {
+                            pendingToolForSourceDialog = null
+                            onLaunchToolFromGallery(toolMode)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ToolSourceGridCard(
+                        title = strings.fromFilesBtn,
+                        subtitle = strings.singleFileBoxSub,
+                        icon = Icons.Rounded.FolderOpen,
+                        tint = colors.accent,
+                        onClick = {
+                            pendingToolForSourceDialog = null
+                            onLaunchToolFromFiles(toolMode)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingToolForSourceDialog = null }) {
+                    Text(strings.close, color = colors.inkSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ToolSourceGridCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMinabColors.current
+    Surface(
+        shape = RoundedCornerShape(MinabRadius.Card),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = modifier
+            .clip(RoundedCornerShape(MinabRadius.Card))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(MinabRadius.Control))
+                    .background(tint.copy(alpha = 0.13f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioUtilityRowCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val colors = LocalMinabColors.current
+    Surface(
+        shape = RoundedCornerShape(MinabRadius.Card),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(MinabRadius.Card))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(MinabRadius.Control))
+                    .background(tint.copy(alpha = 0.13f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.inkMuted
+            )
         }
     }
 }

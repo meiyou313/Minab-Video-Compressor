@@ -74,6 +74,8 @@ private fun localizedCopy(
         AppAppearance.LIGHT to lightName,
         AppAppearance.DARK to darkName,
         AppAppearance.GOLD to goldName,
+        AppAppearance.ROSE to "Soft Rose",
+        AppAppearance.MIDNIGHT to "Midnight",
         AppAppearance.AMOLED to "AMOLED",
         AppAppearance.SYSTEM to systemName
     ),
@@ -83,6 +85,9 @@ private fun localizedCopy(
         AppThemePalette.TERRACOTTA to "Orange",
         AppThemePalette.COBALT to "Cobalt",
         AppThemePalette.SAGE to "Emerald",
+        AppThemePalette.AMETHYST to "Amethyst",
+        AppThemePalette.OCEAN to "Ocean",
+        AppThemePalette.CRIMSON to "Crimson",
         AppThemePalette.DYNAMIC to "Dynamic"
     ),
     resolutionLabel = resolutionLabel,

@@ -31,7 +31,32 @@ data class AppUiExtras(
     val bgOptimizedBadge: String = "Optimized",
     val pinchZoomHint: String = "Drag split · Pinch to zoom",
     val resetZoomLabel: String = "Reset zoom",
-    val aspectCropPreviewLabel: String = "Crop Preview"
+    val aspectCropPreviewLabel: String = "Crop Preview",
+    val navTools: String = "Tools",
+    val singleFileBoxTitle: String = "Pick video from File Manager",
+    val singleFileBoxSub: String = "Folders, SD card & Downloads",
+    val toolsBatchGroup: String = "Batch Compression",
+    val toolsUtilsGroup: String = "Audio & Studio Tools",
+    val toolBatchSub: String = "Multiple videos queue",
+    val toolExtractAudioTitle: String = "Extract Audio",
+    val toolExtractAudioSub: String = "MP3 / M4A original quality",
+    val toolLosslessTrimTitle: String = "Lossless Trim",
+    val toolLosslessTrimSub: String = "Instant cut, zero re-encode",
+    val toolMergeTitle: String = "Merge Videos",
+    val toolMergeSub: String = "Combine multiple clips",
+    val toolGifTitle: String = "Video to GIF / WebP",
+    val toolGifSub: String = "Animated sticker from clip",
+    val pickSourceTitle: String = "Choose Source",
+    val fromGalleryBtn: String = "From Gallery",
+    val fromFilesBtn: String = "From File Manager",
+    val audioUpscaleBlockedMsg: String = "Source audio is lower; raising bitrate won't improve quality.",
+    val sampleRateBlockedMsg: String = "Source sample rate is lower than this option.",
+    val colorPreviewLabel: String = "Color & Tone Preview",
+    val filterPreviewLabel: String = "Visual Filter Preview",
+    val watermarkDragHint: String = "Drag watermark directly on preview",
+    val watermarkFontLabel: String = "Watermark Font",
+    val customPresetsPageTitle: String = "Custom Presets",
+    val customPresetsSafeNote: String = "Videos always open with Smart Auto defaults so nothing gets misconfigured. Save custom presets here and apply them from the Presets menu."
 )
 
 @Immutable
@@ -296,6 +321,31 @@ class AppStrings(
     val pinchZoomHint: String get() = extras.pinchZoomHint
     val resetZoomLabel: String get() = extras.resetZoomLabel
     val aspectCropPreviewLabel: String get() = extras.aspectCropPreviewLabel
+    val navTools: String get() = extras.navTools
+    val singleFileBoxTitle: String get() = extras.singleFileBoxTitle
+    val singleFileBoxSub: String get() = extras.singleFileBoxSub
+    val toolsBatchGroup: String get() = extras.toolsBatchGroup
+    val toolsUtilsGroup: String get() = extras.toolsUtilsGroup
+    val toolBatchSub: String get() = extras.toolBatchSub
+    val toolExtractAudioTitle: String get() = extras.toolExtractAudioTitle
+    val toolExtractAudioSub: String get() = extras.toolExtractAudioSub
+    val toolLosslessTrimTitle: String get() = extras.toolLosslessTrimTitle
+    val toolLosslessTrimSub: String get() = extras.toolLosslessTrimSub
+    val toolMergeTitle: String get() = extras.toolMergeTitle
+    val toolMergeSub: String get() = extras.toolMergeSub
+    val toolGifTitle: String get() = extras.toolGifTitle
+    val toolGifSub: String get() = extras.toolGifSub
+    val pickSourceTitle: String get() = extras.pickSourceTitle
+    val fromGalleryBtn: String get() = extras.fromGalleryBtn
+    val fromFilesBtn: String get() = extras.fromFilesBtn
+    val audioUpscaleBlockedMsg: String get() = extras.audioUpscaleBlockedMsg
+    val sampleRateBlockedMsg: String get() = extras.sampleRateBlockedMsg
+    val colorPreviewLabel: String get() = extras.colorPreviewLabel
+    val filterPreviewLabel: String get() = extras.filterPreviewLabel
+    val watermarkDragHint: String get() = extras.watermarkDragHint
+    val watermarkFontLabel: String get() = extras.watermarkFontLabel
+    val customPresetsPageTitle: String get() = extras.customPresetsPageTitle
+    val customPresetsSafeNote: String get() = extras.customPresetsSafeNote
 
     fun copyLocalized(
         tagline: String = this.tagline,
@@ -593,7 +643,7 @@ val PersianStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "فشرده‌ساز آفلاین ویدیو",
-    versionBadge = "v0.2.3",
+    versionBadge = "v0.2.4",
     gplBadge = "GPLv3",
     dropZoneTitle = "ویدیو را انتخاب کنید",
     dropZoneSub = "MP4 · MOV · MKV · WebM — پردازش کاملاً آفلاین",
@@ -621,12 +671,17 @@ val PersianStrings = AppStrings(
         AppThemePalette.TERRACOTTA to "نارنجی میناب",
         AppThemePalette.COBALT to "کبالت",
         AppThemePalette.SAGE to "سبز زمردی",
+        AppThemePalette.AMETHYST to "بنفش آمیتیست",
+        AppThemePalette.OCEAN to "فیروزه‌ای اقیانوس",
+        AppThemePalette.CRIMSON to "یاقوتی",
         AppThemePalette.DYNAMIC to "پویای سیستم"
     ),
     appearanceNames = mapOf(
         AppAppearance.LIGHT to "روشن",
-        AppAppearance.DARK to "تیره",
         AppAppearance.GOLD to "طلایی",
+        AppAppearance.ROSE to "رز ملایم",
+        AppAppearance.DARK to "تیره",
+        AppAppearance.MIDNIGHT to "سرمه‌ای شب",
         AppAppearance.AMOLED to "آمولد",
         AppAppearance.SYSTEM to "سیستم"
     ),
@@ -756,12 +811,14 @@ val PersianStrings = AppStrings(
     ),
     fpsLabel = mapOf(
         TargetFramerate.VFR_ORIGINAL to "Source",
+        TargetFramerate.FPS_60 to "60 fps",
         TargetFramerate.FPS_30 to "30 fps",
         TargetFramerate.FPS_24 to "24 fps"
     ),
     audioLabelMap = mapOf(
         AudioMode.AAC_128 to "AAC 128k",
         AudioMode.AAC_96 to "AAC 96k",
+        AudioMode.AAC_64 to "AAC 64k",
         AudioMode.AAC_192 to "AAC 192k",
         AudioMode.COPY to "Copy",
         AudioMode.MUTE to "Mute"
@@ -899,7 +956,32 @@ val PersianStrings = AppStrings(
         bgOptimizedBadge = "محدود",
         pinchZoomHint = "اسپلیت را بکشید · با دو انگشت زوم کنید",
         resetZoomLabel = "بازنشانی زوم",
-        aspectCropPreviewLabel = "پیشنمایش برش"
+        aspectCropPreviewLabel = "پیشنمایش برش",
+        navTools = "ابزارها",
+        singleFileBoxTitle = "انتخاب تک ویدیو از فایل منیجر",
+        singleFileBoxSub = "پوشه‌ها، کارت حافظه و دانلودها",
+        toolsBatchGroup = "فشرده‌سازی گروهی",
+        toolsUtilsGroup = "ابزارهای ویدیو و صدا",
+        toolBatchSub = "چند ویدیو همزمان",
+        toolExtractAudioTitle = "استخراج صدا",
+        toolExtractAudioSub = "MP3 / M4A با کیفیت اصلی",
+        toolLosslessTrimTitle = "برش فوری بدون افت",
+        toolLosslessTrimSub = "برش در چند ثانیه بدون افت کیفیت",
+        toolMergeTitle = "ادغام ویدیوها",
+        toolMergeSub = "چسباندن چند ویدیو به هم",
+        toolGifTitle = "ساخت GIF / WebP",
+        toolGifSub = "استیکر متحرک از ویدیو",
+        pickSourceTitle = "انتخاب منبع فایل",
+        fromGalleryBtn = "از گالری",
+        fromFilesBtn = "از فایل منیجر",
+        audioUpscaleBlockedMsg = "بیت‌ریت صدای فایل اصلی کمتر است؛ افزایش آن کیفیت را بالا نمی‌برد.",
+        sampleRateBlockedMsg = "نرخ نمونه‌برداری فایل اصلی از این گزینه کمتر است.",
+        colorPreviewLabel = "پیشنمایش رنگ و نور",
+        filterPreviewLabel = "پیشنمایش فیلتر و چرخش",
+        watermarkDragHint = "واترمارک را روی تصویر بکشید",
+        watermarkFontLabel = "فونت واترمارک",
+        customPresetsPageTitle = "پریست‌های شخصی",
+        customPresetsSafeNote = "ویدیوها همیشه با تنظیمات ایمن و هوشمند باز می‌شوند تا خرابکاری پیش نیاید؛ پریست‌های دلخواهتان را اینجا بسازید و از منوی پریست‌ها انتخاب کنید."
     )
 )
 
@@ -907,7 +989,7 @@ val EnglishStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "Offline Video & HandBrake Studio",
-    versionBadge = "v0.2.3",
+    versionBadge = "v0.2.4",
     gplBadge = "GPLv3",
     dropZoneTitle = "Select a video to compress",
     dropZoneSub = "MP4 · MOV · MKV · WebM — 100% offline",
@@ -935,12 +1017,17 @@ val EnglishStrings = AppStrings(
         AppThemePalette.TERRACOTTA to "Minab Orange",
         AppThemePalette.COBALT to "Cobalt",
         AppThemePalette.SAGE to "Emerald",
+        AppThemePalette.AMETHYST to "Amethyst",
+        AppThemePalette.OCEAN to "Ocean",
+        AppThemePalette.CRIMSON to "Crimson",
         AppThemePalette.DYNAMIC to "System Dynamic"
     ),
     appearanceNames = mapOf(
         AppAppearance.LIGHT to "Light",
-        AppAppearance.DARK to "Dark",
         AppAppearance.GOLD to "Gold",
+        AppAppearance.ROSE to "Soft Rose",
+        AppAppearance.DARK to "Dark",
+        AppAppearance.MIDNIGHT to "Midnight",
         AppAppearance.AMOLED to "AMOLED",
         AppAppearance.SYSTEM to "System"
     ),
@@ -1070,12 +1157,14 @@ val EnglishStrings = AppStrings(
     ),
     fpsLabel = mapOf(
         TargetFramerate.VFR_ORIGINAL to "Source",
+        TargetFramerate.FPS_60 to "60 fps",
         TargetFramerate.FPS_30 to "30 fps",
         TargetFramerate.FPS_24 to "24 fps"
     ),
     audioLabelMap = mapOf(
         AudioMode.AAC_128 to "AAC 128k",
         AudioMode.AAC_96 to "AAC 96k",
+        AudioMode.AAC_64 to "AAC 64k",
         AudioMode.AAC_192 to "AAC 192k",
         AudioMode.COPY to "Copy",
         AudioMode.MUTE to "Mute"

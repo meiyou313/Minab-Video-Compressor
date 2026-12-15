@@ -14,6 +14,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,7 +60,6 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -170,6 +171,7 @@ fun StudioScreen(
     var showProSheet by remember { mutableStateOf(false) }
     var showPresetsMenu by remember { mutableStateOf(false) }
     var speedToggleExpanded by remember(primaryVideo?.uri) { mutableStateOf(abs(config.speedMultiplier - 1f) >= 0.02f) }
+    var audioWarnMsg by remember(primaryVideo?.uri) { mutableStateOf<String?>(null) }
     var sheetEntrySnapshot by remember { mutableStateOf<CompressionConfig?>(null) }
     var isInlinePlaying by remember(primaryVideo?.uri) { mutableStateOf(false) }
     var pendingUpscaleResolution by remember { mutableStateOf<TargetResolution?>(null) }
@@ -288,7 +290,9 @@ fun StudioScreen(
                         DropdownMenu(
                             expanded = showPresetsMenu,
                             onDismissRequest = { showPresetsMenu = false },
-                            modifier = Modifier.background(colors.surface)
+                            modifier = Modifier
+                                .background(colors.surface)
+                                .widthIn(min = 178.dp, max = 230.dp)
                         ) {
                             listOf(
                                 CompressionPreset.SOCIAL to strings.presetSmall,
@@ -296,76 +300,95 @@ fun StudioScreen(
                                 CompressionPreset.ARCHIVE to strings.presetHighQuality
                             ).forEach { (preset, label) ->
                                 val isSel = config.preset == preset
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
-                                            ),
-                                            color = if (isSel) colors.accent else colors.ink
-                                        )
-                                    },
-                                    trailingIcon = if (isSel) {
-                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp)) }
-                                    } else null,
-                                    onClick = {
-                                        showPresetsMenu = false
-                                        val applied = HandBrakeCommandBuilder.applyPreset(config, preset)
-                                        onUpdateConfig(HandBrakeCommandBuilder.clampResolutionForSource(applied, primaryVideo))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            showPresetsMenu = false
+                                            val applied = HandBrakeCommandBuilder.applyPreset(config, preset)
+                                            onUpdateConfig(HandBrakeCommandBuilder.clampResolutionForSource(applied, primaryVideo))
+                                        }
+                                        .background(if (isSel) colors.accentSoft else Color.Transparent)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isSel) colors.accent else colors.ink
+                                    )
+                                    if (isSel) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
                                     }
-                                )
+                                }
                             }
 
                             if (savedPresets.isNotEmpty()) {
-                                HorizontalDivider(color = colors.border)
+                                HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 2.dp))
                                 savedPresets.forEach { custom ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(custom.name, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
-                                                Text(
-                                                    text = ltrIsolate("${custom.config.codec.label} · RF ${custom.config.rf} · ${strings.resLabel[custom.config.resolution] ?: ""}"),
-                                                    style = MinabMono.bodySmall,
-                                                    color = colors.inkSecondary
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                showPresetsMenu = false
+                                                val applied = custom.config.copy(
+                                                    trimStartMs = config.trimStartMs,
+                                                    trimEndMs = config.trimEndMs
                                                 )
+                                                onUpdateConfig(HandBrakeCommandBuilder.clampResolutionForSource(applied, primaryVideo))
                                             }
-                                        },
-                                        trailingIcon = {
-                                            IconButton(
-                                                onClick = { onDeleteCustomPreset(custom.id) },
-                                                modifier = Modifier.size(26.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colors.danger, modifier = Modifier.size(16.dp))
-                                            }
-                                        },
-                                        onClick = {
-                                            showPresetsMenu = false
-                                            onUpdateConfig(
-                                                custom.config.copy(trimStartMs = config.trimStartMs, trimEndMs = config.trimEndMs)
+                                            .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = custom.name,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                                color = colors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = ltrIsolate("${custom.config.codec.label} · RF ${custom.config.rf} · ${strings.resLabel[custom.config.resolution] ?: ""}"),
+                                                style = MinabMono.bodySmall.copy(fontSize = 10.sp),
+                                                color = colors.inkSecondary,
+                                                maxLines = 1
                                             )
                                         }
-                                    )
+                                        IconButton(
+                                            onClick = { onDeleteCustomPreset(custom.id) },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = colors.danger, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
                                 }
                             }
 
-                            HorizontalDivider(color = colors.border)
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                                },
-                                text = {
-                                    Text(
-                                        text = strings.savePresetBtn,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.accent
-                                    )
-                                },
-                                onClick = {
-                                    showPresetsMenu = false
-                                    showQuickSavePresetDialog = true
-                                }
-                            )
+                            HorizontalDivider(color = colors.border, modifier = Modifier.padding(vertical = 2.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showPresetsMenu = false
+                                        showQuickSavePresetDialog = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = strings.savePresetBtn,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                                    color = colors.accent
+                                )
+                            }
                         }
                     }
                 }
@@ -493,9 +516,34 @@ fun StudioScreen(
                                 StudioMonoBadge(ltrIsolate(formatClockMs(primaryVideo.durationMs)))
                             }
 
-                            // Item #15 (Screenshot 55): Top-right source resolution & audio bitrate micro badge
-                            Box(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)) {
-                                StudioMonoBadge(ltrIsolate("${primaryVideo.resolutionBadge} · ${primaryVideo.audioBitrateKbps}k"))
+                            // Item #4: Structured 3-line labeled micro metadata badge at top-right
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Control),
+                                color = Color.Black.copy(alpha = 0.68f),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = ltrIsolate("Res: ${primaryVideo.resolutionBadge}"),
+                                        style = MinabMono.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = ltrIsolate("Audio: ${primaryVideo.audioBitrateKbps}k"),
+                                        style = MinabMono.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                        color = Color.White.copy(alpha = 0.90f)
+                                    )
+                                    Text(
+                                        text = ltrIsolate("Size: ${formatMb(primaryVideo.sizeMb)}"),
+                                        style = MinabMono.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                        color = Color.White.copy(alpha = 0.90f)
+                                    )
+                                }
                             }
 
                             val trimActive = showTrim || config.trimStartMs > 0L || config.trimEndMs != null
@@ -553,7 +601,20 @@ fun StudioScreen(
                             }
                         }
 
-                        // 2. Target Exact Size (MB) above Resolution (Item #19)
+                        if (config.outputMode == OutputMode.EXTRACT_AUDIO_MP3 || config.outputMode == OutputMode.EXTRACT_AUDIO_M4A) {
+                            EditorialSegmentedControl(
+                                options = listOf(
+                                    SegmentOption(OutputMode.EXTRACT_AUDIO_M4A, strings.outputModeNames[OutputMode.EXTRACT_AUDIO_M4A] ?: "Extract M4A"),
+                                    SegmentOption(OutputMode.EXTRACT_AUDIO_MP3, strings.outputModeNames[OutputMode.EXTRACT_AUDIO_MP3] ?: "Extract MP3")
+                                ),
+                                selected = config.outputMode,
+                                onSelect = { onUpdateConfig(config.copy(outputMode = it)) },
+                                useAccentFill = true,
+                                height = 38.dp
+                            )
+                        }
+
+                        // 2. Target Exact Size (MB) + Item #7: Playback Speed directly underneath
                         val isTargetSize = config.preset == CompressionPreset.TARGET_SIZE
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -610,10 +671,75 @@ fun StudioScreen(
                             }
                         }
 
+                        // Item #7: Playback Speed moved directly below Target Exact Size
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = strings.speedToggleLabel,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.ink
+                                    )
+                                    if (speedToggleExpanded || abs(config.speedMultiplier - 1f) >= 0.02f) {
+                                        Text(
+                                            text = ltrIsolate(String.format(Locale.US, "%.2f×", config.speedMultiplier)),
+                                            style = MinabMono.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.accent
+                                        )
+                                    }
+                                }
+
+                                Switch(
+                                    checked = speedToggleExpanded || abs(config.speedMultiplier - 1f) >= 0.02f,
+                                    onCheckedChange = { checked ->
+                                        speedToggleExpanded = checked
+                                        if (!checked) {
+                                            onUpdateConfig(config.copy(speedMultiplier = 1f))
+                                        }
+                                    }
+                                )
+                            }
+
+                            AnimatedVisibility(visible = speedToggleExpanded || abs(config.speedMultiplier - 1f) >= 0.02f) {
+                                val origClipMs = ((config.trimEndMs ?: primaryVideo.durationMs) - config.trimStartMs).coerceAtLeast(1000L)
+                                val newDurMs = (origClipMs / config.speedMultiplier.coerceIn(0.5f, 4f)).toLong()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Slider(
+                                        value = config.speedMultiplier,
+                                        valueRange = 0.5f..4.0f,
+                                        onValueChange = { raw ->
+                                            val snapped = (raw * 20f).roundToInt() / 20f
+                                            onUpdateConfig(config.copy(speedMultiplier = snapped.coerceIn(0.5f, 4f)))
+                                        },
+                                        colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = ltrIsolate("${formatClockMs(origClipMs)}→${formatClockMs(newDurMs)}"),
+                                        style = MinabMono.bodySmall,
+                                        color = colors.inkSecondary
+                                    )
+                                }
+                            }
+                        }
+
                         HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
 
-                        // 3. Compact Resolution Grid (Items #16, #17, #18: No "Optimal: •", smaller pills, dark bg + green outline)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // 3. Compact Resolution Grid + Item #6: Codec & Format directly underneath Resolution
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = strings.resolutionLabel,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -645,6 +771,34 @@ fun StudioScreen(
                                     }
                                     repeat(3 - rowChoices.size) { Spacer(modifier = Modifier.weight(1f)) }
                                 }
+                            }
+
+                            // Item #6: Codec (H.264/HEVC/AV1) & Format (MP4/MOV/MKV/WebM) placed right under Resolution
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                EditorialSegmentedControl(
+                                    options = VideoCodec.entries.map {
+                                        SegmentOption(it, if (it == VideoCodec.H265) "HEVC" else it.label)
+                                    },
+                                    selected = config.codec,
+                                    onSelect = { onUpdateConfig(config.copy(codec = it)) },
+                                    useAccentFill = true,
+                                    height = 36.dp,
+                                    compact = true,
+                                    modifier = Modifier.weight(0.95f)
+                                )
+
+                                EditorialSegmentedControl(
+                                    options = OutputContainer.entries.map { SegmentOption(it, it.label) },
+                                    selected = config.container,
+                                    onSelect = { onUpdateConfig(config.copy(container = it)) },
+                                    useAccentFill = true,
+                                    height = 36.dp,
+                                    compact = true,
+                                    modifier = Modifier.weight(1.25f)
+                                )
                             }
                         }
 
@@ -785,126 +939,77 @@ fun StudioScreen(
                                 )
                             }
 
-                            // Inline Audio Quality Chips right on main screen (Req #17)
+                            // Item #5: Smart Audio Quality Chips (Original + 64k/96k/128k/192k; dims options > source)
                             AnimatedVisibility(visible = config.audioMode != AudioMode.MUTE) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(
-                                        AudioMode.COPY to "Original",
-                                        AudioMode.AAC_192 to "192k",
-                                        AudioMode.AAC_128 to "128k",
-                                        AudioMode.AAC_96 to "96k"
-                                    ).forEach { (mode, shortLbl) ->
-                                        TactileChip(
-                                            text = ltrIsolate(shortLbl),
-                                            selected = config.audioMode == mode,
-                                            onClick = { onUpdateConfig(config.copy(audioMode = mode)) },
-                                            modifier = Modifier.weight(1f),
-                                            height = 32.dp
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Compact Dual Codec & Format Segmented Bars (WebM fits cleanly without truncation!)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                EditorialSegmentedControl(
-                                    options = VideoCodec.entries.map {
-                                        SegmentOption(it, if (it == VideoCodec.H265) "HEVC" else it.label)
-                                    },
-                                    selected = config.codec,
-                                    onSelect = { onUpdateConfig(config.copy(codec = it)) },
-                                    useAccentFill = true,
-                                    height = 36.dp,
-                                    compact = true,
-                                    modifier = Modifier.weight(0.95f)
-                                )
-
-                                EditorialSegmentedControl(
-                                    options = OutputContainer.entries.map { SegmentOption(it, it.label) },
-                                    selected = config.container,
-                                    onSelect = { onUpdateConfig(config.copy(container = it)) },
-                                    useAccentFill = true,
-                                    height = 36.dp,
-                                    compact = true,
-                                    modifier = Modifier.weight(1.25f)
-                                )
-                            }
-                        }
-
-                        // Item #9: Inline Playback Speed Toggle (off by default; expands speed slider on demand)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(18.dp))
-                                    Text(
-                                        text = strings.speedToggleLabel,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = colors.ink
-                                    )
-                                    if (speedToggleExpanded || abs(config.speedMultiplier - 1f) >= 0.02f) {
-                                        Text(
-                                            text = ltrIsolate(String.format(Locale.US, "%.2f×", config.speedMultiplier)),
-                                            style = MinabMono.bodySmall.copy(fontWeight = FontWeight.Bold),
-                                            color = colors.accent
-                                        )
-                                    }
-                                }
-
-                                Switch(
-                                    checked = speedToggleExpanded || abs(config.speedMultiplier - 1f) >= 0.02f,
-                                    onCheckedChange = { checked ->
-                                        speedToggleExpanded = checked
-                                        if (!checked) {
-                                            onUpdateConfig(config.copy(speedMultiplier = 1f))
-                                        }
-                                    }
-                                )
-                            }
-
-                            AnimatedVisibility(visible = speedToggleExpanded || abs(config.speedMultiplier - 1f) >= 0.02f) {
-                                val origClipMs = ((config.trimEndMs ?: primaryVideo.durationMs) - config.trimStartMs).coerceAtLeast(1000L)
-                                val newDurMs = (origClipMs / config.speedMultiplier.coerceIn(0.5f, 4f)).toLong()
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Slider(
-                                            value = config.speedMultiplier,
-                                            valueRange = 0.5f..4.0f,
-                                            onValueChange = { raw ->
-                                                val snapped = (raw * 20f).roundToInt() / 20f
-                                                onUpdateConfig(config.copy(speedMultiplier = snapped.coerceIn(0.5f, 4f)))
-                                            },
-                                            colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        listOf(
+                                            AudioMode.COPY to "Original",
+                                            AudioMode.AAC_64 to "64k",
+                                            AudioMode.AAC_96 to "96k",
+                                            AudioMode.AAC_128 to "128k",
+                                            AudioMode.AAC_192 to "192k"
+                                        ).forEach { (mode, shortLbl) ->
+                                            val allowed = HandBrakeCommandBuilder.isAudioBitrateAllowed(mode, primaryVideo.audioBitrateKbps)
+                                            val isSel = config.audioMode == mode
+                                            Surface(
+                                                shape = RoundedCornerShape(MinabRadius.Control),
+                                                color = when {
+                                                    isSel -> colors.accent
+                                                    else -> colors.surfaceSubtle
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        isSel -> colors.accent
+                                                        else -> colors.border
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(32.dp)
+                                                    .alpha(if (allowed) 1f else 0.42f)
+                                                    .clip(RoundedCornerShape(MinabRadius.Control))
+                                                    .clickable {
+                                                        if (allowed) {
+                                                            audioWarnMsg = null
+                                                            onUpdateConfig(config.copy(audioMode = mode))
+                                                        } else {
+                                                            audioWarnMsg = strings.audioUpscaleBlockedMsg
+                                                        }
+                                                    }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
+                                                    Text(
+                                                        text = ltrIsolate(shortLbl),
+                                                        style = MinabMono.bodySmall.copy(
+                                                            fontSize = 11.sp,
+                                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                                        ),
+                                                        color = if (isSel) Color.White else colors.ink,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    AnimatedVisibility(visible = !audioWarnMsg.isNullOrBlank()) {
                                         Text(
-                                            text = ltrIsolate("${formatClockMs(origClipMs)}→${formatClockMs(newDurMs)}"),
-                                            style = MinabMono.bodySmall,
-                                            color = colors.inkSecondary
+                                            text = audioWarnMsg.orEmpty(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.warning
                                         )
                                     }
                                 }
                             }
                         }
 
-                        // 6. Minimal Zero-Truncation Before -> After Comparison Box (Item #10, Screenshot 33)
+                        // 6. Minimal Zero-Truncation Before -> After Comparison Box
                         val beforeCompactBitrate = if (primaryVideo.bitrateBps > 0L) {
                             String.format(Locale.US, "%.1fM", primaryVideo.bitrateBps / 1_000_000f)
                         } else {

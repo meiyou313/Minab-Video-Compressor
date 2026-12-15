@@ -255,7 +255,8 @@ object CompressionCoordinator {
                             resolutionLabel = resLabel,
                             elapsedMs = elapsedMs,
                             timestampMs = System.currentTimeMillis(),
-                            outputContainer = effectiveConfig.container
+                            outputContainer = effectiveConfig.container,
+                            speedMultiplier = if (effectiveConfig.outputMode == OutputMode.COMPRESS_VIDEO) effectiveConfig.speedMultiplier else 1f
                         )
                         prefsRepo.addCompressionRecord(record)
                         latestCompleted = record

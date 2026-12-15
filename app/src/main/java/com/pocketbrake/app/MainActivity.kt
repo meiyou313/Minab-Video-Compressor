@@ -45,6 +45,7 @@ import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.SubtitleMode
 import com.pocketbrake.app.ui.AppRoute
 import com.pocketbrake.app.ui.MainViewModel
@@ -90,6 +91,7 @@ class MainActivity : ComponentActivity() {
             val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
+            var pendingToolMode by remember { mutableStateOf(OutputMode.COMPRESS_VIDEO) }
 
             val bugErrorCount = remember(bugLogs) {
                 bugLogs.count { it.level == BugLogLevel.ERROR || it.level == BugLogLevel.CRASH }
@@ -98,8 +100,8 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val isDark = when (prefs.appearance) {
                 AppAppearance.SYSTEM -> systemDark
-                AppAppearance.DARK, AppAppearance.AMOLED -> true
-                AppAppearance.LIGHT, AppAppearance.GOLD -> false
+                AppAppearance.DARK, AppAppearance.AMOLED, AppAppearance.MIDNIGHT -> true
+                AppAppearance.LIGHT, AppAppearance.GOLD, AppAppearance.ROSE -> false
             }
 
             val view = LocalView.current
@@ -126,24 +128,40 @@ class MainActivity : ComponentActivity() {
             val singleVideoPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.PickVisualMedia()
             ) { uri ->
+                val mode = pendingToolMode
+                pendingToolMode = OutputMode.COMPRESS_VIDEO
                 if (uri != null) {
-                    viewModel.loadPickedVideos(listOf(uri))
+                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode)
+                }
+            }
+
+            val singleFilePicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                val mode = pendingToolMode
+                pendingToolMode = OutputMode.COMPRESS_VIDEO
+                if (uri != null) {
+                    viewModel.loadPickedVideos(listOf(uri), initialMode = mode)
                 }
             }
 
             val multiGalleryPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
             ) { uris ->
+                val mode = pendingToolMode
+                pendingToolMode = OutputMode.COMPRESS_VIDEO
                 if (uris.isNotEmpty()) {
-                    viewModel.loadPickedVideos(uris)
+                    viewModel.loadPickedVideos(uris, initialMode = mode)
                 }
             }
 
             val multiFilesPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenMultipleDocuments()
             ) { uris ->
+                val mode = pendingToolMode
+                pendingToolMode = OutputMode.COMPRESS_VIDEO
                 if (uris.isNotEmpty()) {
-                    viewModel.loadPickedVideos(uris)
+                    viewModel.loadPickedVideos(uris, initialMode = mode)
                 }
             }
 
@@ -240,17 +258,44 @@ class MainActivity : ComponentActivity() {
                                         bugErrorCount = bugErrorCount,
                                         onOpenSettings = { viewModel.navigateTo(AppRoute.SETTINGS) },
                                         onPickSingleVideo = {
+                                            pendingToolMode = OutputMode.COMPRESS_VIDEO
                                             singleVideoPicker.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                             )
                                         },
+                                        onPickSingleFile = {
+                                            pendingToolMode = OutputMode.COMPRESS_VIDEO
+                                            singleFilePicker.launch(arrayOf("video/*"))
+                                        },
                                         onPickBatchGallery = {
+                                            pendingToolMode = OutputMode.COMPRESS_VIDEO
                                             multiGalleryPicker.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                             )
                                         },
                                         onPickBatchFiles = {
+                                            pendingToolMode = OutputMode.COMPRESS_VIDEO
                                             multiFilesPicker.launch(arrayOf("video/*"))
+                                        },
+                                        onLaunchToolFromGallery = { toolMode ->
+                                            pendingToolMode = toolMode
+                                            if (toolMode == OutputMode.MERGE_VIDEOS) {
+                                                multiGalleryPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            } else {
+                                                singleVideoPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            }
+                                        },
+                                        onLaunchToolFromFiles = { toolMode ->
+                                            pendingToolMode = toolMode
+                                            if (toolMode == OutputMode.MERGE_VIDEOS) {
+                                                multiFilesPicker.launch(arrayOf("video/*"))
+                                            } else {
+                                                singleFilePicker.launch(arrayOf("video/*"))
+                                            }
                                         },
                                         onResumeProcessingView = {
                                             viewModel.navigateTo(AppRoute.PROCESSING)

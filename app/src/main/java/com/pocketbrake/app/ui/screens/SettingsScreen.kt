@@ -224,10 +224,8 @@ fun SettingsScreen(
                 SettingsNavRow(
                     icon = Icons.Rounded.Tune,
                     iconTint = colors.accent,
-                    title = strings.settingsDefaultQualityTitle,
-                    subtitle = ltrIsolate(
-                        "${prefs.defaultConfig.codec.label} · ${strings.resLabel[prefs.defaultConfig.resolution] ?: "1080p"} · RF ${prefs.defaultConfig.rf} · ${prefs.savedPresets.size} profiles"
-                    ),
+                    title = strings.customPresetsPageTitle,
+                    subtitle = ltrIsolate("${prefs.savedPresets.size} · Smart Auto"),
                     onClick = onOpenDefaultQuality
                 )
                 HorizontalDivider(color = colors.border)
@@ -506,28 +504,25 @@ fun AppearanceSettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.appearanceTitle, style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary)
 
-                // Row 1: Light, Dark, Gold
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(AppAppearance.LIGHT, AppAppearance.DARK, AppAppearance.GOLD).forEach { app ->
-                        TactileChip(
-                            text = strings.appearanceNames[app] ?: app.name,
-                            selected = prefs.appearance == app,
-                            onClick = { onSetAppearance(app) },
-                            modifier = Modifier.weight(1f),
-                            height = 42.dp
-                        )
-                    }
-                }
-                // Row 2: AMOLED, System
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(AppAppearance.AMOLED, AppAppearance.SYSTEM).forEach { app ->
-                        TactileChip(
-                            text = strings.appearanceNames[app] ?: app.name,
-                            selected = prefs.appearance == app,
-                            onClick = { onSetAppearance(app) },
-                            modifier = Modifier.weight(1f),
-                            height = 42.dp
-                        )
+                val appearanceRows = AppAppearance.entries.chunked(2)
+                appearanceRows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { app ->
+                            ThemeAppearancePreviewCard(
+                                appearance = app,
+                                label = strings.appearanceNames[app] ?: app.name,
+                                selected = prefs.appearance == app,
+                                accentFallback = colors.accent,
+                                onClick = { onSetAppearance(app) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -536,56 +531,65 @@ fun AppearanceSettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.paletteTitle, style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AppThemePalette.entries.forEach { pal ->
-                        val selected = prefs.palette == pal
-                        val swatch = when (pal) {
-                            AppThemePalette.TERRACOTTA -> if (prefs.appearance == AppAppearance.GOLD) Color(0xFFB68328) else Color(0xFFE04420)
-                            AppThemePalette.COBALT -> Color(0xFF255BE3)
-                            AppThemePalette.SAGE -> Color(0xFF167953)
-                            AppThemePalette.DYNAMIC -> colors.accent
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(MinabRadius.Control))
-                                .background(if (selected) colors.surface else colors.surfaceSubtle)
-                                .border(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) colors.accent else colors.border,
-                                    shape = RoundedCornerShape(MinabRadius.Control)
-                                )
-                                .clickable { onSetPalette(pal) }
-                                .padding(vertical = 12.dp, horizontal = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(swatch),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
+                val paletteRows = AppThemePalette.entries.chunked(4)
+                paletteRows.forEach { rowPalettes ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowPalettes.forEach { pal ->
+                            val selected = prefs.palette == pal
+                            val swatch = when (pal) {
+                                AppThemePalette.TERRACOTTA -> if (prefs.appearance == AppAppearance.GOLD) Color(0xFFB68328) else Color(0xFFE04420)
+                                AppThemePalette.COBALT -> Color(0xFF255BE3)
+                                AppThemePalette.SAGE -> Color(0xFF167953)
+                                AppThemePalette.AMETHYST -> Color(0xFF7B4FD6)
+                                AppThemePalette.OCEAN -> Color(0xFF0E7A8A)
+                                AppThemePalette.CRIMSON -> Color(0xFFC9304C)
+                                AppThemePalette.DYNAMIC -> colors.accent
                             }
-                            Text(
-                                text = strings.paletteNames[pal] ?: pal.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) colors.ink else colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(MinabRadius.Control))
+                                    .background(if (selected) colors.surface else colors.surfaceSubtle)
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) colors.accent else colors.border,
+                                        shape = RoundedCornerShape(MinabRadius.Control)
+                                    )
+                                    .clickable { onSetPalette(pal) }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = strings.paletteNames[pal] ?: pal.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) colors.ink else colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        repeat(4 - rowPalettes.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -685,7 +689,7 @@ fun DefaultQualitySettingsScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        SettingsTopBar(title = strings.settingsDefaultQualityTitle, onBack = onBack)
+        SettingsTopBar(title = strings.customPresetsPageTitle, onBack = onBack)
         HorizontalDivider(color = colors.border)
 
         Column(
@@ -695,6 +699,20 @@ fun DefaultQualitySettingsScreen(
                 .padding(MinabSpace.Lg),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            Surface(
+                shape = RoundedCornerShape(MinabRadius.Control),
+                color = colors.accentSoft,
+                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.28f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = strings.customPresetsSafeNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.ink,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+
             // Saved Profiles Manager (Requirement #18)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -1165,17 +1183,20 @@ fun UpdateCheckDialog(
                                     color = colors.ink
                                 )
                                 if (res.changelog.isNotBlank()) {
-                                    Text(strings.whatsNewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 180.dp)
-                                            .clip(RoundedCornerShape(MinabRadius.Control))
-                                            .background(colors.surfaceSubtle)
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(10.dp)
-                                    ) {
-                                        Text(res.changelog, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                                    val cleanNotes = remember(res.changelog) { formatReleaseNotes(res.changelog) }
+                                    if (cleanNotes.isNotBlank()) {
+                                        Text(strings.whatsNewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 180.dp)
+                                                .clip(RoundedCornerShape(MinabRadius.Control))
+                                                .background(colors.surfaceSubtle)
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(10.dp)
+                                        ) {
+                                            Text(cleanNotes, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                                        }
                                     }
                                 }
                             }
@@ -1196,17 +1217,20 @@ fun UpdateCheckDialog(
                                     color = colors.ink
                                 )
                                 if (res.changelog.isNotBlank()) {
-                                    Text(strings.whatsNewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 220.dp)
-                                            .clip(RoundedCornerShape(MinabRadius.Control))
-                                            .background(colors.surfaceSubtle)
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(10.dp)
-                                    ) {
-                                        Text(res.changelog, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                                    val cleanNotes = remember(res.changelog) { formatReleaseNotes(res.changelog) }
+                                    if (cleanNotes.isNotBlank()) {
+                                        Text(strings.whatsNewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 220.dp)
+                                                .clip(RoundedCornerShape(MinabRadius.Control))
+                                                .background(colors.surfaceSubtle)
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(10.dp)
+                                        ) {
+                                            Text(cleanNotes, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                                        }
                                     }
                                 }
                             }
@@ -1310,4 +1334,156 @@ private fun SettingsNavRow(
             tint = colors.inkMuted
         )
     }
+}
+
+@Composable
+private fun ThemeAppearancePreviewCard(
+    appearance: AppAppearance,
+    label: String,
+    selected: Boolean,
+    accentFallback: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMinabColors.current
+    val (bgColor, cardColor, textBarColor, accentColor) = when (appearance) {
+        AppAppearance.LIGHT -> listOf(Color(0xFFF6F4EE), Color(0xFFFFFFFF), Color(0xFF1A1916), accentFallback)
+        AppAppearance.GOLD -> listOf(Color(0xFFF8F1DF), Color(0xFFFEFBF2), Color(0xFF282113), Color(0xFFB68328))
+        AppAppearance.ROSE -> listOf(Color(0xFFFDF2F4), Color(0xFFFFFAFB), Color(0xFF2A1419), Color(0xFFD6456B))
+        AppAppearance.DARK -> listOf(Color(0xFF141518), Color(0xFF1D1F24), Color(0xFFF1EFEA), accentFallback)
+        AppAppearance.MIDNIGHT -> listOf(Color(0xFF0E1624), Color(0xFF162133), Color(0xFFEDF2FA), Color(0xFF4C8DFF))
+        AppAppearance.AMOLED -> listOf(Color(0xFF000000), Color(0xFF101114), Color(0xFFF3F3F5), accentFallback)
+        AppAppearance.SYSTEM -> listOf(Color(0xFFF6F4EE), Color(0xFF1D1F24), Color(0xFF8C8980), accentFallback)
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(MinabRadius.Card))
+            .background(if (selected) colors.accentSoft.copy(alpha = 0.45f) else colors.surface)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) colors.accent else colors.border,
+                shape = RoundedCornerShape(MinabRadius.Card)
+            )
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Miniature UI canvas preview
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(bgColor)
+                .border(0.75.dp, textBarColor.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                .padding(6.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(textBarColor.copy(alpha = 0.72f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(cardColor)
+                        .padding(horizontal = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(textBarColor.copy(alpha = 0.45f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(18.dp)
+                            .height(8.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) colors.ink else colors.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatReleaseNotes(raw: String): String {
+    return raw
+        .lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .map { line ->
+            val noHeading = line.replace(Regex("^#{1,6}\\s*"), "").trim()
+            noHeading
+        }
+        .filterNot { line ->
+            line.startsWith("What's New in ", ignoreCase = true) ||
+                line.startsWith("Changes in ", ignoreCase = true)
+        }
+        .map { line ->
+            val cleaned = line.replace("**", "")
+            when {
+                cleaned.startsWith("- ") -> "• " + cleaned.removePrefix("- ").trim()
+                cleaned.startsWith("* ") -> "• " + cleaned.removePrefix("* ").trim()
+                else -> cleaned
+            }
+        }
+        .joinToString("\n")
 }

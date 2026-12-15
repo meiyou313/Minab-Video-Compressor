@@ -99,16 +99,26 @@ enum class AudioCodecChoice(val ffmpegName: String, val label: String) {
 
 enum class AudioSampleRate(val hz: Int?) {
     AUTO(null),
+    HZ_48000(48000),
     HZ_44100(44100),
-    HZ_48000(48000)
+    HZ_32000(32000),
+    HZ_22050(22050)
 }
 
-enum class WatermarkPosition(val label: String) {
-    BOTTOM_RIGHT("BR"),
-    BOTTOM_LEFT("BL"),
-    TOP_RIGHT("TR"),
-    TOP_LEFT("TL"),
-    CENTER("C")
+enum class WatermarkFont(val label: String) {
+    MODERN("Modern"),
+    CLASSIC("Serif"),
+    MONO("Mono"),
+    EDITORIAL("Italic"),
+    PERSIAN("Vazir")
+}
+
+enum class WatermarkPosition(val label: String, val normX: Float, val normY: Float) {
+    BOTTOM_RIGHT("BR", 0.92f, 0.90f),
+    BOTTOM_LEFT("BL", 0.08f, 0.90f),
+    TOP_RIGHT("TR", 0.92f, 0.10f),
+    TOP_LEFT("TL", 0.08f, 0.10f),
+    CENTER("C", 0.50f, 0.50f)
 }
 
 enum class TargetResolution(val shortSidePx: Int?) {
@@ -133,6 +143,7 @@ data class ResolutionChoice(
 
 enum class TargetFramerate(val fps: Int?) {
     VFR_ORIGINAL(null),
+    FPS_60(60),
     FPS_30(30),
     FPS_24(24)
 }
@@ -140,6 +151,7 @@ enum class TargetFramerate(val fps: Int?) {
 enum class AudioMode(val bitrateKbps: Int?) {
     AAC_128(128),
     AAC_96(96),
+    AAC_64(64),
     AAC_192(192),
     COPY(null),
     MUTE(0)
@@ -164,13 +176,18 @@ enum class AppThemePalette(val id: String) {
     TERRACOTTA("terracotta"),
     COBALT("cobalt"),
     SAGE("sage"),
+    AMETHYST("amethyst"),
+    OCEAN("ocean"),
+    CRIMSON("crimson"),
     DYNAMIC("dynamic")
 }
 
 enum class AppAppearance(val id: String) {
     LIGHT("light"),
-    DARK("dark"),
     GOLD("gold"),
+    ROSE("rose"),
+    DARK("dark"),
+    MIDNIGHT("midnight"),
     AMOLED("amoled"),
     SYSTEM("system")
 }
@@ -208,7 +225,8 @@ data class VideoInfo(
     val audioTrackCount: Int = 1,
     val subtitleTrackCount: Int = 0,
     val audioBitrateKbps: Int = 128,
-    val audioCodec: String = ""
+    val audioCodec: String = "",
+    val audioSampleRateHz: Int = 48000
 ) {
     val sizeMb: Float get() = sizeBytes / (1024f * 1024f)
     val durationSec: Float get() = (durationMs / 1000f).coerceAtLeast(1f)
@@ -270,7 +288,10 @@ data class CompressionConfig(
     val watermarkText: String = "",
     val watermarkImageUriString: String? = null,
     val watermarkPosition: WatermarkPosition = WatermarkPosition.BOTTOM_RIGHT,
-    val watermarkOpacity: Float = 0.72f
+    val watermarkOpacity: Float = 0.72f,
+    val watermarkFont: WatermarkFont = WatermarkFont.MODERN,
+    val watermarkPosX: Float = 0.92f,
+    val watermarkPosY: Float = 0.90f
 )
 
 data class SavedUserPreset(
@@ -330,7 +351,8 @@ data class CompressionRecord(
     val elapsedMs: Long,
     val timestampMs: Long,
     val originalDeleted: Boolean = false,
-    val outputContainer: OutputContainer = OutputContainer.MP4
+    val outputContainer: OutputContainer = OutputContainer.MP4,
+    val speedMultiplier: Float = 1f
 ) {
     val originalMb: Float get() = originalBytes / (1024f * 1024f)
     val compressedMb: Float get() = compressedBytes / (1024f * 1024f)

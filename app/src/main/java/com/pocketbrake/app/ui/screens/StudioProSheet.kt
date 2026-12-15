@@ -13,8 +13,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,13 +76,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +122,7 @@ import com.pocketbrake.app.model.TargetFramerate
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.model.VideoRotation
+import com.pocketbrake.app.model.WatermarkFont
 import com.pocketbrake.app.model.WatermarkPosition
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
@@ -160,6 +171,8 @@ fun StudioProSheetContent(
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showEngineCommand by remember { mutableStateOf(false) }
     var previewSpeedPlayer by remember { mutableStateOf(false) }
+    var audioSheetWarn by remember(primaryVideo.uri) { mutableStateOf<String?>(null) }
+    var sampleRateWarn by remember(primaryVideo.uri) { mutableStateOf<String?>(null) }
 
     val hasChanges = config != initialSnapshot
     val isHw = config.engine == CompressionEngine.HARDWARE_MEDIACODEC &&
@@ -341,12 +354,44 @@ fun StudioProSheetContent(
                         }
                     }
 
-                    // Tune
+                    // Item #19: Compact single-row Encoder Tune pills
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.tuneLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            EncoderTune.entries.forEach { tune ->
-                                TactileChip(tune.label, config.tune == tune, { onUpdateConfig(config.copy(tune = tune)) })
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                EncoderTune.NONE to "Default",
+                                EncoderTune.FILM to "Film",
+                                EncoderTune.ANIMATION to "Anim",
+                                EncoderTune.GRAIN to "Grain",
+                                EncoderTune.FAST_DECODE to "Fast"
+                            ).forEach { (tune, shortLbl) ->
+                                val isSel = config.tune == tune
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Control),
+                                    color = if (isSel) colors.accent else colors.surfaceSubtle,
+                                    border = BorderStroke(1.dp, if (isSel) colors.accent else colors.border),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(MinabRadius.Control))
+                                        .clickable { onUpdateConfig(config.copy(tune = tune)) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
+                                        Text(
+                                            text = shortLbl,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.5.sp,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSel) Color.White else colors.ink,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -362,12 +407,21 @@ fun StudioProSheetContent(
                         }
                     }
 
+                    // Item #9: Dynamic Framerate options matching source video FPS
+                    val dynamicFpsList = remember(primaryVideo.fps) {
+                        HandBrakeCommandBuilder.availableFramerates(primaryVideo)
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.framerateLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TargetFramerate.entries.forEach { fps ->
+                            dynamicFpsList.forEach { fps ->
+                                val lbl = if (fps == TargetFramerate.VFR_ORIGINAL) {
+                                    "${strings.fpsLabel[fps] ?: "Source"} (${primaryVideo.fps.roundToInt()})"
+                                } else {
+                                    strings.fpsLabel[fps] ?: fps.name
+                                }
                                 TactileChip(
-                                    text = ltrIsolate(strings.fpsLabel[fps] ?: fps.name),
+                                    text = ltrIsolate(lbl),
                                     selected = config.framerate == fps,
                                     onClick = { onUpdateConfig(config.copy(framerate = fps)) },
                                     modifier = Modifier.weight(1f)
@@ -529,14 +583,20 @@ fun StudioProSheetContent(
                             }
                         }
 
-                        // Item #6 (Screenshot 40): Compact zero-truncation speed quick pills
+                        // Fixed crisp speed chip labels ("0.5×", "1×", "1.1×", "1.25×", "1.5×", "2×")
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            listOf(0.5f, 1.0f, 1.1f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                            listOf(
+                                0.5f to "0.5×",
+                                1.0f to "1×",
+                                1.1f to "1.1×",
+                                1.25f to "1.25×",
+                                1.5f to "1.5×",
+                                2.0f to "2×"
+                            ).forEach { (spd, lbl) ->
                                 val isSel = abs(config.speedMultiplier - spd) < 0.03f
-                                val lbl = if (spd == 1.0f) "1×" else if (spd == 2.0f) "2×" else "${String.format(Locale.US, "%g", spd)}×"
                                 Surface(
                                     shape = RoundedCornerShape(MinabRadius.Control),
                                     color = if (isSel) colors.accent else colors.surfaceSubtle,
@@ -701,6 +761,75 @@ fun StudioProSheetContent(
 
                     SheetSwitchRow(strings.autoCropLabel, config.autoCrop) { onUpdateConfig(config.copy(autoCrop = it)) }
 
+                    // Item #10: Live Visual Filter Preview (Rotate, Flip, Denoise, Sharpen, B&W, HDR->SDR)
+                    val filterMatrix = remember(config.grayscale, config.hdrToSdr, config.sharpen) {
+                        val m = ColorMatrix()
+                        if (config.grayscale) {
+                            m.setToSaturation(0f)
+                        } else {
+                            val sat = if (config.hdrToSdr) 1.12f else 1f
+                            m.setToSaturation(sat)
+                        }
+                        val c = if (config.hdrToSdr) 1.08f else if (config.sharpen) 1.07f else 1f
+                        if (abs(c - 1f) > 0.01f) {
+                            val t = (1f - c) * 127.5f
+                            m.timesAssign(
+                                ColorMatrix(
+                                    floatArrayOf(
+                                        c, 0f, 0f, 0f, t,
+                                        0f, c, 0f, 0f, t,
+                                        0f, 0f, c, 0f, t,
+                                        0f, 0f, 0f, 1f, 0f
+                                    )
+                                )
+                            )
+                        }
+                        m
+                    }
+                    if (primaryVideo.thumbnail != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(strings.filterPreviewLabel, style = MaterialTheme.typography.labelSmall, color = colors.accent)
+                                val activeTags = buildList {
+                                    if (config.rotation != VideoRotation.R0) add("${config.rotation.degrees}°")
+                                    if (config.flipHorizontal) add("Flip")
+                                    if (config.denoise != DenoiseLevel.OFF) add(config.denoise.name)
+                                    if (config.sharpen) add("Sharpen")
+                                    if (config.grayscale) add("B&W")
+                                    if (config.hdrToSdr) add("SDR")
+                                }.joinToString(" · ")
+                                if (activeTags.isNotEmpty()) {
+                                    Text(ltrIsolate(activeTags), style = MinabMono.bodySmall.copy(fontSize = 10.sp), color = colors.inkSecondary)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(104.dp)
+                                    .clip(RoundedCornerShape(MinabRadius.Control))
+                                    .background(Color(0xFF0A0B0D)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = primaryVideo.thumbnail.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    colorFilter = ColorFilter.colorMatrix(filterMatrix),
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .graphicsLayer {
+                                            rotationZ = config.rotation.degrees.toFloat()
+                                            scaleX = if (config.flipHorizontal) -1f else 1f
+                                        }
+                                )
+                            }
+                        }
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.rotateLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -726,18 +855,69 @@ fun StudioProSheetContent(
                     SheetSwitchRow(strings.grayscaleLabel, config.grayscale) { onUpdateConfig(config.copy(grayscale = it)) }
                     SheetSwitchRow(strings.hdrToSdrLabel, config.hdrToSdr) { onUpdateConfig(config.copy(hdrToSdr = it)) }
 
-                    CompactFilterSlider(strings.brightnessLabel, String.format(Locale.US, "%+.2f", config.brightness), config.brightness, -0.35f..0.35f) {
-                        onUpdateConfig(config.copy(brightness = it))
+                    // Item #10: Unified Color & Tone Live Preview + Compact Sliders
+                    val toneMatrix = remember(config.brightness, config.contrast, config.saturation, config.grayscale) {
+                        val sat = if (config.grayscale) 0f else config.saturation
+                        val m = ColorMatrix().apply { setToSaturation(sat) }
+                        val c = config.contrast
+                        val b = config.brightness * 255f
+                        val t = (1f - c) * 127.5f + b
+                        m.timesAssign(
+                            ColorMatrix(
+                                floatArrayOf(
+                                    c, 0f, 0f, 0f, t,
+                                    0f, c, 0f, 0f, t,
+                                    0f, 0f, c, 0f, t,
+                                    0f, 0f, 0f, 1f, 0f
+                                )
+                            )
+                        )
+                        m
                     }
-                    CompactFilterSlider(strings.contrastLabel, String.format(Locale.US, "%.2f", config.contrast), config.contrast, 0.7f..1.4f) {
-                        onUpdateConfig(config.copy(contrast = it))
-                    }
-                    CompactFilterSlider(strings.saturationLabel, String.format(Locale.US, "%.2f", config.saturation), config.saturation, 0f..1.6f) {
-                        onUpdateConfig(config.copy(saturation = it))
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = colors.surfaceSubtle.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(strings.colorPreviewLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                            if (primaryVideo.thumbnail != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(94.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF0A0B0D)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        bitmap = primaryVideo.thumbnail.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        colorFilter = ColorFilter.colorMatrix(toneMatrix),
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            CompactFilterSlider(strings.brightnessLabel, String.format(Locale.US, "%+.2f", config.brightness), config.brightness, -0.35f..0.35f) {
+                                onUpdateConfig(config.copy(brightness = it))
+                            }
+                            CompactFilterSlider(strings.contrastLabel, String.format(Locale.US, "%.2f", config.contrast), config.contrast, 0.7f..1.4f) {
+                                onUpdateConfig(config.copy(contrast = it))
+                            }
+                            CompactFilterSlider(strings.saturationLabel, String.format(Locale.US, "%.2f", config.saturation), config.saturation, 0f..1.6f) {
+                                onUpdateConfig(config.copy(saturation = it))
+                            }
+                        }
                     }
 
                     HorizontalDivider(color = colors.border)
 
+                    // Item #11: Watermark with Live Draggable Preview + Multi-Font + Exact X/Y Placement
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(strings.watermarkLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         OutlinedTextField(
@@ -753,10 +933,114 @@ fun StudioProSheetContent(
                                 TactileChip(strings.watermarkClear, false, { onUpdateConfig(config.copy(watermarkText = "", watermarkImageUriString = null)) })
                             }
                         }
+
                         if (config.watermarkText.isNotBlank() || !config.watermarkImageUriString.isNullOrBlank()) {
+                            Text(strings.watermarkDragHint, style = MaterialTheme.typography.labelSmall, color = colors.accent)
+
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(132.dp)
+                                    .clip(RoundedCornerShape(MinabRadius.Control))
+                                    .background(Color(0xFF0A0B0D))
+                                    .pointerInput(config.watermarkPosX, config.watermarkPosY) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            val nx = (config.watermarkPosX + dragAmount.x / w).coerceIn(0.05f, 0.95f)
+                                            val ny = (config.watermarkPosY + dragAmount.y / h).coerceIn(0.08f, 0.92f)
+                                            onUpdateConfig(config.copy(watermarkPosX = nx, watermarkPosY = ny))
+                                        }
+                                    }
+                            ) {
+                                val boxW = constraints.maxWidth
+                                val boxH = constraints.maxHeight
+                                if (primaryVideo.thumbnail != null) {
+                                    Image(
+                                        bitmap = primaryVideo.thumbnail.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+
+                                val previewFontFamily = when (config.watermarkFont) {
+                                    WatermarkFont.MODERN -> FontFamily.SansSerif
+                                    WatermarkFont.CLASSIC -> FontFamily.Serif
+                                    WatermarkFont.MONO -> FontFamily.Monospace
+                                    WatermarkFont.EDITORIAL -> FontFamily.Serif
+                                    WatermarkFont.PERSIAN -> FontFamily.SansSerif
+                                }
+                                val previewFontStyle = if (config.watermarkFont == WatermarkFont.EDITORIAL) FontStyle.Italic else FontStyle.Normal
+                                val wmLabel = config.watermarkText.ifBlank { "IMG" }
+
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color.Black.copy(alpha = (config.watermarkOpacity * 0.45f).coerceIn(0.15f, 0.7f)),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                ((boxW - 96) * config.watermarkPosX).roundToInt().coerceIn(4, (boxW - 48).coerceAtLeast(4)),
+                                                ((boxH - 34) * config.watermarkPosY).roundToInt().coerceIn(4, (boxH - 28).coerceAtLeast(4))
+                                            )
+                                        }
+                                        .alpha(config.watermarkOpacity.coerceIn(0.25f, 1f))
+                                ) {
+                                    Text(
+                                        text = wmLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = previewFontFamily,
+                                            fontStyle = previewFontStyle,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            if (config.watermarkText.isNotBlank()) {
+                                Text(strings.watermarkFontLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    WatermarkFont.entries.forEach { wf ->
+                                        TactileChip(
+                                            text = wf.label,
+                                            selected = config.watermarkFont == wf,
+                                            onClick = { onUpdateConfig(config.copy(watermarkFont = wf)) },
+                                            modifier = Modifier.weight(1f),
+                                            height = 30.dp
+                                        )
+                                    }
+                                }
+                            }
+
+                            CompactFilterSlider(
+                                label = "Opacity",
+                                valueText = "${(config.watermarkOpacity * 100f).roundToInt()}%",
+                                value = config.watermarkOpacity,
+                                range = 0.2f..1.0f
+                            ) { onUpdateConfig(config.copy(watermarkOpacity = it)) }
+
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 WatermarkPosition.entries.forEach { pos ->
-                                    TactileChip(pos.label, config.watermarkPosition == pos, { onUpdateConfig(config.copy(watermarkPosition = pos)) }, Modifier.weight(1f))
+                                    val isNear = abs(config.watermarkPosX - pos.normX) < 0.06f && abs(config.watermarkPosY - pos.normY) < 0.06f
+                                    TactileChip(
+                                        text = pos.label,
+                                        selected = isNear,
+                                        onClick = {
+                                            onUpdateConfig(
+                                                config.copy(
+                                                    watermarkPosition = pos,
+                                                    watermarkPosX = pos.normX,
+                                                    watermarkPosY = pos.normY
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
@@ -767,15 +1051,53 @@ fun StudioProSheetContent(
                     // --- TAB 3: AUDIO, SUBTITLES & PRIVACY ---
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.audioLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(AudioMode.AAC_128, AudioMode.AAC_96, AudioMode.AAC_192).forEach { mode ->
-                                TactileChip(ltrIsolate(strings.audioLabelMap[mode] ?: mode.name), config.audioMode == mode, { onUpdateConfig(config.copy(audioMode = mode)) }, Modifier.weight(1f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf(
+                                AudioMode.COPY to "Original",
+                                AudioMode.AAC_64 to "64k",
+                                AudioMode.AAC_96 to "96k",
+                                AudioMode.AAC_128 to "128k",
+                                AudioMode.AAC_192 to "192k"
+                            ).forEach { (mode, lbl) ->
+                                val allowed = HandBrakeCommandBuilder.isAudioBitrateAllowed(mode, primaryVideo.audioBitrateKbps)
+                                val isSel = config.audioMode == mode
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Control),
+                                    color = if (isSel) colors.accent else colors.surfaceSubtle,
+                                    border = BorderStroke(1.dp, if (isSel) colors.accent else colors.border),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .alpha(if (allowed) 1f else 0.42f)
+                                        .clip(RoundedCornerShape(MinabRadius.Control))
+                                        .clickable {
+                                            if (allowed) {
+                                                audioSheetWarn = null
+                                                onUpdateConfig(config.copy(audioMode = mode))
+                                            } else {
+                                                audioSheetWarn = strings.audioUpscaleBlockedMsg
+                                            }
+                                        }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Text(
+                                            text = ltrIsolate(lbl),
+                                            style = MinabMono.bodySmall.copy(fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium),
+                                            color = if (isSel) Color.White else colors.ink,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(AudioMode.COPY, AudioMode.MUTE).forEach { mode ->
-                                TactileChip(strings.audioLabelMap[mode] ?: mode.name, config.audioMode == mode, { onUpdateConfig(config.copy(audioMode = mode)) }, Modifier.weight(1f))
-                            }
+                        TactileChip(
+                            text = strings.audioLabelMap[AudioMode.MUTE] ?: "Mute",
+                            selected = config.audioMode == AudioMode.MUTE,
+                            onClick = { onUpdateConfig(config.copy(audioMode = AudioMode.MUTE)) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (!audioSheetWarn.isNullOrBlank()) {
+                            Text(audioSheetWarn.orEmpty(), style = MaterialTheme.typography.labelSmall, color = colors.warning)
                         }
                     }
 
@@ -788,17 +1110,50 @@ fun StudioProSheetContent(
                         }
                     }
 
+                    // Item #12: Dynamic Sample Rate (dims rates strictly higher than source sample rate)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.audioSampleRateLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            AudioSampleRate.entries.forEach { sr ->
-                                val lbl = when (sr) {
-                                    AudioSampleRate.AUTO -> "Auto"
-                                    AudioSampleRate.HZ_44100 -> "44.1 kHz"
-                                    AudioSampleRate.HZ_48000 -> "48 kHz"
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(
+                                AudioSampleRate.AUTO to "Auto",
+                                AudioSampleRate.HZ_22050 to "22k",
+                                AudioSampleRate.HZ_32000 to "32k",
+                                AudioSampleRate.HZ_44100 to "44.1k",
+                                AudioSampleRate.HZ_48000 to "48k"
+                            ).forEach { (sr, lbl) ->
+                                val allowed = HandBrakeCommandBuilder.isSampleRateAllowed(sr, primaryVideo.audioSampleRateHz)
+                                val isSel = config.audioSampleRate == sr
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Control),
+                                    color = if (isSel) colors.accent else colors.surfaceSubtle,
+                                    border = BorderStroke(1.dp, if (isSel) colors.accent else colors.border),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .alpha(if (allowed) 1f else 0.42f)
+                                        .clip(RoundedCornerShape(MinabRadius.Control))
+                                        .clickable {
+                                            if (allowed) {
+                                                sampleRateWarn = null
+                                                onUpdateConfig(config.copy(audioSampleRate = sr))
+                                            } else {
+                                                sampleRateWarn = strings.sampleRateBlockedMsg
+                                            }
+                                        }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Text(
+                                            text = ltrIsolate(lbl),
+                                            style = MinabMono.bodySmall.copy(fontSize = 10.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium),
+                                            color = if (isSel) Color.White else colors.ink,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
-                                TactileChip(ltrIsolate(lbl), config.audioSampleRate == sr, { onUpdateConfig(config.copy(audioSampleRate = sr)) }, Modifier.weight(1f))
                             }
+                        }
+                        if (!sampleRateWarn.isNullOrBlank()) {
+                            Text(sampleRateWarn.orEmpty(), style = MaterialTheme.typography.labelSmall, color = colors.warning)
                         }
                     }
 
@@ -995,16 +1350,25 @@ private fun CompactFilterSlider(
     onValueChange: (Float) -> Unit
 ) {
     val colors = LocalMinabColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-            Text(ltrIsolate(valueText), style = MinabMono.bodySmall, color = colors.accent)
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+            Text(ltrIsolate(valueText), style = MinabMono.bodySmall.copy(fontSize = 11.sp), color = colors.accent)
         }
         Slider(
             value = value,
             valueRange = range,
             onValueChange = onValueChange,
-            colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent, inactiveTrackColor = colors.surfaceSubtle)
+            colors = SliderDefaults.colors(
+                thumbColor = colors.accent,
+                activeTrackColor = colors.accent,
+                inactiveTrackColor = colors.surface
+            ),
+            modifier = Modifier.height(28.dp)
         )
     }
 }

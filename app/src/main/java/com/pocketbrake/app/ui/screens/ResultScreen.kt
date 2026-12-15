@@ -42,6 +42,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -84,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
@@ -109,6 +111,7 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 @Suppress("UNUSED_PARAMETER")
 @Composable
@@ -200,6 +203,7 @@ fun ResultScreen(
             LiveVideoSplitCompareStage(
                 originalUriString = record.sourceUriString,
                 outputUriString = record.outputUriString,
+                speedMultiplier = record.speedMultiplier,
                 hasDualCompare = hasDualSourceCompare,
                 originalLabel = strings.splitOriginalTag,
                 compressedLabel = strings.splitCompressedTag,
@@ -312,7 +316,7 @@ fun ResultScreen(
             }
         }
 
-        // Item #22: Larger Vibrant Green "Done" + Sleek Secondary "Share"
+        // Item #17 & #22: Small Trash Icon left of Share + Sleek Share + Vibrant Green Done
         Surface(
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border)
@@ -326,8 +330,30 @@ fun ResultScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (!record.originalDeleted) {
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Control),
+                            color = colors.danger.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(MinabRadius.Control))
+                                .clickable { showDeleteDialog = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = strings.deleteOrigBtn,
+                                    tint = colors.danger,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
                     EditorialSecondaryButton(
                         text = strings.shareBtn,
                         icon = Icons.Rounded.Share,
@@ -340,7 +366,7 @@ fun ResultScreen(
                         icon = Icons.Rounded.DoneAll,
                         accentOverride = colors.success,
                         onClick = onDone,
-                        modifier = Modifier.weight(1.45f),
+                        modifier = Modifier.weight(1.35f),
                         height = 50.dp
                     )
                 }
@@ -352,17 +378,6 @@ fun ResultScreen(
                         color = colors.success,
                         modifier = Modifier.padding(top = 2.dp)
                     )
-                } else {
-                    TextButton(
-                        onClick = { showDeleteDialog = true },
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Text(
-                            text = strings.deleteOrigBtn,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.danger
-                        )
-                    }
                 }
             }
         }
@@ -395,6 +410,7 @@ fun ResultScreen(
 private fun LiveVideoSplitCompareStage(
     originalUriString: String,
     outputUriString: String,
+    speedMultiplier: Float,
     hasDualCompare: Boolean,
     originalLabel: String,
     compressedLabel: String,
@@ -410,29 +426,37 @@ private fun LiveVideoSplitCompareStage(
     var panX by remember(outputUriString) { mutableFloatStateOf(0f) }
     var panY by remember(outputUriString) { mutableFloatStateOf(0f) }
 
-    var isPlaying by remember(outputUriString) { mutableStateOf(true) }
+    var isPlaying by remember(outputUriString) { mutableStateOf(false) }
     var isMuted by remember(outputUriString) { mutableStateOf(false) }
     var positionMs by remember(outputUriString) { mutableLongStateOf(0L) }
     var durationMs by remember(outputUriString) { mutableLongStateOf(0L) }
     var videoAspect by remember(outputUriString) { mutableFloatStateOf(16f / 9f) }
+
+    var compReady by remember(outputUriString) { mutableStateOf(false) }
+    var origReady by remember(outputUriString) { mutableStateOf(false) }
+    var origAvailable by remember(originalUriString, hasDualCompare) { mutableStateOf(hasDualCompare) }
+    var initialSyncDone by remember(outputUriString) { mutableStateOf(false) }
+    var effectiveSpeed by remember(outputUriString, speedMultiplier) { mutableFloatStateOf(speedMultiplier.coerceIn(0.5f, 4f)) }
+
+    val activeDualCompare = hasDualCompare && origAvailable
 
     val compPlayer = remember(outputUriString) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(Uri.parse(outputUriString)))
             repeatMode = Player.REPEAT_MODE_ONE
             prepare()
-            playWhenReady = true
+            playWhenReady = false
         }
     }
 
-    val origPlayer = remember(originalUriString, hasDualCompare) {
-        if (hasDualCompare) {
+    val origPlayer = remember(originalUriString, activeDualCompare) {
+        if (activeDualCompare) {
             ExoPlayer.Builder(context).build().apply {
                 setMediaItem(MediaItem.fromUri(Uri.parse(originalUriString)))
                 repeatMode = Player.REPEAT_MODE_ONE
-                volume = 0f // Only output plays audio so sound never doubles
+                volume = 0f // Audio comes only from output player
                 prepare()
-                playWhenReady = true
+                playWhenReady = false
             }
         } else {
             null
@@ -443,7 +467,14 @@ private fun LiveVideoSplitCompareStage(
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    videoAspect = (videoSize.width.toFloat() / videoSize.height.toFloat()).coerceIn(0.56f, 2.0f)
+                    val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                    videoAspect = ((videoSize.width * par) / videoSize.height.toFloat()).coerceIn(0.52f, 2.0f)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    compReady = true
                 }
             }
 
@@ -459,8 +490,46 @@ private fun LiveVideoSplitCompareStage(
     }
 
     DisposableEffect(origPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    origReady = true
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // Gracefully collapse to single full-width player instead of showing a black left half
+                origAvailable = false
+                origReady = false
+            }
+        }
+        origPlayer?.addListener(listener)
         onDispose {
+            origPlayer?.removeListener(listener)
             origPlayer?.release()
+        }
+    }
+
+    // Start both players in tight lockstep once ready + match original speed to output speed!
+    LaunchedEffect(compReady, origReady, activeDualCompare) {
+        if (!initialSyncDone && compReady && (!activeDualCompare || origReady)) {
+            initialSyncDone = true
+            val compDur = compPlayer.duration.coerceAtLeast(0L)
+            val origDur = origPlayer?.duration?.coerceAtLeast(0L) ?: 0L
+            val resolvedSpeed = when {
+                abs(speedMultiplier - 1f) >= 0.02f -> speedMultiplier.coerceIn(0.5f, 4f)
+                origDur > 1500L && compDur > 1500L && abs((origDur.toFloat() / compDur) - 1f) > 0.08f ->
+                    (origDur.toFloat() / compDur.toFloat()).coerceIn(0.5f, 4f)
+                else -> 1f
+            }
+            effectiveSpeed = resolvedSpeed
+            compPlayer.seekTo(0L)
+            origPlayer?.let { orig ->
+                orig.setPlaybackSpeed(resolvedSpeed)
+                orig.seekTo(0L)
+                orig.playWhenReady = true
+            }
+            compPlayer.playWhenReady = true
         }
     }
 
@@ -468,23 +537,26 @@ private fun LiveVideoSplitCompareStage(
         compPlayer.volume = if (isMuted) 0f else 1f
     }
 
-    // Keep timeline scrubber updated and keep original synced closely with output
-    LaunchedEffect(compPlayer, origPlayer) {
+    // High-precision 50ms clock sync loop
+    LaunchedEffect(compPlayer, origPlayer, activeDualCompare, effectiveSpeed) {
         while (true) {
             val dur = compPlayer.duration.coerceAtLeast(0L)
             val pos = compPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = dur
             positionMs = pos
-            if (origPlayer != null) {
+            if (activeDualCompare && origPlayer != null && origReady && compReady) {
                 if (origPlayer.playWhenReady != compPlayer.playWhenReady) {
                     origPlayer.playWhenReady = compPlayer.playWhenReady
                 }
-                val drift = abs(origPlayer.currentPosition - pos)
-                if (drift > 140L && dur > 0L) {
-                    origPlayer.seekTo(pos)
+                val origDur = origPlayer.duration.coerceAtLeast(0L)
+                val targetOrigPos = (pos * effectiveSpeed).roundToLong()
+                    .let { if (origDur > 0L) it.coerceIn(0L, (origDur - 20L).coerceAtLeast(0L)) else it }
+                val drift = abs(origPlayer.currentPosition - targetOrigPos)
+                if (drift > 45L && dur > 0L) {
+                    origPlayer.seekTo(targetOrigPos)
                 }
             }
-            delay(120L)
+            delay(50L)
         }
     }
 
@@ -514,7 +586,7 @@ private fun LiveVideoSplitCompareStage(
             Box(
                 modifier = frameModifier
                     .clipToBounds()
-                    .pointerInput(hasDualCompare) {
+                    .pointerInput(activeDualCompare) {
                         detectTapGestures(
                             onDoubleTap = {
                                 if (zoom > 1.05f) {
@@ -532,11 +604,11 @@ private fun LiveVideoSplitCompareStage(
                             }
                         )
                     }
-                    .pointerInput(hasDualCompare, stageW, stageH) {
+                    .pointerInput(activeDualCompare, stageW, stageH) {
                         awaitEachGesture {
                             val firstDown = awaitFirstDown(requireUnconsumed = false)
                             val dividerX = size.width * splitFraction
-                            val startedNearHandle = hasDualCompare && abs(firstDown.position.x - dividerX) <= handleHitPx
+                            val startedNearHandle = activeDualCompare && abs(firstDown.position.x - dividerX) <= handleHitPx
                             do {
                                 val event = awaitPointerEvent()
                                 val pressedCount = event.changes.count { it.pressed }
@@ -562,7 +634,7 @@ private fun LiveVideoSplitCompareStage(
                                     val dx = ch.position.x - ch.previousPosition.x
                                     val dy = ch.position.y - ch.previousPosition.y
                                     if (abs(dx) > 0.5f || abs(dy) > 0.5f) {
-                                        if (hasDualCompare && (startedNearHandle || zoom <= 1.05f)) {
+                                        if (activeDualCompare && (startedNearHandle || zoom <= 1.05f)) {
                                             splitFraction = (ch.position.x / size.width.toFloat().coerceAtLeast(1f))
                                                 .coerceIn(0.04f, 0.96f)
                                             ch.consume()
@@ -579,7 +651,7 @@ private fun LiveVideoSplitCompareStage(
                         }
                     }
             ) {
-                if (hasDualCompare && origPlayer != null) {
+                if (activeDualCompare && origPlayer != null && origReady) {
                     // Layer 1 (Base): Original video TextureView
                     AndroidView(
                         factory = { ctx ->
@@ -647,38 +719,38 @@ private fun LiveVideoSplitCompareStage(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Crisp Vertical Divider + Handle over the live playing videos
+                    // Sleek 1dp Vertical Divider + Compact Handle over the live playing videos
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val boxW = constraints.maxWidth
                         val dividerPx = (boxW * splitFraction).roundToInt()
 
                         Box(
                             modifier = Modifier
-                                .offset { IntOffset(dividerPx - 1, 0) }
-                                .width(2.dp)
+                                .offset { IntOffset(dividerPx, 0) }
+                                .width(1.dp)
                                 .fillMaxHeight()
-                                .background(Color.White.copy(alpha = 0.92f))
+                                .background(Color.White.copy(alpha = 0.72f))
                         )
 
                         Surface(
                             shape = CircleShape,
                             color = colors.accent,
-                            border = BorderStroke(1.5.dp, Color.White),
-                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.25.dp, Color.White),
+                            shadowElevation = 3.dp,
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
                                 .offset {
-                                    val halfPx = with(density) { 15.dp.toPx().roundToInt() }
+                                    val halfPx = with(density) { 12.dp.toPx().roundToInt() }
                                     IntOffset((dividerPx - halfPx).coerceIn(0, (boxW - halfPx * 2).coerceAtLeast(0)), 0)
                                 }
-                                .size(30.dp)
+                                .size(24.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.CompareArrows,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
@@ -810,7 +882,7 @@ private fun LiveVideoSplitCompareStage(
                             val tgtMs = target.toLong()
                             positionMs = tgtMs
                             compPlayer.seekTo(tgtMs)
-                            origPlayer?.seekTo(tgtMs)
+                            origPlayer?.seekTo((tgtMs * effectiveSpeed).roundToLong())
                         },
                         colors = SliderDefaults.colors(
                             thumbColor = colors.accent,
@@ -839,7 +911,7 @@ private fun LiveVideoSplitCompareStage(
                     }
                 }
 
-                if (hasDualCompare) {
+                if (activeDualCompare) {
                     Text(
                         text = pinchHint,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),

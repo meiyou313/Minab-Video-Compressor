@@ -7,10 +7,12 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
+import androidx.core.content.res.ResourcesCompat
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegKitConfig
 import com.arthenica.ffmpegkit.FFmpegSession
 import com.arthenica.ffmpegkit.ReturnCode
+import com.pocketbrake.app.R
 import com.pocketbrake.app.data.AppBugLogger
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
@@ -20,6 +22,7 @@ import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.SubtitleMode
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
+import com.pocketbrake.app.model.WatermarkFont
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -472,11 +475,20 @@ class SoftwareFfmpegCompressor(private val context: Context) {
 
         return runCatching {
             val alphaInt = (config.watermarkOpacity.coerceIn(0.2f, 1f) * 255).toInt()
+            val selectedTypeface = when (config.watermarkFont) {
+                WatermarkFont.MODERN -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                WatermarkFont.CLASSIC -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                WatermarkFont.MONO -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                WatermarkFont.EDITORIAL -> Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+                WatermarkFont.PERSIAN -> runCatching {
+                    ResourcesCompat.getFont(context, R.font.vazirmatn_bold)
+                }.getOrNull() ?: Typeface.DEFAULT_BOLD
+            }
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.WHITE
                 alpha = alphaInt
                 textSize = 34f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = selectedTypeface
                 setShadowLayer(4f, 1f, 2f, android.graphics.Color.argb((alphaInt * 0.75f).toInt(), 0, 0, 0))
             }
             val textW = textPaint.measureText(text).toInt().coerceAtLeast(32)

@@ -290,7 +290,7 @@ fun ProcessingScreen(
                         isHardware = isHw,
                         statusLabel = statusText,
                         etaText = if (isFinalizing) "" else formatEtaDuration(easedEta),
-                        ringSize = 144.dp
+                        ringSize = 166.dp
                     )
                     Text(
                         text = ltrIsolate(progress.currentFileName),

@@ -871,8 +871,8 @@ fun CompressionApertureCanvas(
             }
 
             // Main progress track + sweeping arc
-            val strokePx = 8.dp.toPx()
-            val arcInset = 18.dp.toPx()
+            val strokePx = 7.dp.toPx()
+            val arcInset = 13.dp.toPx()
             val arcSize = Size(size.width - arcInset * 2, size.height - arcInset * 2)
             val arcTopLeft = Offset(arcInset, arcInset)
 
@@ -906,7 +906,7 @@ fun CompressionApertureCanvas(
             }
 
             // Inner rotating aperture ring reacting to progress
-            val innerRingR = ((size.minDimension / 2f) - arcInset - strokePx - 8.dp.toPx()) * pulseFactor
+            val innerRingR = ((size.minDimension / 2f) - arcInset - strokePx - 6.dp.toPx()) * pulseFactor
             if (innerRingR > 16f) {
                 rotate(degrees = orbitAngle, pivot = center) {
                     drawCircle(
@@ -922,23 +922,35 @@ fun CompressionApertureCanvas(
             }
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) {
             val pct = (smoothProgress * 100f).toInt().coerceIn(0, 100)
             AnimatedRollingText(
                 text = ltrIsolate("$pct%"),
-                style = MinabMono.displayHero,
+                style = MinabMono.displayHero.copy(
+                    fontSize = 27.sp,
+                    lineHeight = 30.sp,
+                    fontWeight = FontWeight.Bold
+                ),
                 color = colors.ink
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = statusLabel,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = arcColor
             )
             if (etaText.isNotBlank()) {
                 Text(
                     text = etaText,
-                    style = MinabMono.bodySmall,
+                    style = MinabMono.bodySmall.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
                     color = colors.inkSecondary
                 )
             }

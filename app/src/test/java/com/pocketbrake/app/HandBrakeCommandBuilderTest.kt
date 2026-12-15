@@ -5,6 +5,7 @@ import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
+import com.pocketbrake.app.model.AudioSampleRate
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
@@ -396,5 +397,62 @@ class HandBrakeCommandBuilderTest {
             assertTrue("Missing appName for $lang", s.appName.isNotBlank())
             assertTrue("Missing navHome for $lang", s.navHome.isNotBlank())
         }
+    }
+
+    @Test
+    fun neverUpscalesResolutionWhenDefaultIsHigherThanSource() {
+        val sd240 = sample4k().copy(width = 426, height = 240)
+        val hd720 = sample4k().copy(width = 1280, height = 720)
+
+        assertEquals(TargetResolution.P240, HandBrakeCommandBuilder.clampResolutionForSource(TargetResolution.P1080, sd240))
+        assertEquals(TargetResolution.P720, HandBrakeCommandBuilder.clampResolutionForSource(TargetResolution.P1080, hd720))
+        assertEquals(TargetResolution.P360, HandBrakeCommandBuilder.clampResolutionForSource(TargetResolution.P360, hd720))
+    }
+
+    @Test
+    fun audioBitrateGatingDisallowsHigherThanSourceAndRecommendsAppropriateMode() {
+        val src64 = sample4k().copy(audioBitrateKbps = 64, audioCodec = "aac")
+        val src96 = sample4k().copy(audioBitrateKbps = 96, audioCodec = "aac")
+
+        assertFalse(HandBrakeCommandBuilder.isAudioBitrateAllowed(AudioMode.AAC_192, src64))
+        assertFalse(HandBrakeCommandBuilder.isAudioBitrateAllowed(AudioMode.AAC_128, src64))
+        assertFalse(HandBrakeCommandBuilder.isAudioBitrateAllowed(AudioMode.AAC_96, src64))
+        assertTrue(HandBrakeCommandBuilder.isAudioBitrateAllowed(AudioMode.AAC_64, src64))
+        assertTrue(HandBrakeCommandBuilder.isAudioBitrateAllowed(AudioMode.COPY, src64))
+        assertTrue(HandBrakeCommandBuilder.isAudioBitrateAllowed(AudioMode.MUTE, src64))
+
+        assertEquals(AudioMode.COPY, HandBrakeCommandBuilder.recommendedAudioMode(src64))
+        assertEquals(AudioMode.AAC_64, HandBrakeCommandBuilder.recommendedAudioMode(src96))
+    }
+
+    @Test
+    fun availableFrameratesFollowSourceFrameRateAndSampleRateGatingWorks() {
+        val v120 = sample4k().copy(fps = 120f, audioSampleRateHz = 32000)
+        val v60 = sample4k().copy(fps = 60f, audioSampleRateHz = 48000)
+        val v30 = sample4k().copy(fps = 30f)
+        val v24 = sample4k().copy(fps = 24f)
+
+        assertEquals(
+            listOf(TargetFramerate.VFR_ORIGINAL, TargetFramerate.FPS_60, TargetFramerate.FPS_30, TargetFramerate.FPS_24),
+            HandBrakeCommandBuilder.availableFramerates(v120)
+        )
+        assertEquals(
+            listOf(TargetFramerate.VFR_ORIGINAL, TargetFramerate.FPS_30, TargetFramerate.FPS_24),
+            HandBrakeCommandBuilder.availableFramerates(v60)
+        )
+        assertEquals(
+            listOf(TargetFramerate.VFR_ORIGINAL, TargetFramerate.FPS_24),
+            HandBrakeCommandBuilder.availableFramerates(v30)
+        )
+        assertEquals(
+            listOf(TargetFramerate.VFR_ORIGINAL),
+            HandBrakeCommandBuilder.availableFramerates(v24)
+        )
+
+        assertFalse(HandBrakeCommandBuilder.isSampleRateAllowed(AudioSampleRate.HZ_48000, v120))
+        assertFalse(HandBrakeCommandBuilder.isSampleRateAllowed(AudioSampleRate.HZ_44100, v120))
+        assertTrue(HandBrakeCommandBuilder.isSampleRateAllowed(AudioSampleRate.HZ_32000, v120))
+        assertTrue(HandBrakeCommandBuilder.isSampleRateAllowed(AudioSampleRate.AUTO, v120))
+        assertTrue(HandBrakeCommandBuilder.isSampleRateAllowed(AudioSampleRate.HZ_48000, v60))
     }
 }

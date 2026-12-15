@@ -140,27 +140,62 @@ object HandBrakeCommandBuilder {
     }
 
     /**
-     * Item #8: Recommends audio bitrate one tier below source during video compression,
-     * never degrading already low-bitrate audio (< 110 kbps -> COPY).
+     * Item #5: Recommends audio bitrate one tier below source during video compression,
+     * never degrading already low-bitrate audio (< 80 kbps -> COPY).
      */
     fun recommendedAudioMode(video: VideoInfo): AudioMode {
         val srcKbps = video.audioBitrateKbps
         return when {
             srcKbps >= 180 -> AudioMode.AAC_128
             srcKbps in 110..179 -> AudioMode.AAC_96
+            srcKbps in 80..109 -> AudioMode.AAC_64
             else -> AudioMode.COPY
         }
     }
 
     /**
-     * Adjusts resolution cleanly when a new video is picked so defaults never leave an unintended upscale selected.
+     * Item #5: Audio bitrates strictly higher than source cannot restore lost quality;
+     * allow COPY/MUTE and bitrates <= source + small tolerance.
+     */
+    fun isAudioBitrateAllowed(mode: AudioMode, sourceKbps: Int): Boolean {
+        val target = mode.bitrateKbps ?: return true // COPY
+        if (target == 0) return true // MUTE
+        return target <= sourceKbps.coerceAtLeast(48) + 12
+    }
+
+    /**
+     * Item #9: Dynamic framerate choices based on source video FPS (never offers upsampling FPS).
+     */
+    fun availableFramerates(video: VideoInfo): List<TargetFramerate> {
+        val srcFps = video.fps
+        return buildList {
+            add(TargetFramerate.VFR_ORIGINAL)
+            if (srcFps >= 80f) add(TargetFramerate.FPS_60)
+            if (srcFps >= 40f) add(TargetFramerate.FPS_30)
+            if (srcFps >= 27f) add(TargetFramerate.FPS_24)
+        }
+    }
+
+    /**
+     * Item #12: Sample rates strictly above source sample rate add zero quality.
+     */
+    fun isSampleRateAllowed(rate: AudioSampleRate, sourceHz: Int): Boolean {
+        val hz = rate.hz ?: return true
+        return hz <= sourceHz.coerceAtLeast(22050) + 500
+    }
+
+    /**
+     * Item #3: Adjusts resolution cleanly when a new video is picked so a lower-resolution video
+     * (e.g. 240p or 720p) NEVER starts with a higher resolution (e.g. 1080p) selected.
      */
     fun clampResolutionForSource(current: CompressionConfig, video: VideoInfo): CompressionConfig {
         val choices = availableResolutions(video)
         val allowed = choices.map { it.resolution }.toSet()
         val chosenChoice = choices.firstOrNull { it.resolution == current.resolution }
+        val exceedsSource = current.resolution.shortSidePx != null &&
+            current.resolution.shortSidePx > video.shortSide + 20
         return when {
-            current.resolution !in allowed || chosenChoice?.state == ResolutionTierState.UPSCALE_WARN -> {
+            exceedsSource || current.resolution !in allowed || chosenChoice?.state == ResolutionTierState.UPSCALE_WARN -> {
                 val opt = choices.lastOrNull { it.state == ResolutionTierState.OPTIMAL }?.resolution
                     ?: TargetResolution.ORIGINAL
                 current.copy(resolution = opt, allowUpscale = false)
@@ -263,6 +298,7 @@ object HandBrakeCommandBuilder {
 
         val fpsFactor = when (config.framerate) {
             TargetFramerate.VFR_ORIGINAL -> 1.0f
+            TargetFramerate.FPS_60 -> if (video.fps > 64f) (60f / video.fps).coerceIn(0.65f, 1f) else 1.0f
             TargetFramerate.FPS_30 -> if (video.fps > 32f) (30f / video.fps).coerceIn(0.55f, 1f) else 1.0f
             TargetFramerate.FPS_24 -> if (video.fps > 26f) (24f / video.fps).coerceIn(0.45f, 1f) else 1.0f
         }
@@ -670,13 +706,9 @@ object HandBrakeCommandBuilder {
         val vfParts = buildVideoFilterChain(video, config, detectedCrop)
 
         if (hasWatermark && watermarkIdx >= 0) {
-            val posExpr = when (config.watermarkPosition) {
-                WatermarkPosition.BOTTOM_RIGHT -> "W-w-18:H-h-18"
-                WatermarkPosition.BOTTOM_LEFT -> "18:H-h-18"
-                WatermarkPosition.TOP_RIGHT -> "W-w-18:18"
-                WatermarkPosition.TOP_LEFT -> "18:18"
-                WatermarkPosition.CENTER -> "(W-w)/2:(H-h)/2"
-            }
+            val nx = config.watermarkPosX.coerceIn(0.02f, 0.98f)
+            val ny = config.watermarkPosY.coerceIn(0.02f, 0.98f)
+            val posExpr = String.format(java.util.Locale.US, "(W-w)*%.3f:(H-h)*%.3f", nx, ny)
             val preFilter = if (vfParts.isNotEmpty()) "${vfParts.joinToString(",")}," else ""
             val filterComplex = "[0:v]${preFilter}format=rgba[base];" +
                 "[$watermarkIdx:v]format=rgba[wm];" +

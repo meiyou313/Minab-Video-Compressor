@@ -100,13 +100,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var comparisonJob: Job? = null
     private var bugLogsReturnRoute: AppRoute = AppRoute.HOME
 
-    fun loadPickedVideos(uris: List<Uri>) {
+    fun loadPickedVideos(
+        uris: List<Uri>,
+        initialMode: OutputMode = OutputMode.COMPRESS_VIDEO
+    ) {
         if (uris.isEmpty()) return
         filmstripJob?.cancel()
+        val resolver = getApplication<Application>().contentResolver
+        uris.forEach { uri ->
+            runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
         _route.value = AppRoute.STUDIO
         _isProbing.value = true
         _selectedVideos.value = emptyList()
-        _config.value = preferences.value.defaultConfig.copy(trimStartMs = 0L, trimEndMs = null)
+        // Item #15: Always start from safe Smart Auto defaults so users never ruin videos with forgotten defaults
+        _config.value = CompressionConfig(
+            outputMode = initialMode,
+            trimStartMs = 0L,
+            trimEndMs = null
+        )
         _previewState.value = Preview5sState.Hidden
 
         viewModelScope.launch {
@@ -178,13 +192,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetConfig() {
-        val base = preferences.value.defaultConfig.copy(
+        val first = _selectedVideos.value.firstOrNull()
+        val base = CompressionConfig(
+            outputMode = _config.value.outputMode,
             trimStartMs = _config.value.trimStartMs,
             trimEndMs = _config.value.trimEndMs
         )
-        val first = _selectedVideos.value.firstOrNull()
         _config.value = if (first != null) {
-            HandBrakeCommandBuilder.clampResolutionForSource(base, first)
+            val clamped = HandBrakeCommandBuilder.clampResolutionForSource(base, first)
+            if (clamped.outputMode == OutputMode.COMPRESS_VIDEO) {
+                clamped.copy(audioMode = HandBrakeCommandBuilder.recommendedAudioMode(first))
+            } else clamped
         } else {
             base
         }

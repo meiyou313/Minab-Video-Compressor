@@ -100,6 +100,7 @@ class VideoProbeRepository(private val context: Context) {
         var subtitleTrackCount = 0
         var audioBitrateKbps = 128
         var audioCodec = ""
+        var audioSampleRateHz = 48000
 
         runCatching {
             val safPath = FFmpegKitConfig.getSafParameterForRead(context, uri)
@@ -134,6 +135,10 @@ class VideoProbeRepository(private val context: Context) {
                         if (rawKbps in 24..1536) {
                             audioBitrateKbps = rawKbps
                         }
+                        val rawSr = aStream.sampleRate?.toIntOrNull() ?: 0
+                        if (rawSr in 8000..192000) {
+                            audioSampleRateHz = rawSr
+                        }
                     }
                     subtitleTrackCount = streams.count { it.type == "subtitle" }
                 }
@@ -160,7 +165,8 @@ class VideoProbeRepository(private val context: Context) {
             audioTrackCount = audioTrackCount,
             subtitleTrackCount = subtitleTrackCount,
             audioBitrateKbps = audioBitrateKbps,
-            audioCodec = audioCodec
+            audioCodec = audioCodec,
+            audioSampleRateHz = audioSampleRateHz
         )
     }
 
