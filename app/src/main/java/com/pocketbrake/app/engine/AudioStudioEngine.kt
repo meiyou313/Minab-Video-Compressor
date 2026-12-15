@@ -574,7 +574,7 @@ class AudioStudioEngine(private val context: Context) {
                 val now = System.currentTimeMillis()
                 if (now - lastEmitMs >= 250L && cont.isActive) {
                     lastEmitMs = now
-                    val localFrac = (stats.time / safeTarget).coerceIn(0f, 0.99f)
+                    val localFrac = (stats.time / safeTarget.toDouble()).coerceIn(0.0, 0.99).toFloat()
                     val overall = (baseOffset + localFrac * scale).coerceIn(0.01f, 0.99f)
                     val elapsedSec = ((now - jobStartMs) / 1000f).coerceAtLeast(0.5f)
                     val eta = if (overall > 0.03f) {
