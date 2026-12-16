@@ -671,7 +671,7 @@ class HandBrakeCommandBuilderTest {
         val v = sample4k()
         val cropDefaults = HandBrakeCommandBuilder.smartDefaultsFor(v, OutputMode.FREEFORM_CROP)
         assertEquals(TargetResolution.ORIGINAL, cropDefaults.resolution)
-        assertEquals(18, cropDefaults.rf)
+        assertEquals(21, cropDefaults.rf)
         assertEquals(AudioMode.COPY, cropDefaults.audioMode)
         val cropArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
             "/in.mp4", "/out.mp4", v,
