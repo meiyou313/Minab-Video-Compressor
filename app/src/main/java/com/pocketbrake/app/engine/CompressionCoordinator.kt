@@ -100,11 +100,12 @@ object CompressionCoordinator {
                     } else {
                         videos.sumOf { it.durationMs }
                     }
-                    val est = HandBrakeCommandBuilder.estimate(
-                        primary.copy(sizeBytes = totalSourceBytes, durationMs = estDurMs),
-                        config.copy(outputMode = OutputMode.COMPRESS_VIDEO)
-                    )
-                    val resLabel = config.resolution.shortSidePx?.let { "${it}p" } ?: primary.resolutionBadge
+                    val est = HandBrakeCommandBuilder.estimateMerge(videos, config)
+                    val resLabel = if (config.mergeForceReencode) {
+                        config.resolution.shortSidePx?.let { "${it}p" } ?: primary.resolutionBadge
+                    } else {
+                        primary.resolutionBadge
+                    }
                     val startMs = System.currentTimeMillis()
 
                     _progress.value = CompressionProgress(
@@ -171,7 +172,9 @@ object CompressionCoordinator {
                         elapsedMs = elapsedMs,
                         timestampMs = System.currentTimeMillis(),
                         outputContainer = config.container,
-                        outputMimeType = mime
+                        outputMimeType = mime,
+                        outputMode = OutputMode.MERGE_VIDEOS,
+                        disableSplitCompare = true
                     )
                     prefsRepo.addCompressionRecord(record)
                     latestCompleted = record
@@ -272,8 +275,15 @@ object CompressionCoordinator {
                             elapsedMs = elapsedMs,
                             timestampMs = System.currentTimeMillis(),
                             outputContainer = effectiveConfig.container,
-                            speedMultiplier = if (effectiveConfig.outputMode == OutputMode.COMPRESS_VIDEO) effectiveConfig.speedMultiplier else 1f,
-                            outputMimeType = mime
+                            speedMultiplier = if (effectiveConfig.outputMode == OutputMode.COMPRESS_VIDEO ||
+                                effectiveConfig.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
+                                effectiveConfig.outputMode == OutputMode.EXTRACT_AUDIO_M4A
+                            ) effectiveConfig.speedMultiplier else 1f,
+                            outputMimeType = mime,
+                            outputMode = effectiveConfig.outputMode,
+                            disableSplitCompare = effectiveConfig.outputMode == OutputMode.LOSSLESS_TRIM ||
+                                effectiveConfig.outputMode == OutputMode.MERGE_VIDEOS ||
+                                effectiveConfig.cutMiddle
                         )
                         prefsRepo.addCompressionRecord(record)
                         latestCompleted = record

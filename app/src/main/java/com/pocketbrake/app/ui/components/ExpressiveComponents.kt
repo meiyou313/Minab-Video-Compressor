@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.R
 import com.pocketbrake.app.model.AppIconStyle
+import com.pocketbrake.app.model.CutRange
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import androidx.compose.ui.res.painterResource
 import com.pocketbrake.app.ui.theme.LocalAppIconStyle
@@ -1190,7 +1191,9 @@ fun FilmstripTrimTimeline(
     trimStartMs: Long,
     trimEndMs: Long?,
     onTrimChanged: (Long, Long?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cutMiddleMode: Boolean = false,
+    existingCutRanges: List<CutRange> = emptyList()
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -1200,6 +1203,7 @@ fun FilmstripTrimTimeline(
     val curEnd = (trimEndMs?.toFloat() ?: totalFloat).coerceIn(curStart + 1000f, totalFloat)
     val startRatio = (curStart / totalFloat).coerceIn(0f, 1f)
     val endRatio = (curEnd / totalFloat).coerceIn(startRatio, 1f)
+    val selColor = if (cutMiddleMode) colors.danger else colors.accent
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -1214,12 +1218,16 @@ fun FilmstripTrimTimeline(
             )
             Surface(
                 shape = RoundedCornerShape(MinabRadius.Micro),
-                color = colors.accentSoft
+                color = if (cutMiddleMode) colors.danger.copy(alpha = 0.14f) else colors.accentSoft
             ) {
                 Text(
-                    text = "${strings.trimClipLen} ${formatClockMs((curEnd - curStart).toLong())}",
+                    text = if (cutMiddleMode) {
+                        ltrIsolate("-${formatClockMs((curEnd - curStart).toLong())}")
+                    } else {
+                        "${strings.trimClipLen} ${formatClockMs((curEnd - curStart).toLong())}"
+                    },
                     style = MinabMono.label,
-                    color = colors.accent,
+                    color = selColor,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
@@ -1256,20 +1264,43 @@ fun FilmstripTrimTimeline(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val leftX = size.width * startRatio
                 val rightX = size.width * endRatio
-                val maskColor = Color.Black.copy(alpha = 0.62f)
-                if (leftX > 0f) {
-                    drawRect(maskColor, topLeft = Offset.Zero, size = Size(leftX, size.height))
+                if (cutMiddleMode) {
+                    existingCutRanges.forEach { cut ->
+                        val cL = size.width * (cut.startMs / totalFloat).coerceIn(0f, 1f)
+                        val cR = size.width * (cut.endMs / totalFloat).coerceIn(0f, 1f)
+                        val cW = (cR - cL).coerceAtLeast(2f)
+                        drawRect(colors.danger.copy(alpha = 0.58f), topLeft = Offset(cL, 0f), size = Size(cW, size.height))
+                        drawRect(
+                            color = colors.danger,
+                            topLeft = Offset(cL, 1.dp.toPx()),
+                            size = Size(cW, size.height - 2.dp.toPx()),
+                            style = Stroke(width = 1.5.dp.toPx())
+                        )
+                    }
+                    val selW = (rightX - leftX).coerceAtLeast(2f)
+                    drawRect(colors.danger.copy(alpha = 0.34f), topLeft = Offset(leftX, 0f), size = Size(selW, size.height))
+                    drawRect(
+                        color = Color.White.copy(alpha = 0.9f),
+                        topLeft = Offset(leftX, 1.dp.toPx()),
+                        size = Size(selW, size.height - 2.dp.toPx()),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                } else {
+                    val maskColor = Color.Black.copy(alpha = 0.62f)
+                    if (leftX > 0f) {
+                        drawRect(maskColor, topLeft = Offset.Zero, size = Size(leftX, size.height))
+                    }
+                    if (rightX < size.width) {
+                        drawRect(maskColor, topLeft = Offset(rightX, 0f), size = Size(size.width - rightX, size.height))
+                    }
+                    val selW = (rightX - leftX).coerceAtLeast(2f)
+                    drawRect(
+                        color = colors.accent,
+                        topLeft = Offset(leftX, 1.dp.toPx()),
+                        size = Size(selW, size.height - 2.dp.toPx()),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
                 }
-                if (rightX < size.width) {
-                    drawRect(maskColor, topLeft = Offset(rightX, 0f), size = Size(size.width - rightX, size.height))
-                }
-                val selW = (rightX - leftX).coerceAtLeast(2f)
-                drawRect(
-                    color = colors.accent,
-                    topLeft = Offset(leftX, 1.dp.toPx()),
-                    size = Size(selW, size.height - 2.dp.toPx()),
-                    style = Stroke(width = 2.dp.toPx())
-                )
             }
         }
 
@@ -1283,8 +1314,8 @@ fun FilmstripTrimTimeline(
                 onTrimChanged(s, normalizedEnd)
             },
             colors = SliderDefaults.colors(
-                thumbColor = colors.accent,
-                activeTrackColor = colors.accent,
+                thumbColor = selColor,
+                activeTrackColor = selColor,
                 inactiveTrackColor = colors.surfaceSubtle
             )
         )

@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.R
+import com.pocketbrake.app.model.AppFontStyle
 import com.pocketbrake.app.model.AppLanguage
 
 val VazirmatnFontFamily = FontFamily(
@@ -30,6 +31,30 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
     Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold)
+)
+
+val SahelFontFamily = FontFamily(
+    Font(R.font.sahel_regular, FontWeight.Normal),
+    Font(R.font.sahel_regular, FontWeight.Medium),
+    Font(R.font.sahel_bold, FontWeight.SemiBold),
+    Font(R.font.sahel_bold, FontWeight.Bold),
+    Font(R.font.sahel_bold, FontWeight.ExtraBold)
+)
+
+val EstedadFontFamily = FontFamily(
+    Font(R.font.estedad_regular, FontWeight.Normal),
+    Font(R.font.estedad_regular, FontWeight.Medium),
+    Font(R.font.estedad_bold, FontWeight.SemiBold),
+    Font(R.font.estedad_bold, FontWeight.Bold),
+    Font(R.font.estedad_bold, FontWeight.ExtraBold)
+)
+
+val OutfitFontFamily = FontFamily(
+    Font(R.font.outfit_regular, FontWeight.Normal),
+    Font(R.font.outfit_regular, FontWeight.Medium),
+    Font(R.font.outfit_bold, FontWeight.SemiBold),
+    Font(R.font.outfit_bold, FontWeight.Bold),
+    Font(R.font.outfit_bold, FontWeight.ExtraBold)
 )
 
 object MinabMono {
@@ -170,8 +195,25 @@ private fun buildTypography(fontFamily: FontFamily): Typography = Typography(
 
 val MinabTypography = buildTypography(PlusJakartaFontFamily)
 val PersianTypography = buildTypography(VazirmatnFontFamily)
+val SahelTypography = buildTypography(SahelFontFamily)
+val EstedadTypography = buildTypography(EstedadFontFamily)
+val OutfitTypography = buildTypography(OutfitFontFamily)
+val SystemTypography = buildTypography(FontFamily.Default)
+val SerifTypography = buildTypography(FontFamily.Serif)
+val MonoTypography = buildTypography(JetBrainsMonoFontFamily)
 
-fun typographyFor(language: AppLanguage): Typography = when (language) {
-    AppLanguage.FA, AppLanguage.AR -> PersianTypography
-    else -> MinabTypography
+fun typographyFor(
+    language: AppLanguage,
+    fontStyle: AppFontStyle = AppFontStyle.DEFAULT
+): Typography = when (fontStyle) {
+    AppFontStyle.DEFAULT -> when (language) {
+        AppLanguage.FA, AppLanguage.AR -> PersianTypography
+        else -> MinabTypography
+    }
+    AppFontStyle.SAHEL -> SahelTypography
+    AppFontStyle.ESTEDAD -> EstedadTypography
+    AppFontStyle.OUTFIT -> OutfitTypography
+    AppFontStyle.SYSTEM -> SystemTypography
+    AppFontStyle.SERIF -> SerifTypography
+    AppFontStyle.MONO -> MonoTypography
 }

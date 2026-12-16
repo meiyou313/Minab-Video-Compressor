@@ -39,6 +39,9 @@ jobs:
       - name: Run JVM Unit Tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Run Android Lint (API 24-36 Compatibility Check)
+        run: ./gradlew lintDebug --stacktrace
+
       - name: Prepare Release Keystore
         run: |
           if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.KEYSTORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_ALIAS }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
@@ -58,6 +61,38 @@ jobs:
       - name: Build Signed Release APKs
         run: ./gradlew assembleRelease --stacktrace
 
+      - name: Verify 16 KB ELF Page Alignment (Android 15/16/17)
+        run: |
+          python3 - <<'PY'
+          import struct, sys, zipfile
+          apk = "app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          bad = []
+          checked = 0
+          with zipfile.ZipFile(apk) as z:
+              for name in sorted(z.namelist()):
+                  if name.startswith("lib/arm64-v8a/") and name.endswith(".so"):
+                      data = z.read(name)
+                      if data[:4] != b"\x7fELF" or data[4] != 2:
+                          continue
+                      e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                      e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                      min_align = None
+                      for i in range(e_phnum):
+                          off = e_phoff + i * e_phentsize
+                          p_type = struct.unpack_from("<I", data, off)[0]
+                          if p_type == 1:  # PT_LOAD
+                              p_align = struct.unpack_from("<Q", data, off + 48)[0]
+                              min_align = p_align if min_align is None else min(min_align, p_align)
+                      checked += 1
+                      status = "OK" if (min_align is not None and min_align >= 0x4000) else "FAIL"
+                      print(f"[{status}] {name}: PT_LOAD min p_align = {hex(min_align or 0)}")
+                      if status == "FAIL":
+                          bad.append((name, min_align))
+          print(f"Checked {checked} arm64-v8a native libraries.")
+          if bad:
+              sys.exit(f"16 KB alignment failed for: {bad}")
+          PY
+
       - name: Verify Release APK Signature
         run: |
           keytool -printcert -jarfile app/build/outputs/apk/release/app-arm64-v8a-release.apk
@@ -76,7 +111,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.3.1"
+            VERSION_TAG="v0.3.2"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -103,8 +138,8 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Replaced drawn country flags with real official flags and returned to Settings automatically after switching language
-            - Redesigned Tools with 4 island filter tabs (All, Video, Audio, Image), compact minimal rows, and tab-specific MediaInfo inspection
-            - Made every Video, Audio, and Image tool open its own focused screen without unrelated tabs or compression clutter, with optional add-on switches
-            - Added an in-app Music Library picker, live audio preview player, real-time progress with ETA, album art, full audio specs, and smart ticked bitrate sliders
-            - Fixed Persian mixed-text ordering, before/after photo split comparison alignment, Up-to-Date dialog button text, and added clear-history controls to Output Files
+            - Fixed immediate crash on Android 15, 16, and 17 when pressing Compress, plus Android 7–9 save compatibility and automated Lint and 16 KB checks
+            - Added in-app update downloads with live progress, speed, cancel, direct install, and a full un-truncated version badge
+            - Added Sahel, Estedad, Outfit, System, Serif, and Mono font options, adjustable text size, refined compact Appearance & About screens, and removed the Home saved-space pill
+            - Upgraded Trim with synced preview and multi-segment Cut Middle, Crop with direct drag-to-resize and fast GPU cropping, and Merge with live layout preview and instant lossless concat
+            - Made Extract Audio default to MP3 with compression controls, added live A/B audio comparison, removed split-screen from Trim/Merge results, and showed estimated output size on every tool button

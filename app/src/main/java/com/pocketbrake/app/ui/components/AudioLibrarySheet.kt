@@ -94,20 +94,21 @@ suspend fun queryDeviceAudioTracks(context: Context): List<DeviceAudioTrack> = w
             null,
             sortOrder
         )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+            val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+            if (idCol < 0) return@use
+            val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+            val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+            val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+            val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+            val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
             while (cursor.moveToNext() && result.size < 300) {
                 val id = cursor.getLong(idCol)
                 val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-                val title = cursor.getString(titleCol).orEmpty().ifBlank { "Audio #$id" }
-                val artist = cursor.getString(artistCol).orEmpty().let { if (it == "<unknown>") "" else it }
-                val dur = cursor.getLong(durCol).coerceAtLeast(0L)
-                val sz = cursor.getLong(sizeCol).coerceAtLeast(0L)
-                val alb = cursor.getLong(albumCol)
+                val title = if (titleCol >= 0) cursor.getString(titleCol).orEmpty().ifBlank { "Audio #$id" } else "Audio #$id"
+                val artist = if (artistCol >= 0) cursor.getString(artistCol).orEmpty().let { if (it == "<unknown>") "" else it } else ""
+                val dur = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
+                val sz = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                val alb = if (albumCol >= 0) cursor.getLong(albumCol) else 0L
                 result.add(DeviceAudioTrack(uri, title, artist, dur, sz, alb))
             }
         }

@@ -2,5 +2,9 @@
 <paths>
     <cache-path name="preview_cache" path="." />
     <files-path name="internal_files" path="." />
+    <external-files-path name="ext_files" path="." />
     <external-path name="external_movies" path="Movies/MinabVideoCompressor/" />
+    <external-path name="external_music" path="Music/MinabVideoCompressor/" />
+    <external-path name="external_pictures" path="Pictures/MinabVideoCompressor/" />
+    <external-path name="external_downloads" path="Download/MinabVideoCompressor/" />
 </paths>

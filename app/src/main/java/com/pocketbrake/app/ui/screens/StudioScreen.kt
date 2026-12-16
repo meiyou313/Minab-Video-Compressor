@@ -17,16 +17,20 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,10 +60,12 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
@@ -93,14 +99,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -121,12 +131,16 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.pocketbrake.app.engine.AudioStudioEngine
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioMode
+import com.pocketbrake.app.model.AudioOutputFormat
+import com.pocketbrake.app.model.AudioSampleRate
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.CutRange
 import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
@@ -143,6 +157,7 @@ import com.pocketbrake.app.ui.components.EditorialSkeletonBlock
 import com.pocketbrake.app.ui.components.FilmstripTrimTimeline
 import com.pocketbrake.app.ui.components.SegmentOption
 import com.pocketbrake.app.ui.components.TactileChip
+import com.pocketbrake.app.ui.components.TickedValueSlider
 import com.pocketbrake.app.ui.components.formatClockMs
 import com.pocketbrake.app.ui.components.formatEtaDuration
 import com.pocketbrake.app.ui.components.formatMb
@@ -165,7 +180,7 @@ sealed class Preview5sState {
     data class Error(val message: String) : Preview5sState()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StudioScreen(
     videos: List<VideoInfo>,
@@ -218,6 +233,8 @@ fun StudioScreen(
     var audioWarnMsg by remember(primaryVideo?.uri) { mutableStateOf<String?>(null) }
     var sheetEntrySnapshot by remember { mutableStateOf<CompressionConfig?>(null) }
     var isInlinePlaying by remember(primaryVideo?.uri) { mutableStateOf(false) }
+    var lastTrimSeekMs by remember(primaryVideo?.uri) { mutableLongStateOf(-1L) }
+    var showExtractQuickTools by remember { mutableStateOf(false) }
     var pendingUpscaleResolution by remember { mutableStateOf<TargetResolution?>(null) }
     var showQuickSavePresetDialog by remember { mutableStateOf(false) }
 
@@ -492,8 +509,15 @@ fun StudioScreen(
                     Text(strings.probingVideo, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
                 }
             } else {
-                val estimate = remember(primaryVideo, config) {
-                    HandBrakeCommandBuilder.estimate(primaryVideo, config)
+                val estimate = remember(primaryVideo, videos, config) {
+                    if (config.outputMode == OutputMode.MERGE_VIDEOS && videos.size > 1) {
+                        HandBrakeCommandBuilder.estimateMerge(videos, config)
+                    } else {
+                        HandBrakeCommandBuilder.estimate(primaryVideo, config)
+                    }
+                }
+                val isLosslessMerge = remember(videos, config) {
+                    HandBrakeCommandBuilder.canLosslessConcatMerge(videos, config)
                 }
                 val resolutionChoices = remember(primaryVideo) {
                     HandBrakeCommandBuilder.availableResolutions(primaryVideo)
@@ -591,22 +615,63 @@ fun StudioScreen(
                             .padding(horizontal = MinabSpace.Lg, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        // 1. Rounded Video Preview Card
+                        // 1. Live Preview Stage (Merge Layout Preview / Interactive Freeform Crop / Synced Trim Player)
+                        if (config.outputMode == OutputMode.MERGE_VIDEOS && videos.size > 1) {
+                            MergeLayoutPreviewBox(
+                                videos = videos,
+                                layout = config.mergeLayout,
+                                previewLabel = strings.v3.mergePreviewLabel
+                            )
+                        } else {
+                        val isCropMode = config.outputMode == OutputMode.FREEFORM_CROP
+                        val previewHeight = if (isCropMode) 236.dp else 186.dp
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(186.dp)
+                                .height(previewHeight)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color(0xFF0A0B0D))
                         ) {
-                            if (isInlinePlaying && primaryVideo.uri != null) {
+                            if (isInlinePlaying && primaryVideo.uri != null && !isCropMode) {
                                 val context = LocalContext.current
+                                val latestCfg by rememberUpdatedState(config)
                                 val inlineExo = remember(primaryVideo.uri) {
                                     ExoPlayer.Builder(context).build().apply {
                                         setMediaItem(MediaItem.fromUri(primaryVideo.uri))
                                         repeatMode = ExoPlayer.REPEAT_MODE_ONE
                                         prepare()
+                                        if (latestCfg.trimStartMs > 0L && !latestCfg.cutMiddle) {
+                                            seekTo(latestCfg.trimStartMs)
+                                        }
                                         playWhenReady = true
+                                    }
+                                }
+                                LaunchedEffect(inlineExo, lastTrimSeekMs) {
+                                    if (lastTrimSeekMs >= 0L) {
+                                        inlineExo.seekTo(lastTrimSeekMs)
+                                    }
+                                }
+                                LaunchedEffect(inlineExo) {
+                                    while (true) {
+                                        val cfg = latestCfg
+                                        val totalDur = primaryVideo.durationMs.coerceAtLeast(1000L)
+                                        val pos = inlineExo.currentPosition
+                                        if (cfg.cutMiddle) {
+                                            val cuts = HandBrakeCommandBuilder.normalizeCutRanges(
+                                                totalDur, cfg.cutRanges, cfg.trimStartMs, cfg.trimEndMs
+                                            )
+                                            val insideCut = cuts.firstOrNull { pos >= it.startMs && pos < it.endMs }
+                                            if (insideCut != null) {
+                                                inlineExo.seekTo(insideCut.endMs.coerceAtMost(totalDur - 50L))
+                                            }
+                                        } else {
+                                            val s = cfg.trimStartMs.coerceIn(0L, totalDur - 500L)
+                                            val e = (cfg.trimEndMs ?: totalDur).coerceIn(s + 500L, totalDur)
+                                            if (pos < s - 120L || pos >= e) {
+                                                inlineExo.seekTo(s)
+                                            }
+                                        }
+                                        delay(120L)
                                     }
                                 }
                                 DisposableEffect(inlineExo) { onDispose { inlineExo.release() } }
@@ -628,7 +693,7 @@ fun StudioScreen(
                                     Image(
                                         bitmap = primaryVideo.thumbnail.asImageBitmap(),
                                         contentDescription = null,
-                                        contentScale = ContentScale.Crop,
+                                        contentScale = if (isCropMode) ContentScale.Fit else ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
@@ -637,7 +702,7 @@ fun StudioScreen(
                                     }
                                 }
 
-                                if (primaryVideo.uri != null) {
+                                if (primaryVideo.uri != null && !isCropMode) {
                                     Surface(
                                         shape = CircleShape,
                                         color = Color.White.copy(alpha = 0.94f),
@@ -646,7 +711,12 @@ fun StudioScreen(
                                             .align(Alignment.Center)
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .clickable { isInlinePlaying = true }
+                                            .clickable {
+                                                if (!config.cutMiddle && config.trimStartMs > 0L) {
+                                                    lastTrimSeekMs = config.trimStartMs
+                                                }
+                                                isInlinePlaying = true
+                                            }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF101216), modifier = Modifier.size(26.dp))
@@ -655,26 +725,17 @@ fun StudioScreen(
                                 }
                             }
 
-                            // #7 Live Freeform Crop overlay directly on preview in FREEFORM_CROP tool mode
-                            if (!isInlinePlaying && config.outputMode == OutputMode.FREEFORM_CROP) {
-                                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                    val pw = constraints.maxWidth
-                                    val ph = constraints.maxHeight
-                                    val density = LocalDensity.current
-                                    val fc = config.freeformCrop
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .offset {
-                                                IntOffset((pw * fc.left).roundToInt(), (ph * fc.top).roundToInt())
-                                            }
-                                            .size(
-                                                width = with(density) { (pw * fc.widthFraction).toDp() },
-                                                height = with(density) { (ph * fc.heightFraction).toDp() }
-                                            )
-                                            .border(2.dp, colors.success, RoundedCornerShape(3.dp))
-                                    )
-                                }
+                            // Item #8: Interactive Direct-Drag Freeform Crop Overlay fitted to exact video aspect ratio
+                            if (isCropMode) {
+                                InteractiveCropOverlay(
+                                    videoWidth = primaryVideo.width,
+                                    videoHeight = primaryVideo.height,
+                                    crop = config.freeformCrop,
+                                    onCropChange = { newCrop ->
+                                        onUpdateConfig(config.copy(freeformCrop = newCrop, aspectCrop = AspectCropPreset.NONE))
+                                    },
+                                    accentColor = colors.success
+                                )
                             }
 
                             Box(modifier = Modifier.align(Alignment.TopStart).padding(10.dp)) {
@@ -731,9 +792,10 @@ fun StudioScreen(
                                 }
                             }
                         }
+                        }
 
                         AnimatedVisibility(
-                            visible = showTrim,
+                            visible = showTrim && config.outputMode != OutputMode.MERGE_VIDEOS,
                             enter = fadeIn(tween(MinabMotion.MEDIUM)) + expandVertically(),
                             exit = fadeOut(tween(MinabMotion.FAST)) + shrinkVertically()
                         ) {
@@ -746,17 +808,15 @@ fun StudioScreen(
                                         ),
                                         selected = config.cutMiddle,
                                         onSelect = { cut ->
-                                            val nextMode = if (cut && config.outputMode == OutputMode.LOSSLESS_TRIM) {
-                                                OutputMode.COMPRESS_VIDEO
-                                            } else {
-                                                config.outputMode
-                                            }
+                                            // Item #7: Never change outputMode when toggling Cut Middle so controls stay visible!
+                                            val totalDur = primaryVideo.durationMs.coerceAtLeast(4000L)
+                                            val nextStart = if (cut && config.trimStartMs == 0L && config.trimEndMs == null) (totalDur * 0.25f).toLong() else config.trimStartMs
+                                            val nextEnd = if (cut && config.trimStartMs == 0L && config.trimEndMs == null) (totalDur * 0.55f).toLong() else config.trimEndMs
                                             onUpdateConfig(
                                                 config.copy(
                                                     cutMiddle = cut,
-                                                    outputMode = nextMode,
-                                                    rf = if (cut && config.outputMode == OutputMode.LOSSLESS_TRIM) 18 else config.rf,
-                                                    resolution = if (cut && config.outputMode == OutputMode.LOSSLESS_TRIM) TargetResolution.ORIGINAL else config.resolution
+                                                    trimStartMs = nextStart,
+                                                    trimEndMs = nextEnd
                                                 )
                                             )
                                         },
@@ -769,10 +829,94 @@ fun StudioScreen(
                                     totalMs = primaryVideo.durationMs,
                                     trimStartMs = config.trimStartMs,
                                     trimEndMs = config.trimEndMs,
+                                    cutMiddleMode = config.cutMiddle,
+                                    existingCutRanges = config.cutRanges,
                                     onTrimChanged = { start, end ->
+                                        val movedStart = start != config.trimStartMs
                                         onUpdateConfig(config.copy(trimStartMs = start, trimEndMs = end))
+                                        lastTrimSeekMs = if (movedStart) start else (end ?: primaryVideo.durationMs)
                                     }
                                 )
+                                // Item #7: Multi-cut controls when Cut Middle is active
+                                if (config.cutMiddle && (config.outputMode == OutputMode.COMPRESS_VIDEO || config.outputMode == OutputMode.LOSSLESS_TRIM)) {
+                                    val totalDur = primaryVideo.durationMs.coerceAtLeast(1000L)
+                                    val curEnd = (config.trimEndMs ?: totalDur).coerceIn(config.trimStartMs + 500L, totalDur)
+                                    val keptSec = HandBrakeCommandBuilder.effectiveDurationSec(
+                                        totalDur, config.trimStartMs, config.trimEndMs, 1f, true, config.cutRanges
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${strings.v3.keptDurationLabel}: ${ltrIsolate(formatClockMs((keptSec * 1000f).toLong()))}",
+                                            style = MinabMono.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.success
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colors.danger.copy(alpha = 0.14f),
+                                            border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.45f)),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    val newRange = CutRange(config.trimStartMs, curEnd)
+                                                    val merged = HandBrakeCommandBuilder.normalizeCutRanges(
+                                                        totalDur, config.cutRanges + newRange
+                                                    )
+                                                    onUpdateConfig(config.copy(cutRanges = merged))
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.danger, modifier = Modifier.size(14.dp))
+                                                Text(strings.v3.addCutRangeBtn, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = colors.danger)
+                                            }
+                                        }
+                                    }
+                                    if (config.cutRanges.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            config.cutRanges.forEachIndexed { idx, cut ->
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = colors.danger.copy(alpha = 0.12f),
+                                                    border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.35f))
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = ltrIsolate("#${idx + 1} ${formatClockMs(cut.startMs)}–${formatClockMs(cut.endMs)}"),
+                                                            style = MinabMono.bodySmall.copy(fontSize = 10.sp),
+                                                            color = colors.danger
+                                                        )
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Close,
+                                                            contentDescription = null,
+                                                            tint = colors.danger,
+                                                            modifier = Modifier
+                                                                .size(14.dp)
+                                                                .clip(CircleShape)
+                                                                .clickable {
+                                                                    val updated = config.cutRanges.filterIndexed { i, _ -> i != idx }
+                                                                    onUpdateConfig(config.copy(cutRanges = updated))
+                                                                }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -853,6 +997,19 @@ fun StudioScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(strings.v3.mergeLayoutLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                    Surface(
+                                        shape = RoundedCornerShape(MinabRadius.Micro),
+                                        color = if (isLosslessMerge) colors.success.copy(alpha = 0.14f) else colors.accentSoft,
+                                        border = BorderStroke(1.dp, if (isLosslessMerge) colors.success.copy(alpha = 0.45f) else colors.accent.copy(alpha = 0.30f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (isLosslessMerge) strings.v3.mergeInstantLosslessBadge else strings.v3.mergeFastReencodeNote,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isLosslessMerge) colors.success else colors.accent,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
                                     EditorialSegmentedControl(
                                         options = listOf(
                                             SegmentOption(MergeLayout.SEQUENTIAL, strings.v3.mergeSequential),
@@ -938,21 +1095,157 @@ fun StudioScreen(
                             }
                         }
 
+                        // Item #10: Focused Extract Audio Card (MP3 default + Format, Bitrate, Sample Rate, Mono, Quick Tools)
                         if (config.outputMode == OutputMode.EXTRACT_AUDIO_MP3 || config.outputMode == OutputMode.EXTRACT_AUDIO_M4A) {
-                            EditorialSegmentedControl(
-                                options = listOf(
-                                    SegmentOption(OutputMode.EXTRACT_AUDIO_M4A, strings.outputModeNames[OutputMode.EXTRACT_AUDIO_M4A] ?: "Extract M4A"),
-                                    SegmentOption(OutputMode.EXTRACT_AUDIO_MP3, strings.outputModeNames[OutputMode.EXTRACT_AUDIO_MP3] ?: "Extract MP3")
-                                ),
-                                selected = config.outputMode,
-                                onSelect = { onUpdateConfig(config.copy(outputMode = it)) },
-                                useAccentFill = true,
-                                height = 38.dp
+                            val maxAudioBr = AudioStudioEngine.maxAllowedAudioBitrateKbps(primaryVideo.audioBitrateKbps).toFloat()
+                            val extractFormats = listOf(
+                                AudioOutputFormat.MP3,
+                                AudioOutputFormat.M4A,
+                                AudioOutputFormat.OPUS,
+                                AudioOutputFormat.WAV
                             )
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Card),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(strings.formatLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        extractFormats.forEach { fmt ->
+                                            TactileChip(
+                                                text = fmt.label,
+                                                selected = config.extractAudioFormat == fmt,
+                                                onClick = {
+                                                    onUpdateConfig(
+                                                        config.copy(
+                                                            extractAudioFormat = fmt,
+                                                            outputMode = if (fmt == AudioOutputFormat.M4A) OutputMode.EXTRACT_AUDIO_M4A else OutputMode.EXTRACT_AUDIO_MP3
+                                                        )
+                                                    )
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                height = 32.dp
+                                            )
+                                        }
+                                    }
+                                    if (config.extractAudioFormat == AudioOutputFormat.M4A && primaryVideo.audioCodec.equals("aac", true)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(strings.v3.extractAudioCopyLabel, style = MaterialTheme.typography.bodySmall, color = colors.ink, modifier = Modifier.weight(1f))
+                                            Switch(
+                                                checked = config.extractAudioLosslessCopy,
+                                                onCheckedChange = { onUpdateConfig(config.copy(extractAudioLosslessCopy = it)) }
+                                            )
+                                        }
+                                    }
+                                    if (!config.extractAudioFormat.lossless && !(config.extractAudioFormat == AudioOutputFormat.M4A && config.extractAudioLosslessCopy)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(strings.bitrateLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                            Text(ltrIsolate("${config.extractAudioBitrateKbps} kbps"), style = MinabMono.label, color = colors.accent)
+                                        }
+                                        TickedValueSlider(
+                                            value = config.extractAudioBitrateKbps.toFloat().coerceIn(16f, maxAudioBr),
+                                            valueRange = 16f..maxAudioBr,
+                                            ticks = AudioStudioEngine.BITRATE_TICKS,
+                                            onValueChange = { onUpdateConfig(config.copy(extractAudioBitrateKbps = it.roundToInt().coerceIn(16, maxAudioBr.roundToInt()))) }
+                                        )
+                                    }
+                                    Text(strings.audioSampleRateLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        listOf(
+                                            AudioSampleRate.AUTO to "Auto",
+                                            AudioSampleRate.HZ_22050 to "22k",
+                                            AudioSampleRate.HZ_44100 to "44.1k",
+                                            AudioSampleRate.HZ_48000 to "48k"
+                                        ).forEach { (sr, lbl) ->
+                                            val allowed = HandBrakeCommandBuilder.isSampleRateAllowed(sr, primaryVideo.audioSampleRateHz)
+                                            TactileChip(
+                                                text = ltrIsolate(lbl),
+                                                selected = config.audioSampleRate == sr,
+                                                onClick = { if (allowed) onUpdateConfig(config.copy(audioSampleRate = sr)) },
+                                                modifier = Modifier.weight(1f).alpha(if (allowed) 1f else 0.4f),
+                                                height = 30.dp
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(strings.audioMonoLabel, style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                                        Switch(
+                                            checked = config.audioMono,
+                                            onCheckedChange = { onUpdateConfig(config.copy(audioMono = it)) }
+                                        )
+                                    }
+                                    // Collapsible quick audio tools
+                                    Surface(
+                                        shape = RoundedCornerShape(MinabRadius.Control),
+                                        color = colors.surfaceSubtle.copy(alpha = 0.6f),
+                                        border = BorderStroke(1.dp, colors.border),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { showExtractQuickTools = !showExtractQuickTools },
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(strings.v3.quickAudioToolsLabel, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink)
+                                                Icon(if (showExtractQuickTools) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = colors.inkSecondary)
+                                            }
+                                            AnimatedVisibility(visible = showExtractQuickTools) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                        Text(strings.speedMultLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                                        Text(ltrIsolate(String.format(Locale.US, "%.2f×", config.speedMultiplier)), style = MinabMono.bodySmall, color = colors.accent)
+                                                    }
+                                                    TickedValueSlider(
+                                                        value = config.speedMultiplier,
+                                                        valueRange = 0.5f..3.0f,
+                                                        ticks = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f),
+                                                        onValueChange = { onUpdateConfig(config.copy(speedMultiplier = (it * 20f).roundToInt() / 20f)) }
+                                                    )
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                        Text(strings.v3.volumeBoostLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                                        Text(ltrIsolate(String.format(Locale.US, "%+.0f dB", config.extractAudioBoostDb)), style = MinabMono.bodySmall, color = colors.accent)
+                                                    }
+                                                    TickedValueSlider(
+                                                        value = config.extractAudioBoostDb,
+                                                        valueRange = -6f..18f,
+                                                        ticks = listOf(-6f, 0f, 3f, 6f, 12f, 18f),
+                                                        onValueChange = { onUpdateConfig(config.copy(extractAudioBoostDb = it.roundToInt().toFloat())) }
+                                                    )
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(strings.audioNormalizeLabel, style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                                                        Switch(checked = config.audioNormalize, onCheckedChange = { onUpdateConfig(config.copy(audioNormalize = it)) })
+                                                    }
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(strings.v3.audioDenoiseLabel, style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                                                        Switch(checked = config.audioDenoise, onCheckedChange = { onUpdateConfig(config.copy(audioDenoise = it)) })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
-                        // #7 Dedicated Freeform Video Crop Card (no compression clutter!)
+                        // Item #8: Dedicated Interactive Freeform Video Crop Card + Fast GPU Badge + Aspect Presets
                         if (config.outputMode == OutputMode.FREEFORM_CROP) {
+                            val fc = config.freeformCrop
+                            val estCropW = ((primaryVideo.width * fc.widthFraction).roundToInt() / 2) * 2
+                            val estCropH = ((primaryVideo.height * fc.heightFraction).roundToInt() / 2) * 2
+                            val usingGpuCrop = !showOptionalCompression && HandBrakeCommandBuilder.canUseHardwareCrop(config, primaryVideo)
                             Surface(
                                 shape = RoundedCornerShape(MinabRadius.Card),
                                 color = colors.surface,
@@ -965,37 +1258,73 @@ fun StudioScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(strings.v3.toolFreeformCropTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.ink)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(strings.v3.toolFreeformCropTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.ink)
+                                            Text(
+                                                text = ltrIsolate("${estCropW}×${estCropH} px"),
+                                                style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
+                                                color = colors.accent
+                                            )
+                                        }
                                         TextButton(onClick = { onUpdateConfig(config.copy(freeformCrop = FreeformCropRect(), aspectCrop = AspectCropPreset.NONE)) }) {
                                             Text("Reset", style = MaterialTheme.typography.labelSmall, color = colors.danger)
                                         }
                                     }
                                     Text(
-                                        text = "High quality (RF ${config.rf}) · Original resolution & audio copy",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = if (usingGpuCrop) strings.v3.cropFastGpuBadge else "High quality (RF ${config.rf}) · Audio copy",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.success
                                     )
-                                    val fc = config.freeformCrop
+                                    Text(strings.v3.cropDragHint, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), color = colors.inkMuted)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        AspectCropPreset.entries.forEach { preset ->
+                                            val label = if (preset == AspectCropPreset.NONE) "Free" else preset.label
+                                            TactileChip(
+                                                text = ltrIsolate(label),
+                                                selected = config.aspectCrop == preset,
+                                                onClick = {
+                                                    val ratio = preset.ratio
+                                                    val newRect = if (ratio == null) {
+                                                        FreeformCropRect()
+                                                    } else {
+                                                        val srcRatio = primaryVideo.width.toFloat() / primaryVideo.height.coerceAtLeast(1)
+                                                        if (srcRatio > ratio) {
+                                                            val wf = (ratio / srcRatio).coerceIn(0.2f, 1f)
+                                                            val lx = (1f - wf) / 2f
+                                                            FreeformCropRect(left = lx, top = 0f, right = lx + wf, bottom = 1f)
+                                                        } else {
+                                                            val hf = (srcRatio / ratio).coerceIn(0.2f, 1f)
+                                                            val ty = (1f - hf) / 2f
+                                                            FreeformCropRect(left = 0f, top = ty, right = 1f, bottom = ty + hf)
+                                                        }
+                                                    }
+                                                    onUpdateConfig(config.copy(aspectCrop = preset, freeformCrop = newRect))
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                height = 29.dp
+                                            )
+                                        }
+                                    }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("Left", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
                                         Text(ltrIsolate("${(fc.left * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
                                     }
-                                    Slider(value = fc.left, valueRange = 0f..(fc.right - 0.15f).coerceAtLeast(0.05f), onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(left = it))) })
+                                    Slider(value = fc.left, valueRange = 0f..(fc.right - 0.15f).coerceAtLeast(0.05f), onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(left = it), aspectCrop = AspectCropPreset.NONE)) })
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("Right", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
                                         Text(ltrIsolate("${(fc.right * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
                                     }
-                                    Slider(value = fc.right, valueRange = (fc.left + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(right = it))) })
+                                    Slider(value = fc.right, valueRange = (fc.left + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(right = it), aspectCrop = AspectCropPreset.NONE)) })
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("Top", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
                                         Text(ltrIsolate("${(fc.top * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
                                     }
-                                    Slider(value = fc.top, valueRange = 0f..(fc.bottom - 0.15f).coerceAtLeast(0.05f), onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(top = it))) })
+                                    Slider(value = fc.top, valueRange = 0f..(fc.bottom - 0.15f).coerceAtLeast(0.05f), onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(top = it), aspectCrop = AspectCropPreset.NONE)) })
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("Bottom", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
                                         Text(ltrIsolate("${(fc.bottom * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
                                     }
-                                    Slider(value = fc.bottom, valueRange = (fc.top + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(bottom = it))) })
+                                    Slider(value = fc.bottom, valueRange = (fc.top + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(bottom = it), aspectCrop = AspectCropPreset.NONE)) })
                                 }
                             }
                         }
@@ -1014,7 +1343,7 @@ fun StudioScreen(
                             )
                         }
 
-                        // #7 Optional compression switch in focused mode for Crop & Merge only
+                        // Optional compression switch in focused mode for Crop & Merge
                         val supportsOptionalCompress = focusedToolMode && (
                             config.outputMode == OutputMode.FREEFORM_CROP ||
                                 config.outputMode == OutputMode.MERGE_VIDEOS
@@ -1026,7 +1355,22 @@ fun StudioScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(strings.v3.optionalCompressionToggle, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink)
-                                Switch(checked = showOptionalCompression, onCheckedChange = { showOptionalCompression = it })
+                                Switch(
+                                    checked = showOptionalCompression,
+                                    onCheckedChange = { enabled ->
+                                        showOptionalCompression = enabled
+                                        if (config.outputMode == OutputMode.MERGE_VIDEOS) {
+                                            onUpdateConfig(config.copy(mergeForceReencode = enabled))
+                                        } else if (config.outputMode == OutputMode.FREEFORM_CROP) {
+                                            onUpdateConfig(
+                                                config.copy(
+                                                    engine = if (enabled) CompressionEngine.SOFTWARE_FFMPEG else CompressionEngine.HARDWARE_MEDIACODEC,
+                                                    rf = if (enabled) 26 else 18
+                                                )
+                                            )
+                                        }
+                                    }
+                                )
                             }
                         }
 
@@ -1612,13 +1956,18 @@ fun StudioScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md)
                         ) {
+                            val estSizeStr = if (estimate.estimatedOutputMb < 1f) {
+                                "~${(estimate.estimatedOutputMb * 1024f).roundToInt().coerceAtLeast(1)} KB"
+                            } else {
+                                "~${formatMb(estimate.estimatedOutputMb)}"
+                            }
                             val ctaLabel = when {
                                 config.outputMode != OutputMode.COMPRESS_VIDEO ->
-                                    strings.outputModeNames[config.outputMode] ?: strings.startCompression
+                                    "${strings.outputModeNames[config.outputMode] ?: strings.startCompression} · ${ltrIsolate(estSizeStr)}"
                                 videos.size > 1 ->
-                                    "${strings.startQueueCompression(videos.size)} · ${ltrIsolate("~${formatMb(estimate.estimatedOutputMb)}")}"
+                                    "${strings.startQueueCompression(videos.size)} · ${ltrIsolate(estSizeStr)}"
                                 else ->
-                                    "${strings.startCompression} · ${ltrIsolate("~${formatMb(estimate.estimatedOutputMb)} · ~${formatEtaDuration(estimate.estimatedTimeSec)}")}"
+                                    "${strings.startCompression} · ${ltrIsolate("$estSizeStr · ~${formatEtaDuration(estimate.estimatedTimeSec)}")}"
                             }
                             val ctaEnabled = config.outputMode != OutputMode.EXTRACT_SUBTITLES || primaryVideo.subtitleTrackCount > 0
                             EditorialPrimaryButton(
@@ -2028,5 +2377,318 @@ private fun TaperedQualitySlider(
             style = Stroke(width = 2.2.dp.toPx())
         )
         drawCircle(color = colors.accent, radius = (thumbR * 0.38f), center = Offset(thumbX, cy))
+    }
+}
+
+@Composable
+private fun InteractiveCropOverlay(
+    videoWidth: Int,
+    videoHeight: Int,
+    crop: FreeformCropRect,
+    onCropChange: (FreeformCropRect) -> Unit,
+    accentColor: Color
+) {
+    val currentCrop by rememberUpdatedState(crop)
+    val currentOnChange by rememberUpdatedState(onCropChange)
+    var dragMode by remember { mutableStateOf(0) } // 0=none, 1=TL, 2=TR, 3=BL, 4=BR, 5=MOVE
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val boxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val boxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val srcRatio = (videoWidth.toFloat() / videoHeight.coerceAtLeast(1).toFloat()).coerceIn(0.25f, 4f)
+        val boxRatio = boxW / boxH
+        val dispW: Float
+        val dispH: Float
+        val offX: Float
+        val offY: Float
+        if (srcRatio > boxRatio) {
+            dispW = boxW
+            dispH = boxW / srcRatio
+            offX = 0f
+            offY = (boxH - dispH) / 2f
+        } else {
+            dispH = boxH
+            dispW = boxH * srcRatio
+            offX = (boxW - dispW) / 2f
+            offY = 0f
+        }
+        val density = LocalDensity.current
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(videoWidth, videoHeight) {
+                    val touchPx = with(density) { 28.dp.toPx() }
+                    detectDragGestures(
+                        onDragStart = { start ->
+                            val c = currentCrop
+                            val l = offX + c.left * dispW
+                            val t = offY + c.top * dispH
+                            val r = offX + c.right * dispW
+                            val b = offY + c.bottom * dispH
+                            dragMode = when {
+                                abs(start.x - l) < touchPx && abs(start.y - t) < touchPx -> 1
+                                abs(start.x - r) < touchPx && abs(start.y - t) < touchPx -> 2
+                                abs(start.x - l) < touchPx && abs(start.y - b) < touchPx -> 3
+                                abs(start.x - r) < touchPx && abs(start.y - b) < touchPx -> 4
+                                start.x in l..r && start.y in t..b -> 5
+                                else -> 0
+                            }
+                        },
+                        onDragEnd = { dragMode = 0 },
+                        onDragCancel = { dragMode = 0 },
+                        onDrag = { change, delta ->
+                            if (dragMode == 0) return@detectDragGestures
+                            change.consume()
+                            val dx = delta.x / dispW
+                            val dy = delta.y / dispH
+                            val c = currentCrop
+                            val minSize = 0.15f
+                            val next = when (dragMode) {
+                                1 -> c.copy(
+                                    left = (c.left + dx).coerceIn(0f, c.right - minSize),
+                                    top = (c.top + dy).coerceIn(0f, c.bottom - minSize)
+                                )
+                                2 -> c.copy(
+                                    right = (c.right + dx).coerceIn(c.left + minSize, 1f),
+                                    top = (c.top + dy).coerceIn(0f, c.bottom - minSize)
+                                )
+                                3 -> c.copy(
+                                    left = (c.left + dx).coerceIn(0f, c.right - minSize),
+                                    bottom = (c.bottom + dy).coerceIn(c.top + minSize, 1f)
+                                )
+                                4 -> c.copy(
+                                    right = (c.right + dx).coerceIn(c.left + minSize, 1f),
+                                    bottom = (c.bottom + dy).coerceIn(c.top + minSize, 1f)
+                                )
+                                5 -> {
+                                    val w = c.right - c.left
+                                    val h = c.bottom - c.top
+                                    val nl = (c.left + dx).coerceIn(0f, 1f - w)
+                                    val nt = (c.top + dy).coerceIn(0f, 1f - h)
+                                    FreeformCropRect(nl, nt, nl + w, nt + h)
+                                }
+                                else -> c
+                            }
+                            currentOnChange(next)
+                        }
+                    )
+                }
+        ) {
+            val l = offX + crop.left * dispW
+            val t = offY + crop.top * dispH
+            val r = offX + crop.right * dispW
+            val b = offY + crop.bottom * dispH
+            val mask = Color.Black.copy(alpha = 0.56f)
+            // Darken outside region strictly inside displayed video bounds
+            drawRect(mask, Offset(offX, offY), Size(dispW, (t - offY).coerceAtLeast(0f)))
+            drawRect(mask, Offset(offX, b), Size(dispW, (offY + dispH - b).coerceAtLeast(0f)))
+            drawRect(mask, Offset(offX, t), Size((l - offX).coerceAtLeast(0f), (b - t).coerceAtLeast(0f)))
+            drawRect(mask, Offset(r, t), Size((offX + dispW - r).coerceAtLeast(0f), (b - t).coerceAtLeast(0f)))
+
+            // Rule of thirds grid
+            val cw = (r - l).coerceAtLeast(1f)
+            val ch = (b - t).coerceAtLeast(1f)
+            val gridColor = Color.White.copy(alpha = 0.35f)
+            drawLine(gridColor, Offset(l + cw / 3f, t), Offset(l + cw / 3f, b), 1.dp.toPx())
+            drawLine(gridColor, Offset(l + cw * 2f / 3f, t), Offset(l + cw * 2f / 3f, b), 1.dp.toPx())
+            drawLine(gridColor, Offset(l, t + ch / 3f), Offset(r, t + ch / 3f), 1.dp.toPx())
+            drawLine(gridColor, Offset(l, t + ch * 2f / 3f), Offset(r, t + ch * 2f / 3f), 1.dp.toPx())
+
+            // Outer border + crisp corner handles
+            drawRect(accentColor, Offset(l, t), Size(cw, ch), style = Stroke(width = 2.dp.toPx()))
+            val hr = 7.dp.toPx()
+            listOf(Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b)).forEach { pt ->
+                drawCircle(Color.White, hr, pt)
+                drawCircle(accentColor, hr - 2.dp.toPx(), pt)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MergeLayoutPreviewBox(
+    videos: List<VideoInfo>,
+    layout: MergeLayout,
+    previewLabel: String
+) {
+    val context = LocalContext.current
+    val colors = LocalMinabColors.current
+    var isPlaying by remember(videos, layout) { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(198.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF0A0B0D))
+    ) {
+        if (isPlaying && videos.all { it.uri != null }) {
+            when (layout) {
+                MergeLayout.SEQUENTIAL -> {
+                    val seqExo = remember(videos) {
+                        ExoPlayer.Builder(context).build().apply {
+                            setMediaItems(videos.mapNotNull { it.uri?.let(MediaItem::fromUri) })
+                            repeatMode = ExoPlayer.REPEAT_MODE_ALL
+                            prepare()
+                            playWhenReady = true
+                        }
+                    }
+                    DisposableEffect(seqExo) { onDispose { seqExo.release() } }
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                player = seqExo
+                                useController = true
+                                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                MergeLayout.SIDE_BY_SIDE, MergeLayout.TOP_BOTTOM -> {
+                    val firstUri = videos[0].uri!!
+                    val secondUri = videos[1].uri!!
+                    val p1 = remember(firstUri) {
+                        ExoPlayer.Builder(context).build().apply {
+                            setMediaItem(MediaItem.fromUri(firstUri))
+                            repeatMode = ExoPlayer.REPEAT_MODE_ONE
+                            volume = 0.7f
+                            prepare()
+                            playWhenReady = true
+                        }
+                    }
+                    val p2 = remember(secondUri) {
+                        ExoPlayer.Builder(context).build().apply {
+                            setMediaItem(MediaItem.fromUri(secondUri))
+                            repeatMode = ExoPlayer.REPEAT_MODE_ONE
+                            volume = 0.7f
+                            prepare()
+                            playWhenReady = true
+                        }
+                    }
+                    DisposableEffect(p1, p2) {
+                        onDispose {
+                            p1.release()
+                            p2.release()
+                        }
+                    }
+                    if (layout == MergeLayout.SIDE_BY_SIDE) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p1; useController = false } }, modifier = Modifier.weight(1f).fillMaxHeight())
+                            Box(modifier = Modifier.width(1.5.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.5f)))
+                            AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p2; useController = false } }, modifier = Modifier.weight(1f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p1; useController = false } }, modifier = Modifier.weight(1f).fillMaxWidth())
+                            Box(modifier = Modifier.height(1.5.dp).fillMaxWidth().background(Color.White.copy(alpha = 0.5f)))
+                            AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p2; useController = false } }, modifier = Modifier.weight(1f).fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        } else {
+            // Static Thumbnail Collage reflecting the exact active merge layout
+            when (layout) {
+                MergeLayout.SIDE_BY_SIDE -> {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        videos.take(3).forEachIndexed { idx, v ->
+                            if (idx > 0) Box(modifier = Modifier.width(1.5.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.7f)))
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                if (v.thumbnail != null) {
+                                    Image(v.thumbnail.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                Surface(shape = RoundedCornerShape(4.dp), color = Color.Black.copy(alpha = 0.65f), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)) {
+                                    Text("#${idx + 1}", style = MinabMono.bodySmall.copy(fontSize = 10.sp), color = Color.White, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                MergeLayout.TOP_BOTTOM -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        videos.take(3).forEachIndexed { idx, v ->
+                            if (idx > 0) Box(modifier = Modifier.height(1.5.dp).fillMaxWidth().background(Color.White.copy(alpha = 0.7f)))
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                if (v.thumbnail != null) {
+                                    Image(v.thumbnail.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                Surface(shape = RoundedCornerShape(4.dp), color = Color.Black.copy(alpha = 0.65f), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)) {
+                                    Text("#${idx + 1}", style = MinabMono.bodySmall.copy(fontSize = 10.sp), color = Color.White, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                MergeLayout.SEQUENTIAL -> {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        videos.take(4).forEachIndexed { idx, v ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(0.86f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            ) {
+                                if (v.thumbnail != null) {
+                                    Image(v.thumbnail.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                Surface(shape = RoundedCornerShape(4.dp), color = Color.Black.copy(alpha = 0.7f), modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)) {
+                                    Text("#${idx + 1}", style = MinabMono.bodySmall.copy(fontSize = 9.5.sp), color = Color.White, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (videos.all { it.uri != null }) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.94f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .clickable { isPlaying = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = Color(0xFF101216), modifier = Modifier.size(26.dp))
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color.Black.copy(alpha = 0.68f),
+            modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+        ) {
+            Text(
+                text = "$previewLabel (${videos.size})",
+                style = MinabMono.bodySmall.copy(fontSize = 10.sp),
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            )
+        }
+        if (isPlaying) {
+            Surface(
+                shape = CircleShape,
+                color = colors.accent.copy(alpha = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clip(CircleShape)
+                    .clickable { isPlaying = false }
+            ) {
+                Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.padding(4.dp).size(15.dp))
+            }
+        }
     }
 }

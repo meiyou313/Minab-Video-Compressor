@@ -3,12 +3,14 @@ package com.pocketbrake.app.engine
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
+import com.pocketbrake.app.model.AudioOutputFormat
 import com.pocketbrake.app.model.AudioSampleRate
 import com.pocketbrake.app.model.ColorFilterPreset
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.CutRange
 import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderProfile
 import com.pocketbrake.app.model.EncoderSpeed
@@ -180,10 +182,50 @@ object HandBrakeCommandBuilder {
             return CompressionConfig(
                 resolution = TargetResolution.ORIGINAL,
                 rf = 18,
-                speed = EncoderSpeed.FAST,
+                speed = EncoderSpeed.VERYFAST,
+                engine = CompressionEngine.HARDWARE_MEDIACODEC,
                 audioMode = AudioMode.COPY,
                 outputMode = OutputMode.FREEFORM_CROP,
                 autoCrop = false,
+                trimStartMs = 0L,
+                trimEndMs = null,
+                allowUpscale = false
+            )
+        }
+        if (mode == OutputMode.EXTRACT_AUDIO_MP3 || mode == OutputMode.EXTRACT_AUDIO_M4A) {
+            val defaultBitrate = if (video.audioBitrateKbps > 0) {
+                video.audioBitrateKbps.coerceIn(64, 192)
+            } else 128
+            return CompressionConfig(
+                outputMode = OutputMode.EXTRACT_AUDIO_MP3,
+                extractAudioFormat = AudioOutputFormat.MP3,
+                extractAudioBitrateKbps = defaultBitrate,
+                audioMode = AudioMode.COPY,
+                trimStartMs = 0L,
+                trimEndMs = null,
+                allowUpscale = false
+            )
+        }
+        if (mode == OutputMode.LOSSLESS_TRIM) {
+            return CompressionConfig(
+                outputMode = OutputMode.LOSSLESS_TRIM,
+                resolution = TargetResolution.ORIGINAL,
+                rf = 18,
+                speed = EncoderSpeed.VERYFAST,
+                audioMode = AudioMode.COPY,
+                trimStartMs = 0L,
+                trimEndMs = null,
+                allowUpscale = false
+            )
+        }
+        if (mode == OutputMode.MERGE_VIDEOS) {
+            return CompressionConfig(
+                outputMode = OutputMode.MERGE_VIDEOS,
+                resolution = TargetResolution.ORIGINAL,
+                rf = 18,
+                speed = EncoderSpeed.VERYFAST,
+                audioMode = AudioMode.COPY,
+                mergeForceReencode = false,
                 trimStartMs = 0L,
                 trimEndMs = null,
                 allowUpscale = false
@@ -277,40 +319,228 @@ object HandBrakeCommandBuilder {
         return bps < threshold
     }
 
+    /**
+     * Merges, clamps, and sorts cut intervals inside [0, totalMs].
+     * Falls back to [fallbackStartMs, fallbackEndMs] when cutRanges is empty.
+     */
+    fun normalizeCutRanges(
+        totalMs: Long,
+        cutRanges: List<CutRange>,
+        fallbackStartMs: Long = 0L,
+        fallbackEndMs: Long? = null
+    ): List<CutRange> {
+        val safeTotal = totalMs.coerceAtLeast(1000L)
+        val raw = if (cutRanges.isNotEmpty()) {
+            cutRanges
+        } else if (fallbackStartMs > 300L && fallbackEndMs != null && fallbackEndMs < safeTotal - 300L && fallbackEndMs > fallbackStartMs + 300L) {
+            listOf(CutRange(fallbackStartMs, fallbackEndMs))
+        } else {
+            emptyList()
+        }
+        if (raw.isEmpty()) return emptyList()
+        val sorted = raw
+            .map { CutRange(it.startMs.coerceIn(0L, safeTotal), it.endMs.coerceIn(0L, safeTotal)) }
+            .filter { it.endMs - it.startMs >= 300L }
+            .sortedBy { it.startMs }
+        if (sorted.isEmpty()) return emptyList()
+        val merged = mutableListOf<CutRange>()
+        for (r in sorted) {
+            val prev = merged.lastOrNull()
+            if (prev != null && r.startMs <= prev.endMs + 100L) {
+                merged[merged.lastIndex] = CutRange(prev.startMs, max(prev.endMs, r.endMs))
+            } else {
+                merged.add(r)
+            }
+        }
+        return merged
+    }
+
+    /**
+     * Computes kept [startMs, endMs] intervals after removing normalized cut ranges.
+     */
+    fun computeKeptSegments(totalMs: Long, cuts: List<CutRange>): List<Pair<Long, Long>> {
+        val safeTotal = totalMs.coerceAtLeast(1000L)
+        val normalized = normalizeCutRanges(safeTotal, cuts)
+        if (normalized.isEmpty()) return listOf(0L to safeTotal)
+        val kept = mutableListOf<Pair<Long, Long>>()
+        var cursor = 0L
+        for (cut in normalized) {
+            if (cut.startMs - cursor >= 250L) {
+                kept.add(cursor to cut.startMs)
+            }
+            cursor = max(cursor, cut.endMs)
+        }
+        if (safeTotal - cursor >= 250L) {
+            kept.add(cursor to safeTotal)
+        }
+        return kept.ifEmpty { listOf(0L to safeTotal) }
+    }
+
     fun effectiveDurationSec(
         durationMs: Long,
         trimStartMs: Long,
         trimEndMs: Long?,
         speedMultiplier: Float = 1f,
-        cutMiddle: Boolean = false
+        cutMiddle: Boolean = false,
+        cutRanges: List<CutRange> = emptyList()
     ): Float {
         val totalMs = durationMs.coerceAtLeast(1000L)
-        val start = trimStartMs.coerceIn(0L, totalMs - 1000L)
-        val end = (trimEndMs ?: totalMs).coerceIn(start + 1000L, totalMs)
-        val rawSec = if (cutMiddle && start > 300L && end < totalMs - 300L) {
-            ((totalMs - (end - start)) / 1000f).coerceAtLeast(1f)
+        val rawSec = if (cutMiddle) {
+            val normCuts = normalizeCutRanges(totalMs, cutRanges, trimStartMs, trimEndMs)
+            if (normCuts.isNotEmpty()) {
+                val keptMs = computeKeptSegments(totalMs, normCuts).sumOf { (s, e) -> (e - s).coerceAtLeast(0L) }
+                (keptMs / 1000f).coerceAtLeast(1f)
+            } else {
+                totalMs / 1000f
+            }
         } else {
+            val start = trimStartMs.coerceIn(0L, totalMs - 1000L)
+            val end = (trimEndMs ?: totalMs).coerceIn(start + 1000L, totalMs)
             ((end - start) / 1000f).coerceAtLeast(1f)
         }
         val safeSpeed = speedMultiplier.coerceIn(0.5f, 4f)
         return (rawSec / safeSpeed).coerceAtLeast(0.5f)
     }
 
+    fun canLosslessConcatMerge(videos: List<VideoInfo>, config: CompressionConfig): Boolean {
+        if (videos.size < 2) return false
+        if (config.outputMode != OutputMode.MERGE_VIDEOS) return false
+        if (config.mergeLayout != MergeLayout.SEQUENTIAL) return false
+        if (config.mergeCrossfadeSec > 0.05f) return false
+        if (config.mergeForceReencode) return false
+        val first = videos.first()
+        val baseCodec = normalizeCodecFamily(first.videoCodec)
+        val baseHasAudio = first.audioTrackCount > 0
+        return videos.all { v ->
+            normalizeCodecFamily(v.videoCodec) == baseCodec &&
+                v.width == first.width &&
+                v.height == first.height &&
+                (v.audioTrackCount > 0) == baseHasAudio
+        }
+    }
+
+    private fun normalizeCodecFamily(codec: String): String {
+        val c = codec.lowercase(java.util.Locale.US)
+        return when {
+            c.contains("264") || c.contains("avc") -> "h264"
+            c.contains("265") || c.contains("hevc") || c.contains("hvc") || c.contains("hev") -> "h265"
+            c.contains("av1") || c.contains("av01") -> "av1"
+            c.contains("vp9") -> "vp9"
+            else -> c
+        }
+    }
+
+    fun canUseHardwareCrop(config: CompressionConfig, video: VideoInfo? = null): Boolean {
+        if (config.outputMode != OutputMode.FREEFORM_CROP) return false
+        if (config.engine != CompressionEngine.HARDWARE_MEDIACODEC) return false
+        if (config.container != OutputContainer.MP4) return false
+        if (!config.freeformCrop.isActive) return false
+        val hasSubtitleBurnOrCopy = config.subtitleMode == SubtitleMode.BURN_SRT ||
+            (config.subtitleMode == SubtitleMode.COPY && (video?.subtitleTrackCount ?: 0) > 0)
+        return config.denoise == DenoiseLevel.OFF &&
+            !config.sharpen &&
+            !config.deinterlace &&
+            !config.grayscale &&
+            !config.hdrToSdr &&
+            config.rotation == VideoRotation.R0 &&
+            !config.flipHorizontal &&
+            !config.flipVertical &&
+            !config.vignette &&
+            config.fadeInOutSec <= 0.05f &&
+            config.colorPreset == ColorFilterPreset.NONE &&
+            !config.stabilizeVideo &&
+            !config.blurBox.enabled &&
+            !config.blurBackgroundFit &&
+            !config.cutMiddle &&
+            !config.audioDenoise &&
+            !config.audioMono &&
+            !config.audioNormalize &&
+            config.audioSampleRate == AudioSampleRate.AUTO &&
+            config.audioTrackIndex == 0 &&
+            abs(config.speedMultiplier - 1f) < 0.02f &&
+            abs(config.brightness) <= 0.02f &&
+            abs(config.contrast - 1f) <= 0.02f &&
+            abs(config.saturation - 1f) <= 0.02f &&
+            config.watermarkText.isBlank() &&
+            config.watermarkImageUriString.isNullOrBlank() &&
+            config.customAudioUriString.isNullOrBlank() &&
+            !hasSubtitleBurnOrCopy &&
+            !config.stripMetadata
+    }
+
+    fun estimateMerge(videos: List<VideoInfo>, config: CompressionConfig): CompressionEstimate {
+        if (videos.isEmpty()) return estimate(VideoInfo(displayName = "empty.mp4", sizeBytes = 1024L, durationMs = 1000L, width = 1280, height = 720, fps = 30f, videoCodec = "h264", bitrateBps = 1_000_000L), config)
+        if (videos.size == 1) return estimate(videos.first(), config)
+        val totalBytes = videos.sumOf { it.sizeBytes }.coerceAtLeast(1024L)
+        val totalMb = totalBytes / (1024f * 1024f)
+        val totalDurMs = if (config.mergeLayout == MergeLayout.SIDE_BY_SIDE || config.mergeLayout == MergeLayout.TOP_BOTTOM) {
+            videos.maxOf { it.durationMs.coerceAtLeast(1000L) }
+        } else {
+            val sumMs = videos.sumOf { it.durationMs.coerceAtLeast(1000L) }
+            val xfadeSubtract = if (config.mergeCrossfadeSec > 0.05f) ((videos.size - 1) * config.mergeCrossfadeSec * 1000f).toLong() else 0L
+            (sumMs - xfadeSubtract).coerceAtLeast(1000L)
+        }
+        val first = videos.first()
+        if (canLosslessConcatMerge(videos, config)) {
+            return CompressionEstimate(
+                effectiveSourceMb = totalMb,
+                effectiveDurationSec = totalDurMs / 1000f,
+                estimatedOutputMb = totalMb,
+                savingsPercent = 0,
+                estimatedSpeedFps = 950,
+                estimatedTimeSec = 2,
+                targetVideoBitrateKbps = (first.bitrateBps / 1000L).toInt().coerceAtLeast(500),
+                estimatedVmaf = 100f
+            )
+        }
+        val effectiveCfg = if (!config.mergeForceReencode) {
+            config.copy(outputMode = OutputMode.COMPRESS_VIDEO, resolution = TargetResolution.ORIGINAL, rf = 18, speed = EncoderSpeed.VERYFAST)
+        } else {
+            config.copy(outputMode = OutputMode.COMPRESS_VIDEO)
+        }
+        return estimate(first.copy(sizeBytes = totalBytes, durationMs = totalDurMs), effectiveCfg)
+    }
+
     fun estimate(video: VideoInfo, config: CompressionConfig): CompressionEstimate {
         val totalSec = video.durationSec.coerceAtLeast(1f)
+        val applySpeed = config.outputMode == OutputMode.COMPRESS_VIDEO ||
+            config.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
+            config.outputMode == OutputMode.EXTRACT_AUDIO_M4A
         val effSec = effectiveDurationSec(
             video.durationMs,
             config.trimStartMs,
             config.trimEndMs,
-            if (config.outputMode == OutputMode.COMPRESS_VIDEO) config.speedMultiplier else 1f,
-            cutMiddle = config.cutMiddle
+            if (applySpeed) config.speedMultiplier else 1f,
+            cutMiddle = config.cutMiddle,
+            cutRanges = config.cutRanges
         )
-        val rawTrimSec = effectiveDurationSec(video.durationMs, config.trimStartMs, config.trimEndMs, 1f, cutMiddle = config.cutMiddle)
+        val rawTrimSec = effectiveDurationSec(
+            video.durationMs,
+            config.trimStartMs,
+            config.trimEndMs,
+            1f,
+            cutMiddle = config.cutMiddle,
+            cutRanges = config.cutRanges
+        )
         val trimFraction = (rawTrimSec / totalSec).coerceIn(0.02f, 1f)
         val effOrigMb = (video.sizeMb * trimFraction).coerceAtLeast(0.5f)
 
         when (config.outputMode) {
-            OutputMode.LOSSLESS_TRIM, OutputMode.LOSSLESS_REMUX -> {
+            OutputMode.LOSSLESS_TRIM -> {
+                val cutFactor = if (config.cutMiddle) 0.96f else 1.0f
+                val outMb = (effOrigMb * cutFactor).coerceAtLeast(0.2f)
+                return CompressionEstimate(
+                    effectiveSourceMb = effOrigMb,
+                    effectiveDurationSec = effSec,
+                    estimatedOutputMb = outMb,
+                    savingsPercent = if (video.sizeMb > 0f) ((1f - outMb / video.sizeMb) * 100f).roundToInt().coerceIn(0, 99) else 0,
+                    estimatedSpeedFps = if (config.cutMiddle) 90 else 900,
+                    estimatedTimeSec = if (config.cutMiddle) (effSec * 0.25f).roundToInt().coerceAtLeast(2) else 2,
+                    targetVideoBitrateKbps = (video.bitrateBps / 1000L).toInt().coerceAtLeast(500),
+                    estimatedVmaf = if (config.cutMiddle) 98.5f else 100f
+                )
+            }
+            OutputMode.LOSSLESS_REMUX -> {
                 return CompressionEstimate(
                     effectiveSourceMb = effOrigMb,
                     effectiveDurationSec = effSec,
@@ -335,23 +565,32 @@ object HandBrakeCommandBuilder {
                 )
             }
             OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> {
-                val kbps = video.audioBitrateKbps.coerceIn(128, 320)
-                val outMb = ((kbps * effSec) / 8192f).coerceAtLeast(0.2f)
-                val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(5, 99)
+                val fmt = config.extractAudioFormat
+                val losslessCopy = config.extractAudioLosslessCopy && fmt == AudioOutputFormat.M4A &&
+                    !config.audioMono && !config.audioDenoise && !config.audioNormalize &&
+                    abs(config.speedMultiplier - 1f) < 0.02f && abs(config.extractAudioBoostDb) < 0.1f
+                val effKbps = when {
+                    fmt.lossless -> 1411
+                    losslessCopy -> video.audioBitrateKbps.coerceIn(64, 320)
+                    config.audioMono -> config.extractAudioBitrateKbps.coerceIn(16, 192)
+                    else -> config.extractAudioBitrateKbps.coerceIn(16, 320)
+                }
+                val outMb = ((effKbps * effSec) / 8192f).coerceAtLeast(0.05f)
+                val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(0, 99)
                 return CompressionEstimate(
                     effectiveSourceMb = effOrigMb,
                     effectiveDurationSec = effSec,
                     estimatedOutputMb = outMb,
                     savingsPercent = sav,
                     estimatedSpeedFps = 400,
-                    estimatedTimeSec = 3,
-                    targetVideoBitrateKbps = kbps,
+                    estimatedTimeSec = if (losslessCopy) 2 else (effSec * 0.05f).roundToInt().coerceAtLeast(2),
+                    targetVideoBitrateKbps = effKbps,
                     estimatedVmaf = 99f
                 )
             }
             OutputMode.EXPORT_GIF, OutputMode.EXPORT_WEBP -> {
                 val factor = if (config.outputMode == OutputMode.EXPORT_GIF) 0.55f else 0.30f
-                val outMb = (effSec * factor).coerceIn(0.3f, effOrigMb)
+                val outMb = (effSec * factor).coerceIn(0.2f, effOrigMb)
                 val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(0, 95)
                 return CompressionEstimate(
                     effectiveSourceMb = effOrigMb,
@@ -364,7 +603,25 @@ object HandBrakeCommandBuilder {
                     estimatedVmaf = 85f
                 )
             }
-            OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS, OutputMode.FREEFORM_CROP -> Unit
+            OutputMode.FREEFORM_CROP -> {
+                val fc = config.freeformCrop
+                val area = if (fc.isActive) (fc.widthFraction * fc.heightFraction).coerceIn(0.15f, 1f) else 1f
+                if (config.rf <= 18 && config.resolution == TargetResolution.ORIGINAL && !config.allowUpscale) {
+                    val outMb = (effOrigMb * area * 0.96f).coerceAtLeast(0.2f)
+                    val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(0, 95)
+                    return CompressionEstimate(
+                        effectiveSourceMb = effOrigMb,
+                        effectiveDurationSec = effSec,
+                        estimatedOutputMb = outMb,
+                        savingsPercent = sav,
+                        estimatedSpeedFps = if (canUseHardwareCrop(config, video)) 160 else 42,
+                        estimatedTimeSec = (effSec / if (canUseHardwareCrop(config, video)) 5f else 1.4f).roundToInt().coerceAtLeast(2),
+                        targetVideoBitrateKbps = ((video.bitrateBps / 1000L).toFloat() * area).roundToInt().coerceAtLeast(400),
+                        estimatedVmaf = 98f
+                    )
+                }
+            }
+            OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS -> Unit
         }
 
         val targetShort = config.resolution.shortSidePx
@@ -723,11 +980,12 @@ object HandBrakeCommandBuilder {
         val args = mutableListOf("-y")
 
         val totalMs = video.durationMs.coerceAtLeast(5000L)
-        val hasCutMiddle = !preview5s &&
-            config.cutMiddle &&
-            config.trimStartMs > 300L &&
-            config.trimEndMs != null &&
-            config.trimEndMs < totalMs - 300L
+        val normCutRanges = if (!preview5s && config.cutMiddle) {
+            normalizeCutRanges(totalMs, config.cutRanges, config.trimStartMs, config.trimEndMs)
+        } else {
+            emptyList()
+        }
+        val hasCutMiddle = normCutRanges.isNotEmpty()
 
         if (preview5s) {
             val startSec = ((totalMs * 0.35f) / 1000f).coerceAtLeast(0f)
@@ -809,57 +1067,73 @@ object HandBrakeCommandBuilder {
                 }
 
                 OutputMode.LOSSLESS_TRIM -> {
-                    args.add("-map")
-                    args.add("0:v:0")
-                    if (config.audioMode != AudioMode.MUTE) {
+                    if (!hasCutMiddle) {
                         args.add("-map")
-                        args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
-                    } else {
-                        args.add("-an")
+                        args.add("0:v:0")
+                        if (config.audioMode != AudioMode.MUTE) {
+                            args.add("-map")
+                            args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+                        } else {
+                            args.add("-an")
+                        }
+                        args.add("-c")
+                        args.add("copy")
+                        if (config.stripMetadata) {
+                            args.add("-map_metadata")
+                            args.add("-1")
+                        }
+                        args.add(outputPath)
+                        return args
                     }
-                    args.add("-c")
-                    args.add("copy")
-                    if (config.stripMetadata) {
-                        args.add("-map_metadata")
-                        args.add("-1")
-                    }
-                    args.add(outputPath)
-                    return args
+                    // When cutMiddle is enabled with one or more cut segments, fall through
+                    // to the filter_complex multi-segment concat path below (RF 18, veryfast).
                 }
 
-                OutputMode.EXTRACT_AUDIO_MP3 -> {
-                    val srcKbps = video.audioBitrateKbps.coerceIn(128, 320)
+                OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> {
+                    val fmt = config.extractAudioFormat
+                    val afParts = mutableListOf<String>()
+                    if (config.audioDenoise) {
+                        afParts.add("highpass=f=80,lowpass=f=12000,afftdn=nf=-25")
+                    }
+                    afParts.addAll(buildAtempoChain(config.speedMultiplier))
+                    if (abs(config.extractAudioBoostDb) >= 0.5f) {
+                        afParts.add(String.format(java.util.Locale.US, "volume=%.1fdB", config.extractAudioBoostDb.coerceIn(-6f, 18f)))
+                    }
+                    if (config.audioNormalize) {
+                        afParts.add("dynaudnorm=f=150:g=15")
+                    }
+                    val canCopyAac = config.extractAudioLosslessCopy &&
+                        fmt == AudioOutputFormat.M4A &&
+                        video.audioCodec.equals("aac", ignoreCase = true) &&
+                        !config.audioMono &&
+                        config.audioSampleRate == AudioSampleRate.AUTO &&
+                        afParts.isEmpty()
+
                     args.add("-vn")
                     args.add("-map")
                     args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}")
-                    args.add("-c:a")
-                    args.add("libmp3lame")
-                    args.add("-b:a")
-                    args.add("${srcKbps}k")
-                    if (config.audioMono) {
-                        args.add("-ac")
-                        args.add("1")
-                    }
-                    args.add(outputPath)
-                    return args
-                }
-
-                OutputMode.EXTRACT_AUDIO_M4A -> {
-                    val srcKbps = video.audioBitrateKbps.coerceIn(128, 320)
-                    args.add("-vn")
-                    args.add("-map")
-                    args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}")
-                    if (video.audioCodec.equals("aac", ignoreCase = true) && !config.audioMono) {
+                    if (canCopyAac) {
                         args.add("-c:a")
                         args.add("copy")
                     } else {
                         args.add("-c:a")
-                        args.add("aac")
-                        args.add("-b:a")
-                        args.add("${srcKbps}k")
+                        args.add(fmt.ffmpegCodec)
+                        if (!fmt.lossless) {
+                            val clampedBr = config.extractAudioBitrateKbps.coerceIn(16, 320)
+                            args.add("-b:a")
+                            args.add("${clampedBr}k")
+                        }
                         if (config.audioMono) {
                             args.add("-ac")
                             args.add("1")
+                        }
+                        config.audioSampleRate.hz?.let { hz ->
+                            args.add("-ar")
+                            args.add(hz.toString())
+                        }
+                        if (afParts.isNotEmpty()) {
+                            args.add("-af")
+                            args.add(afParts.joinToString(","))
                         }
                     }
                     args.add(outputPath)
@@ -932,7 +1206,7 @@ object HandBrakeCommandBuilder {
         }
 
         val effDurSec = if (preview5s) 5f else effectiveDurationSec(
-            video.durationMs, config.trimStartMs, config.trimEndMs, config.speedMultiplier, config.cutMiddle
+            video.durationMs, config.trimStartMs, config.trimEndMs, config.speedMultiplier, config.cutMiddle, config.cutRanges
         )
         val vfParts = buildVideoFilterChain(
             video = video,
@@ -967,16 +1241,17 @@ object HandBrakeCommandBuilder {
             var vPad = "[0:v:0]"
 
             if (hasCutMiddle) {
-                val startSec = (config.trimStartMs.coerceAtLeast(100L) / 1000f)
-                val endSec = ((config.trimEndMs ?: totalMs) / 1000f)
-                val totalSecF = totalMs / 1000f
-                chains.add(
-                    String.format(
-                        java.util.Locale.US,
-                        "[0:v:0]trim=start=0:end=%.2f,setpts=PTS-STARTPTS[cv1];[0:v:0]trim=start=%.2f:end=%.2f,setpts=PTS-STARTPTS[cv2];[cv1][cv2]concat=n=2:v=1:a=0[cvout]",
-                        startSec, endSec, totalSecF
-                    )
-                )
+                val keptSegs = computeKeptSegments(totalMs, normCutRanges)
+                val segExpr = buildString {
+                    keptSegs.forEachIndexed { idx, (sMs, eMs) ->
+                        val sToken = if (sMs <= 0L) "0" else formatSecArg(sMs / 1000f)
+                        val eToken = formatSecArg(eMs / 1000f)
+                        append("[0:v:0]trim=start=$sToken:end=$eToken,setpts=PTS-STARTPTS[cv${idx + 1}];")
+                    }
+                    for (i in keptSegs.indices) append("[cv${i + 1}]")
+                    append("concat=n=${keptSegs.size}:v=1:a=0[cvout]")
+                }
+                chains.add(segExpr)
                 vPad = "[cvout]"
             }
 
@@ -1041,16 +1316,17 @@ object HandBrakeCommandBuilder {
 
             var aPad = "[0:a:${config.audioTrackIndex.coerceAtLeast(0)}]"
             if (shouldCutMiddleAudio) {
-                val startSec = (config.trimStartMs.coerceAtLeast(100L) / 1000f)
-                val endSec = ((config.trimEndMs ?: totalMs) / 1000f)
-                val totalSecF = totalMs / 1000f
-                chains.add(
-                    String.format(
-                        java.util.Locale.US,
-                        "${aPad}atrim=start=0:end=%.2f,asetpts=PTS-STARTPTS[ca1];${aPad}atrim=start=%.2f:end=%.2f,asetpts=PTS-STARTPTS[ca2];[ca1][ca2]concat=n=2:v=0:a=1[caout]",
-                        startSec, endSec, totalSecF
-                    )
-                )
+                val keptSegs = computeKeptSegments(totalMs, normCutRanges)
+                val aSegExpr = buildString {
+                    keptSegs.forEachIndexed { idx, (sMs, eMs) ->
+                        val sToken = if (sMs <= 0L) "0" else formatSecArg(sMs / 1000f)
+                        val eToken = formatSecArg(eMs / 1000f)
+                        append("${aPad}atrim=start=$sToken:end=$eToken,asetpts=PTS-STARTPTS[ca${idx + 1}];")
+                    }
+                    for (i in keptSegs.indices) append("[ca${i + 1}]")
+                    append("concat=n=${keptSegs.size}:v=0:a=1[caout]")
+                }
+                chains.add(aSegExpr)
                 aPad = "[caout]"
                 audioMappedByComplex = true
             }
@@ -1136,6 +1412,9 @@ object HandBrakeCommandBuilder {
         val isWebm = config.container == OutputContainer.WEBM
         val use10Bit = config.tenBitColor && (config.codec == VideoCodec.H265 || config.codec == VideoCodec.AV1)
 
+        val effectiveRf = if (config.outputMode == OutputMode.LOSSLESS_TRIM && hasCutMiddle) 18 else config.rf
+        val effectiveSpeed = if (config.outputMode == OutputMode.LOSSLESS_TRIM && hasCutMiddle) EncoderSpeed.VERYFAST else config.speed
+
         if (isWebm && config.codec != VideoCodec.AV1) {
             // WebM natively uses VP9 or AV1
             args.add("-c:v")
@@ -1145,7 +1424,7 @@ object HandBrakeCommandBuilder {
                 args.add("${est.targetVideoBitrateKbps}k")
             } else {
                 args.add("-crf")
-                args.add((config.rf + 8).coerceIn(18, 42).toString())
+                args.add((effectiveRf + 8).coerceIn(18, 42).toString())
                 args.add("-b:v")
                 args.add("0")
             }
@@ -1167,10 +1446,10 @@ object HandBrakeCommandBuilder {
                         args.add("${est.targetVideoBitrateKbps * 2}k")
                     } else {
                         args.add("-crf")
-                        args.add(config.rf.toString())
+                        args.add(effectiveRf.toString())
                     }
                     args.add("-preset")
-                    args.add(config.speed.ffmpegPreset)
+                    args.add(effectiveSpeed.ffmpegPreset)
                     config.tune.ffmpegValue?.let { tuneVal ->
                         args.add("-tune")
                         args.add(tuneVal)
@@ -1340,6 +1619,7 @@ object HandBrakeCommandBuilder {
     }
 
     fun requiresSoftwareEngine(config: CompressionConfig, video: VideoInfo? = null): Boolean {
+        if (canUseHardwareCrop(config, video)) return false
         val hasSubtitleBurnOrCopy = config.subtitleMode == SubtitleMode.BURN_SRT ||
             (config.subtitleMode == SubtitleMode.COPY && (video?.subtitleTrackCount ?: 0) > 0)
         return config.container != OutputContainer.MP4 ||
@@ -1389,8 +1669,7 @@ object HandBrakeCommandBuilder {
     }
 
     fun outputExtension(config: CompressionConfig): String = when (config.outputMode) {
-        OutputMode.EXTRACT_AUDIO_MP3 -> "mp3"
-        OutputMode.EXTRACT_AUDIO_M4A -> "m4a"
+        OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> config.extractAudioFormat.ext
         OutputMode.EXPORT_GIF -> "gif"
         OutputMode.EXPORT_WEBP -> "webp"
         OutputMode.EXTRACT_SUBTITLES -> "srt"
@@ -1398,8 +1677,7 @@ object HandBrakeCommandBuilder {
     }
 
     fun outputMimeType(config: CompressionConfig): String = when (config.outputMode) {
-        OutputMode.EXTRACT_AUDIO_MP3 -> "audio/mpeg"
-        OutputMode.EXTRACT_AUDIO_M4A -> "audio/mp4"
+        OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> config.extractAudioFormat.mimeType
         OutputMode.EXPORT_GIF -> "image/gif"
         OutputMode.EXPORT_WEBP -> "image/webp"
         OutputMode.EXTRACT_SUBTITLES -> "application/x-subrip"

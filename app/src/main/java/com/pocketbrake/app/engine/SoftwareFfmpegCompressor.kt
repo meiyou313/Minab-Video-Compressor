@@ -125,8 +125,9 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                     video.durationMs,
                     config.trimStartMs,
                     config.trimEndMs,
-                    if (config.outputMode == OutputMode.COMPRESS_VIDEO) config.speedMultiplier else 1f,
-                    cutMiddle = config.cutMiddle
+                    if (config.outputMode == OutputMode.COMPRESS_VIDEO || config.outputMode == OutputMode.EXTRACT_AUDIO_MP3 || config.outputMode == OutputMode.EXTRACT_AUDIO_M4A) config.speedMultiplier else 1f,
+                    cutMiddle = config.cutMiddle,
+                    cutRanges = config.cutRanges
                 ) * 1000f
             }.coerceAtLeast(1000f)
 
@@ -293,6 +294,7 @@ class SoftwareFfmpegCompressor(private val context: Context) {
 
         val resolvedList = mutableListOf<ResolvedInput>()
         val tempFiles = mutableListOf<File>()
+        var concatListFile: File? = null
         try {
             videos.forEach { v ->
                 val uri = requireNotNull(v.uri) { "Missing URI for merge item ${v.displayName}" }
@@ -304,7 +306,59 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             }
 
             val first = videos.first()
-            val targetShort = (config.resolution.shortSidePx ?: first.shortSide).coerceAtMost(1080)
+            val totalDurMs = if (config.mergeLayout == MergeLayout.SIDE_BY_SIDE || config.mergeLayout == MergeLayout.TOP_BOTTOM) {
+                videos.maxOf { it.durationMs.coerceAtLeast(1000L) }.toFloat().coerceAtLeast(1000f)
+            } else {
+                videos.sumOf { it.durationMs.coerceAtLeast(1000L) }.toFloat().coerceAtLeast(1000f)
+            }
+
+            // Item #9: True instant lossless stream-copy merge when clips match and optional compression is OFF
+            if (HandBrakeCommandBuilder.canLosslessConcatMerge(videos, config) &&
+                resolvedList.all { it is ResolvedInput.DirectPath }
+            ) {
+                val listFile = File(context.cacheDir, "minab_concat_${System.currentTimeMillis()}.txt")
+                concatListFile = listFile
+                listFile.writeText(
+                    resolvedList.joinToString("\n") { res ->
+                        val p = (res as ResolvedInput.DirectPath).path.replace("'", "'\\''")
+                        "file '$p'"
+                    }
+                )
+                val copyArgs = mutableListOf("-y", "-f", "concat", "-safe", "0", "-i", listFile.absolutePath, "-c", "copy")
+                if (config.fastStart && config.container != OutputContainer.MKV) {
+                    copyArgs.add("-movflags")
+                    copyArgs.add("+faststart")
+                }
+                copyArgs.add(outputFile.absolutePath)
+                val copyOk = runCatching {
+                    executeFfmpegSession(
+                        args = copyArgs,
+                        video = first,
+                        inputMode = "merge_lossless_${videos.size}",
+                        preview5s = false,
+                        containerLabel = config.container.label,
+                        targetDurationMs = totalDurMs,
+                        outputFileForSize = outputFile,
+                        requireNonEmptyOutput = true,
+                        onProgress = onUpdate
+                    )
+                }.onFailure { t ->
+                    if (t is CancellationException || t is CompressionCancelledException) throw t
+                    runCatching { outputFile.delete() }
+                    AppBugLogger.logWarn(
+                        "MERGE_FALLBACK",
+                        "Lossless concat failed; falling back to fast re-encode",
+                        "${t.javaClass.simpleName}: ${t.message}"
+                    )
+                }.isSuccess
+                if (copyOk) return@withContext outputFile
+            }
+
+            val targetShort = if (config.mergeForceReencode) {
+                (config.resolution.shortSidePx ?: first.shortSide).coerceAtMost(1080)
+            } else {
+                first.shortSide.coerceAtMost(1080)
+            }
             val isLandscape = first.width >= first.height
             val outW = if (isLandscape) ((targetShort * 16f / 9f).toInt() / 2) * 2 else (targetShort / 2) * 2
             val outH = if (isLandscape) (targetShort / 2) * 2 else ((targetShort * 16f / 9f).toInt() / 2) * 2
@@ -423,12 +477,15 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                 args.add("-an")
             }
 
+            val mergeCodec = if (config.mergeForceReencode && config.codec == VideoCodec.H265) "libx265" else "libx264"
+            val mergeRf = if (config.mergeForceReencode) config.rf else 18
+            val mergePreset = if (config.mergeForceReencode) config.speed.ffmpegPreset else "veryfast"
             args.add("-c:v")
-            args.add("libx264")
+            args.add(mergeCodec)
             args.add("-crf")
-            args.add(config.rf.toString())
+            args.add(mergeRf.toString())
             args.add("-preset")
-            args.add(config.speed.ffmpegPreset)
+            args.add(mergePreset)
             args.add("-pix_fmt")
             args.add("yuv420p")
             if (maxThreads != null && maxThreads > 0) {
@@ -441,11 +498,6 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             }
             args.add(outputFile.absolutePath)
 
-            val totalDurMs = if (config.mergeLayout == MergeLayout.SIDE_BY_SIDE || config.mergeLayout == MergeLayout.TOP_BOTTOM) {
-                videos.maxOf { it.durationMs.coerceAtLeast(1000L) }.toFloat().coerceAtLeast(1000f)
-            } else {
-                videos.sumOf { it.durationMs.coerceAtLeast(1000L) }.toFloat().coerceAtLeast(1000f)
-            }
             executeFfmpegSession(
                 args = args,
                 video = first,
@@ -459,6 +511,7 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             )
             outputFile
         } finally {
+            runCatching { concatListFile?.delete() }
             tempFiles.forEach { runCatching { it.delete() } }
         }
     }

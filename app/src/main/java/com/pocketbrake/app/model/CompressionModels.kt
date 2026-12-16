@@ -200,6 +200,16 @@ enum class AppIconStyle(val id: String) {
     CLASSIC_BIRD("classic_bird")
 }
 
+enum class AppFontStyle(val id: String) {
+    DEFAULT("default"),
+    SAHEL("sahel"),
+    ESTEDAD("estedad"),
+    OUTFIT("outfit"),
+    SYSTEM("system"),
+    SERIF("serif"),
+    MONO("mono")
+}
+
 enum class AppLanguage(val code: String) {
     EN("en"),
     FA("fa"),
@@ -316,7 +326,13 @@ data class CompressionConfig(
     val originalAudioVolume: Float = 0.55f,
     val musicAudioVolume: Float = 0.85f,
     val mergeLayout: MergeLayout = MergeLayout.SEQUENTIAL,
-    val mergeCrossfadeSec: Float = 0f
+    val mergeCrossfadeSec: Float = 0f,
+    val cutRanges: List<CutRange> = emptyList(),
+    val mergeForceReencode: Boolean = false,
+    val extractAudioFormat: AudioOutputFormat = AudioOutputFormat.MP3,
+    val extractAudioBitrateKbps: Int = 128,
+    val extractAudioBoostDb: Float = 0f,
+    val extractAudioLosslessCopy: Boolean = false
 )
 
 data class SavedUserPreset(
@@ -378,7 +394,9 @@ data class CompressionRecord(
     val originalDeleted: Boolean = false,
     val outputContainer: OutputContainer = OutputContainer.MP4,
     val speedMultiplier: Float = 1f,
-    val outputMimeType: String = ""
+    val outputMimeType: String = "",
+    val outputMode: OutputMode = OutputMode.COMPRESS_VIDEO,
+    val disableSplitCompare: Boolean = false
 ) {
     val originalMb: Float get() = originalBytes / (1024f * 1024f)
     val compressedMb: Float get() = compressedBytes / (1024f * 1024f)

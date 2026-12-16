@@ -17,6 +17,13 @@ enum class ColorFilterPreset(val label: String) {
     CINEMA("Cinema")
 }
 
+data class CutRange(
+    val startMs: Long,
+    val endMs: Long
+) {
+    val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
+}
+
 data class FreeformCropRect(
     val left: Float = 0f,
     val top: Float = 0f,

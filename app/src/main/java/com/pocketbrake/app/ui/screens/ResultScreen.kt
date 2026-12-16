@@ -44,6 +44,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -91,6 +92,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.ui.components.CheckmarkDrawIcon
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
@@ -147,8 +149,15 @@ fun ResultScreen(
     val animatedBarFraction = 1f - (1f - targetRatio) * animT.value
 
     val lowerName = record.fileName.lowercase(Locale.US)
-    val isAudioOnly = lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a")
+    val isAudioOnly = record.outputMimeType.startsWith("audio/") ||
+        record.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
+        record.outputMode == OutputMode.EXTRACT_AUDIO_M4A ||
+        lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a") ||
+        lowerName.endsWith(".opus") || lowerName.endsWith(".wav") || lowerName.endsWith(".ogg")
     val hasDualSourceCompare = !isAudioOnly &&
+        !record.disableSplitCompare &&
+        record.outputMode != OutputMode.LOSSLESS_TRIM &&
+        record.outputMode != OutputMode.MERGE_VIDEOS &&
         !record.originalDeleted &&
         record.sourceUriString.isNotBlank() &&
         record.outputUriString.isNotBlank()
@@ -199,17 +208,29 @@ fun ResultScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
         ) {
-            // Item #21: Unified Live-Playing Video Split Compare + 2-Finger Pinch-to-Zoom!
-            LiveVideoSplitCompareStage(
-                originalUriString = record.sourceUriString,
-                outputUriString = record.outputUriString,
-                speedMultiplier = record.speedMultiplier,
-                hasDualCompare = hasDualSourceCompare,
-                originalLabel = strings.splitOriginalTag,
-                compressedLabel = strings.splitCompressedTag,
-                pinchHint = strings.pinchZoomHint,
-                resetZoomLabel = strings.resetZoomLabel
-            )
+            if (isAudioOnly) {
+                AudioABCompareStage(
+                    originalUriString = record.sourceUriString,
+                    outputUriString = record.outputUriString,
+                    speedMultiplier = record.speedMultiplier,
+                    hasOriginal = !record.originalDeleted && record.sourceUriString.isNotBlank(),
+                    originalLabel = strings.v3.audioCompareOriginal,
+                    outputLabel = strings.v3.audioCompareOutput,
+                    hint = strings.v3.audioCompareHint
+                )
+            } else {
+                // Item #21: Unified Live-Playing Video Split Compare (disabled for Trim/Merge!)
+                LiveVideoSplitCompareStage(
+                    originalUriString = record.sourceUriString,
+                    outputUriString = record.outputUriString,
+                    speedMultiplier = record.speedMultiplier,
+                    hasDualCompare = hasDualSourceCompare,
+                    originalLabel = strings.splitOriginalTag,
+                    compressedLabel = strings.splitCompressedTag,
+                    pinchHint = strings.pinchZoomHint,
+                    resetZoomLabel = strings.resetZoomLabel
+                )
+            }
 
             HorizontalDivider(color = colors.border)
 
@@ -978,6 +999,178 @@ private fun LiveVideoSplitCompareStage(
                         color = colors.inkMuted
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioABCompareStage(
+    originalUriString: String,
+    outputUriString: String,
+    speedMultiplier: Float,
+    hasOriginal: Boolean,
+    originalLabel: String,
+    outputLabel: String,
+    hint: String
+) {
+    val context = LocalContext.current
+    val colors = LocalMinabColors.current
+    val effectiveSpeed = speedMultiplier.coerceIn(0.5f, 4f)
+
+    val outPlayer = remember(outputUriString) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.parse(outputUriString)))
+            repeatMode = Player.REPEAT_MODE_ALL
+            prepare()
+        }
+    }
+    val origPlayer = remember(originalUriString, hasOriginal, effectiveSpeed) {
+        if (hasOriginal) {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(Uri.parse(originalUriString)))
+                setPlaybackSpeed(effectiveSpeed)
+                repeatMode = Player.REPEAT_MODE_ALL
+                prepare()
+            }
+        } else null
+    }
+    var listenOutput by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(1000L) }
+
+    LaunchedEffect(listenOutput, outPlayer, origPlayer) {
+        outPlayer.volume = if (listenOutput || origPlayer == null) 1f else 0f
+        origPlayer?.volume = if (!listenOutput) 1f else 0f
+    }
+
+    LaunchedEffect(outPlayer, origPlayer) {
+        while (true) {
+            isPlaying = outPlayer.isPlaying
+            val dur = outPlayer.duration
+            if (dur > 0L) durationMs = dur
+            positionMs = outPlayer.currentPosition.coerceAtLeast(0L)
+            if (origPlayer != null && isPlaying) {
+                val expectedOrigMs = (positionMs * effectiveSpeed).roundToLong()
+                if (abs(origPlayer.currentPosition - expectedOrigMs) > 220L) {
+                    origPlayer.seekTo(expectedOrigMs)
+                }
+            }
+            delay(120L)
+        }
+    }
+
+    DisposableEffect(outPlayer, origPlayer) {
+        onDispose {
+            outPlayer.release()
+            origPlayer?.release()
+        }
+    }
+
+    Surface(
+        color = colors.surface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MinabSpace.Lg, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(colors.accentSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = colors.accent, modifier = Modifier.size(32.dp))
+            }
+
+            if (hasOriginal) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(50))
+                        .background(colors.surfaceSubtle)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(false to originalLabel, true to outputLabel).forEach { (isOut, lbl) ->
+                        val active = listenOutput == isOut
+                        Surface(
+                            shape = CircleShape,
+                            color = if (active) colors.accent else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .clickable { listenOutput = isOut }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = lbl,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (active) Color.White else colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.inkMuted
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.accent,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val next = !outPlayer.playWhenReady
+                            outPlayer.playWhenReady = next
+                            origPlayer?.playWhenReady = next
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Slider(
+                    value = positionMs.toFloat().coerceIn(0f, durationMs.coerceAtLeast(1000L).toFloat()),
+                    valueRange = 0f..durationMs.coerceAtLeast(1000L).toFloat(),
+                    onValueChange = { pos ->
+                        val ms = pos.toLong()
+                        positionMs = ms
+                        outPlayer.seekTo(ms)
+                        origPlayer?.seekTo((ms * effectiveSpeed).roundToLong())
+                    },
+                    colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = ltrIsolate("${formatClockMs(positionMs)}/${formatClockMs(durationMs)}"),
+                    style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
+                    color = colors.inkSecondary
+                )
             }
         }
     }

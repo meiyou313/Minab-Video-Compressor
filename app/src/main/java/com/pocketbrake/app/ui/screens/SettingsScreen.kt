@@ -43,12 +43,16 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -58,6 +62,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -92,9 +97,11 @@ import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.BuildConfig
 import com.pocketbrake.app.R
 import com.pocketbrake.app.data.UpdateCheckResult
+import com.pocketbrake.app.data.UpdateDownloadState
 import com.pocketbrake.app.data.UserPreferencesState
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AppFontStyle
 import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
@@ -117,16 +124,23 @@ import com.pocketbrake.app.ui.components.MinabToastBanner
 import com.pocketbrake.app.ui.components.SectionOverline
 import com.pocketbrake.app.ui.components.SegmentOption
 import com.pocketbrake.app.ui.components.TactileChip
+import com.pocketbrake.app.ui.components.TickedValueSlider
 import com.pocketbrake.app.ui.components.formatBytesReadable
 import com.pocketbrake.app.ui.components.languageEnglishName
 import com.pocketbrake.app.ui.components.languageNativeName
 import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
+import com.pocketbrake.app.ui.theme.EstedadFontFamily
+import com.pocketbrake.app.ui.theme.JetBrainsMonoFontFamily
 import com.pocketbrake.app.ui.theme.LocalAppIconStyle
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
 import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.MinabSpace
+import com.pocketbrake.app.ui.theme.OutfitFontFamily
+import com.pocketbrake.app.ui.theme.PlusJakartaFontFamily
+import com.pocketbrake.app.ui.theme.SahelFontFamily
+import com.pocketbrake.app.ui.theme.VazirmatnFontFamily
 import kotlin.math.roundToInt
 
 @Composable
@@ -527,7 +541,9 @@ fun AppearanceSettingsScreen(
     onBack: () -> Unit,
     onSetAppearance: (AppAppearance) -> Unit,
     onSetPalette: (AppThemePalette) -> Unit,
-    onSetAppIcon: (AppIconStyle) -> Unit
+    onSetAppIcon: (AppIconStyle) -> Unit,
+    onSetFontStyle: (AppFontStyle) -> Unit = {},
+    onSetTextScale: (Float) -> Unit = {}
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -545,98 +561,163 @@ fun AppearanceSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(MinabSpace.Lg),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .padding(horizontal = MinabSpace.Lg, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(strings.appearanceTitle, style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary)
+            // Compact Live Typography & Theme Preview Card
+            Surface(
+                shape = RoundedCornerShape(MinabRadius.Card),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = strings.v3.appearancePreviewSample,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = ltrIsolate("1080p → 720p · RF 26 · -68% · ${(prefs.textScale * 100).roundToInt()}%"),
+                            style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
+                            color = colors.accent
+                        )
+                    }
+                }
+            }
 
-                val appearanceRows = AppAppearance.entries.chunked(2)
-                appearanceRows.forEach { rowItems ->
+            // Compact 4-Column Theme Appearance Grid
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(strings.appearanceTitle, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                AppAppearance.entries.chunked(4).forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         rowItems.forEach { app ->
-                            ThemeAppearancePreviewCard(
-                                appearance = app,
-                                label = strings.appearanceNames[app] ?: app.name,
-                                selected = prefs.appearance == app,
-                                accentFallback = colors.accent,
-                                onClick = { onSetAppearance(app) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (rowItems.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = colors.border)
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(strings.paletteTitle, style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary)
-                val paletteRows = AppThemePalette.entries.chunked(4)
-                paletteRows.forEach { rowPalettes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        rowPalettes.forEach { pal ->
-                            val selected = prefs.palette == pal
-                            val swatch = when (pal) {
-                                AppThemePalette.TERRACOTTA -> if (prefs.appearance == AppAppearance.GOLD) Color(0xFFB68328) else Color(0xFFE04420)
-                                AppThemePalette.COBALT -> Color(0xFF255BE3)
-                                AppThemePalette.SAGE -> Color(0xFF167953)
-                                AppThemePalette.AMETHYST -> Color(0xFF7B4FD6)
-                                AppThemePalette.OCEAN -> Color(0xFF0E7A8A)
-                                AppThemePalette.CRIMSON -> Color(0xFFC9304C)
-                                AppThemePalette.DYNAMIC -> colors.accent
+                            val selected = prefs.appearance == app
+                            val bgTint = when (app) {
+                                AppAppearance.LIGHT -> Color(0xFFF6F6F3)
+                                AppAppearance.GOLD -> Color(0xFFF7F1E2)
+                                AppAppearance.ROSE -> Color(0xFFFBF1F2)
+                                AppAppearance.DARK -> Color(0xFF171A20)
+                                AppAppearance.MIDNIGHT -> Color(0xFF101829)
+                                AppAppearance.AMOLED -> Color(0xFF000000)
+                                AppAppearance.SYSTEM -> colors.surfaceSubtle
                             }
-                            Column(
+                            val fgDot = when (app) {
+                                AppAppearance.LIGHT, AppAppearance.GOLD, AppAppearance.ROSE -> Color(0xFF1D222B)
+                                AppAppearance.DARK, AppAppearance.MIDNIGHT, AppAppearance.AMOLED -> Color.White
+                                AppAppearance.SYSTEM -> colors.ink
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) colors.accentSoft else colors.surface,
+                                border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) colors.accent else colors.border),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(MinabRadius.Control))
-                                    .background(if (selected) colors.surface else colors.surfaceSubtle)
-                                    .border(
-                                        width = if (selected) 1.5.dp else 1.dp,
-                                        color = if (selected) colors.accent else colors.border,
-                                        shape = RoundedCornerShape(MinabRadius.Control)
-                                    )
-                                    .clickable { onSetPalette(pal) }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSetAppearance(app) }
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(swatch),
-                                    contentAlignment = Alignment.Center
+                                Column(
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp)
+                                            .height(20.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(bgTint)
+                                            .border(0.75.dp, colors.borderStrong, RoundedCornerShape(5.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selected) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = if (app == AppAppearance.SYSTEM) colors.accent else fgDot, modifier = Modifier.size(13.dp))
+                                        }
                                     }
+                                    Text(
+                                        text = strings.appearanceNames[app] ?: app.name,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) colors.accent else colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text(
-                                    text = strings.paletteNames[pal] ?: pal.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) colors.ink else colors.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
-                        repeat(4 - rowPalettes.size) {
-                            Spacer(modifier = Modifier.weight(1f))
+                        repeat(4 - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+            }
+
+            // Compact Single-Row Circular Accent Palette
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(strings.paletteTitle, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AppThemePalette.entries.forEach { pal ->
+                        val selected = prefs.palette == pal
+                        val swatch = when (pal) {
+                            AppThemePalette.TERRACOTTA -> if (prefs.appearance == AppAppearance.GOLD) Color(0xFFB68328) else Color(0xFFE04420)
+                            AppThemePalette.COBALT -> Color(0xFF255BE3)
+                            AppThemePalette.SAGE -> Color(0xFF167953)
+                            AppThemePalette.AMETHYST -> Color(0xFF7B4FD6)
+                            AppThemePalette.OCEAN -> Color(0xFF0E7A8A)
+                            AppThemePalette.CRIMSON -> Color(0xFFC9304C)
+                            AppThemePalette.DYNAMIC -> colors.accent
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSetPalette(pal) }
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (selected) 32.dp else 28.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .border(
+                                        width = if (selected) 2.dp else 0.dp,
+                                        color = if (selected) colors.ink else Color.Transparent,
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            Text(
+                                text = (strings.paletteNames[pal] ?: pal.name).take(7),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = if (selected) colors.ink else colors.inkMuted,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -644,12 +725,98 @@ fun AppearanceSettingsScreen(
 
             HorizontalDivider(color = colors.border)
 
-            // Switchable App Icon Selector (Item #5: Golden Play default vs Classic Bird)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(strings.appIconTitle, style = MaterialTheme.typography.labelLarge, color = colors.inkSecondary)
+            // Font Family Selector (Item #3: Sahel, Estedad, Outfit + 4 zero-KB options)
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(strings.v3.fontStyleTitle, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                val fontEntries = listOf(
+                    Triple(AppFontStyle.DEFAULT, strings.v3.fontDefaultLabel, if (prefs.language == AppLanguage.FA || prefs.language == AppLanguage.AR) VazirmatnFontFamily else PlusJakartaFontFamily),
+                    Triple(AppFontStyle.SAHEL, strings.v3.fontSahelLabel, SahelFontFamily),
+                    Triple(AppFontStyle.ESTEDAD, strings.v3.fontEstedadLabel, EstedadFontFamily),
+                    Triple(AppFontStyle.OUTFIT, strings.v3.fontOutfitLabel, OutfitFontFamily),
+                    Triple(AppFontStyle.SYSTEM, strings.v3.fontSystemLabel, androidx.compose.ui.text.font.FontFamily.Default),
+                    Triple(AppFontStyle.SERIF, strings.v3.fontSerifLabel, androidx.compose.ui.text.font.FontFamily.Serif),
+                    Triple(AppFontStyle.MONO, strings.v3.fontMonoLabel, JetBrainsMonoFontFamily)
+                )
+                fontEntries.chunked(4).forEach { rowFonts ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowFonts.forEach { (style, label, family) ->
+                            val selected = prefs.fontStyle == style
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) colors.accent else colors.surfaceSubtle,
+                                border = BorderStroke(1.dp, if (selected) colors.accent else colors.border),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSetFontStyle(style) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = family,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) Color.White else colors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        repeat(4 - rowFonts.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+            }
+
+            // Text Size Scale Slider (85% .. 120%)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.v3.textSizeTitle, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = ltrIsolate("${(prefs.textScale * 100).roundToInt()}%"),
+                            style = MinabMono.label,
+                            color = colors.accent
+                        )
+                        if (kotlin.math.abs(prefs.textScale - 1.0f) > 0.02f) {
+                            Text(
+                                text = strings.v3.textSizeReset,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colors.inkSecondary,
+                                modifier = Modifier.clickable { onSetTextScale(1.0f) }
+                            )
+                        }
+                    }
+                }
+                TickedValueSlider(
+                    value = prefs.textScale.coerceIn(0.85f, 1.20f),
+                    valueRange = 0.85f..1.20f,
+                    ticks = listOf(0.85f, 0.92f, 1.0f, 1.08f, 1.15f, 1.20f),
+                    onValueChange = { raw ->
+                        val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.85f, 1.20f)
+                        onSetTextScale(snapped)
+                    }
+                )
+            }
+
+            HorizontalDivider(color = colors.border)
+
+            // Compact Switchable App Icon Selector
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(strings.appIconTitle, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
                         Triple(AppIconStyle.GOLDEN_PLAY, strings.appIconGolden, R.drawable.ic_minab_bird),
@@ -666,12 +833,12 @@ fun AppearanceSettingsScreen(
                                 .clickable { onSetAppIcon(style) }
                         ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(8.dp),
                                     color = Color(0xFFFAF5EB),
                                     border = BorderStroke(1.dp, colors.border)
                                 ) {
@@ -679,29 +846,26 @@ fun AppearanceSettingsScreen(
                                         painter = painterResource(id = drawableId),
                                         contentDescription = label,
                                         contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .padding(4.dp)
+                                        modifier = Modifier.size(34.dp).padding(3.dp)
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (selected) colors.ink else colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) colors.ink else colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
                 }
                 Text(
                     text = strings.appIconAppliedHint,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                     color = colors.inkMuted
                 )
             }
@@ -1235,23 +1399,58 @@ fun AboutSettingsScreen(
 
             HorizontalDivider(color = colors.border)
 
-            // Engines & License Details
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                strings.aboutLines.forEach { line ->
-                    Text(
-                        text = "• $line",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.inkSecondary
-                    )
+            // 2x2 Highlight Feature Cards (Item #5: Refined About Showcase)
+            val highlights = listOf(
+                Triple(Icons.Rounded.Movie, strings.v3.aboutFeatureVideoTitle, strings.v3.aboutFeatureVideoSub),
+                Triple(Icons.Rounded.GraphicEq, strings.v3.aboutFeatureStudioTitle, strings.v3.aboutFeatureStudioSub),
+                Triple(Icons.Rounded.Bolt, strings.v3.aboutFeatureFastTitle, strings.v3.aboutFeatureFastSub),
+                Triple(Icons.Rounded.Shield, strings.v3.aboutFeaturePrivacyTitle, strings.v3.aboutFeaturePrivacySub)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                highlights.chunked(2).forEach { pair ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { (ico, title, sub) ->
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Card),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colors.accentSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(ico, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                                    }
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = colors.inkSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            HorizontalDivider(color = colors.border)
-
-            // Offline Privacy Guarantee Card
+            // Engines & License Details
             Surface(
                 shape = RoundedCornerShape(MinabRadius.Card),
                 color = colors.surfaceSubtle,
@@ -1259,11 +1458,36 @@ fun AboutSettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(13.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(strings.privacyNoteTitle, style = MaterialTheme.typography.titleSmall, color = colors.ink)
-                    Text(strings.privacyNoteBody, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                    strings.aboutLines.forEach { line ->
+                        Text(
+                            text = "• $line",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkSecondary
+                        )
+                    }
+                }
+            }
+
+            // Offline Privacy Guarantee Card
+            Surface(
+                shape = RoundedCornerShape(MinabRadius.Card),
+                color = colors.success.copy(alpha = if (colors.isDark) 0.14f else 0.08f),
+                border = BorderStroke(1.dp, colors.success.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = colors.success, modifier = Modifier.size(20.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                        Text(strings.privacyNoteTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.success)
+                        Text(strings.privacyNoteBody, style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
+                    }
                 }
             }
 
@@ -1282,7 +1506,11 @@ fun AboutSettingsScreen(
 @Composable
 fun UpdateCheckDialog(
     updateState: MainViewModel.UpdateUiState,
+    downloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     onDismiss: () -> Unit,
+    onStartDownload: (UpdateCheckResult.UpdateAvailable) -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onInstallReadyApk: (java.io.File) -> Unit = {},
     onOpenUrl: (String) -> Unit
 ) {
     val colors = LocalMinabColors.current
@@ -1360,8 +1588,11 @@ fun UpdateCheckDialog(
                     )
                 }
                 is UpdateCheckResult.UpdateAvailable -> {
+                    val isDlThis = downloadState is UpdateDownloadState.Downloading && downloadState.version == res.latestVersion
+                    val isReadyThis = downloadState is UpdateDownloadState.ReadyToInstall && downloadState.version == res.latestVersion
+                    val isErrThis = downloadState is UpdateDownloadState.Error && downloadState.version == res.latestVersion
                     AlertDialog(
-                        onDismissRequest = onDismiss,
+                        onDismissRequest = { if (!isDlThis) onDismiss() },
                         containerColor = colors.surface,
                         title = { Text(strings.updateAvailableTitle(res.latestVersion), color = colors.accent) },
                         text = {
@@ -1371,6 +1602,40 @@ fun UpdateCheckDialog(
                                     style = MinabMono.metric,
                                     color = colors.ink
                                 )
+                                if (isDlThis) {
+                                    val dl = downloadState as UpdateDownloadState.Downloading
+                                    val pctStr = if (dl.progressFraction >= 0f) "${(dl.progressFraction * 100).toInt()}%" else "..."
+                                    val mbDone = String.format(java.util.Locale.US, "%.1f", dl.downloadedBytes / (1024f * 1024f))
+                                    val mbTotal = if (dl.totalBytes > 0L) String.format(java.util.Locale.US, " / %.1f MB", dl.totalBytes / (1024f * 1024f)) else " MB"
+                                    val spd = if (dl.bytesPerSec > 0L) String.format(java.util.Locale.US, " · %.1f MB/s", dl.bytesPerSec / (1024f * 1024f)) else ""
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (dl.progressFraction >= 0f) {
+                                            LinearProgressIndicator(
+                                                progress = { dl.progressFraction },
+                                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                                                color = colors.success,
+                                                trackColor = colors.surfaceSubtle
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                                                color = colors.success,
+                                                trackColor = colors.surfaceSubtle
+                                            )
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(ltrIsolate("$mbDone$mbTotal$spd"), style = MinabMono.bodySmall.copy(fontSize = 10.5.sp), color = colors.inkSecondary)
+                                            Text(ltrIsolate(pctStr), style = MinabMono.bodySmall.copy(fontWeight = FontWeight.Bold), color = colors.success)
+                                        }
+                                    }
+                                } else if (isErrThis) {
+                                    val err = downloadState as UpdateDownloadState.Error
+                                    Text(
+                                        text = "${strings.v3.updateDownloadFailed}: ${err.message}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.danger
+                                    )
+                                }
                                 if (res.changelog.isNotBlank()) {
                                     val cleanNotes = remember(res.changelog) { formatReleaseNotes(res.changelog) }
                                     if (cleanNotes.isNotBlank()) {
@@ -1378,7 +1643,7 @@ fun UpdateCheckDialog(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .heightIn(max = 220.dp)
+                                                .heightIn(max = 200.dp)
                                                 .clip(RoundedCornerShape(MinabRadius.Control))
                                                 .background(colors.surfaceSubtle)
                                                 .verticalScroll(rememberScrollState())
@@ -1391,15 +1656,27 @@ fun UpdateCheckDialog(
                             }
                         },
                         confirmButton = {
-                            TextButton(onClick = {
-                                onDismiss()
-                                onOpenUrl(res.downloadUrl)
-                            }) {
-                                Text(strings.updateDownloadBtn, color = colors.accent, fontWeight = FontWeight.Bold)
+                            when {
+                                isDlThis -> Unit
+                                isReadyThis -> {
+                                    val ready = downloadState as UpdateDownloadState.ReadyToInstall
+                                    TextButton(onClick = { onInstallReadyApk(ready.apkFile) }) {
+                                        Text(strings.v3.installUpdateBtn, color = colors.success, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                else -> {
+                                    TextButton(onClick = { onStartDownload(res) }) {
+                                        Text(if (isErrThis) strings.retryBtn else strings.updateDownloadBtn, color = colors.accent, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = onDismiss) { Text(strings.close, color = colors.ink) }
+                            if (isDlThis) {
+                                TextButton(onClick = onCancelDownload) { Text(strings.cancelBtn, color = colors.danger) }
+                            } else {
+                                TextButton(onClick = onDismiss) { Text(strings.close, color = colors.ink) }
+                            }
                         }
                     )
                 }

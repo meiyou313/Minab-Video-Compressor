@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.pocketbrake.app.MainActivity
 import com.pocketbrake.app.R
+import com.pocketbrake.app.data.AppBugLogger
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionState
@@ -50,20 +51,27 @@ class CompressionForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             CompressionCoordinator.cancel()
-            stopSelfSafely()
+            runCatching { stopSelfSafely() }
             return START_NOT_STICKY
         }
 
         acquireWakeLock()
-        startInForeground(buildNotification(CompressionCoordinator.progress.value))
+        val started = startInForeground(buildNotification(CompressionCoordinator.progress.value))
+        if (!started) {
+            releaseWakeLock()
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         if (observerJob == null) {
             observerJob = serviceScope.launch {
                 CompressionCoordinator.progress.collectLatest { prog ->
                     when (prog.state) {
                         CompressionState.RUNNING, CompressionState.PROBING -> {
-                            val mgr = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-                            mgr.notify(NOTIF_ID, buildNotification(prog))
+                            runCatching {
+                                val mgr = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                                mgr.notify(NOTIF_ID, buildNotification(prog))
+                            }
                         }
                         CompressionState.COMPLETED,
                         CompressionState.CANCELLED,
@@ -78,6 +86,15 @@ class CompressionForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        AppBugLogger.logWarn(
+            category = "FGS",
+            title = "Foreground service timed out (type=$fgsType)",
+            details = "Stopping foreground service cleanly per Android 15+ quota policy; startId=$startId"
+        )
+        stopSelfSafely()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
@@ -89,15 +106,27 @@ class CompressionForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun startInForeground(notification: Notification) {
-        val fgType = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM ->
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            else -> 0
+    private fun startInForeground(notification: Notification): Boolean {
+        return try {
+            // Bypass AndroidX ServiceCompat$Api34Impl, which zeroes out API 35+
+            // FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING to 0 ("type none").
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM ->
+                    startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                else ->
+                    startForeground(NOTIF_ID, notification)
+            }
+            true
+        } catch (t: Throwable) {
+            AppBugLogger.logWarn(
+                category = "FGS",
+                title = "startForeground failed on API ${Build.VERSION.SDK_INT}",
+                details = "${t.javaClass.simpleName}: ${t.message}"
+            )
+            false
         }
-        ServiceCompat.startForeground(this, NOTIF_ID, notification, fgType)
     }
 
     private fun stopSelfSafely() {
@@ -220,11 +249,19 @@ class CompressionForegroundService : Service() {
         private const val ACTION_CANCEL = "com.minab.videocompressor.ACTION_CANCEL"
 
         fun start(context: Context) {
-            val intent = Intent(context, CompressionForegroundService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                val intent = Intent(context, CompressionForegroundService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.onFailure { t ->
+                AppBugLogger.logWarn(
+                    category = "FGS",
+                    title = "Could not start foreground service on API ${Build.VERSION.SDK_INT}",
+                    details = "${t.javaClass.simpleName}: ${t.message}"
+                )
             }
         }
     }

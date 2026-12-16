@@ -2,14 +2,13 @@ package com.pocketbrake.app
 
 import android.Manifest
 import android.app.Activity
-import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -46,6 +45,8 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketbrake.app.data.BugLogLevel
 import com.pocketbrake.app.data.UpdateCheckResult
+import com.pocketbrake.app.data.UpdateDownloadState
+import com.pocketbrake.app.data.UpdateDownloader
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.model.AppAppearance
@@ -100,6 +101,7 @@ class MainActivity : ComponentActivity() {
             val comparisonFraction by viewModel.comparisonFraction.collectAsStateWithLifecycle()
             val bugLogs by viewModel.bugLogs.collectAsStateWithLifecycle()
             val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+            val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
             val bannerUpdate by viewModel.bannerUpdate.collectAsStateWithLifecycle()
             val audioStudioTab by viewModel.audioStudioInitialTab.collectAsStateWithLifecycle()
             val imageStudioTab by viewModel.imageStudioInitialTab.collectAsStateWithLifecycle()
@@ -112,6 +114,9 @@ class MainActivity : ComponentActivity() {
             var pendingToolMode by remember { mutableStateOf(OutputMode.COMPRESS_VIDEO) }
             var pendingProTab by remember { mutableStateOf<Int?>(null) }
             var pendingFocusedTool by remember { mutableStateOf(false) }
+            var askedNotifPermOnce by remember { mutableStateOf(false) }
+            var askedLegacyStorageOnce by remember { mutableStateOf(false) }
+            var pendingInstallApkFile by remember { mutableStateOf<java.io.File?>(null) }
 
             val bugErrorCount = remember(bugLogs) {
                 bugLogs.count { it.level == BugLogLevel.ERROR || it.level == BugLogLevel.CRASH }
@@ -242,10 +247,68 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val installPermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) {
+                val apk = pendingInstallApkFile
+                pendingInstallApkFile = null
+                if (apk != null && apk.exists()) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                        runCatching { startActivity(UpdateDownloader.createInstallIntent(this@MainActivity, apk)) }
+                    } else {
+                        Toast.makeText(
+                            this@MainActivity,
+                            stringsFor(prefs.language).v3.installPermHint,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+
+            fun launchApkInstaller(apkFile: java.io.File) {
+                if (!apkFile.exists()) return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                    pendingInstallApkFile = apkFile
+                    Toast.makeText(
+                        this@MainActivity,
+                        stringsFor(prefs.language).v3.installPermHint,
+                        Toast.LENGTH_LONG
+                    ).show()
+                    val permIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                    runCatching { installPermLauncher.launch(permIntent) }
+                    return
+                }
+                runCatching {
+                    startActivity(UpdateDownloader.createInstallIntent(this@MainActivity, apkFile))
+                }.onFailure { t ->
+                    Toast.makeText(this@MainActivity, t.message ?: "Install failed", Toast.LENGTH_LONG).show()
+                }
+            }
+
             val notifPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) {
-                viewModel.startCompression()
+                window.decorView.post {
+                    viewModel.startCompression()
+                }
+            }
+
+            val storagePermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) {
+                window.decorView.post {
+                    viewModel.startCompression()
+                }
+            }
+
+            LaunchedEffect(updateDownloadState) {
+                val dl = updateDownloadState
+                if (dl is UpdateDownloadState.ReadyToInstall) {
+                    launchApkInstaller(dl.apkFile)
+                }
             }
 
             val deleteConsentLauncher = rememberLauncherForActivityResult(
@@ -287,7 +350,9 @@ class MainActivity : ComponentActivity() {
                 palette = prefs.palette,
                 appearance = prefs.appearance,
                 language = prefs.language,
-                appIcon = prefs.appIcon
+                appIcon = prefs.appIcon,
+                fontStyle = prefs.fontStyle,
+                textScale = prefs.textScale
             ) {
                 // Requirement #2: Layout direction stays consistently LTR across all 15 languages so
                 // switching language never mirrors or scrambles menus/icons.
@@ -368,9 +433,17 @@ class MainActivity : ComponentActivity() {
                                             viewModel.openResult(rec)
                                         },
                                         availableUpdate = bannerUpdate,
+                                        updateDownloadState = updateDownloadState,
                                         onDownloadUpdate = { upd ->
-                                            triggerUpdateDownload(upd, stringsFor(prefs.language).v3.downloadingUpdateToast)
+                                            val url = upd.downloadUrl.ifBlank { upd.releaseUrl }
+                                            if (url.endsWith(".apk", ignoreCase = true)) {
+                                                viewModel.startUpdateDownload(upd)
+                                            } else {
+                                                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                            }
                                         },
+                                        onCancelUpdateDownload = { viewModel.cancelUpdateDownload() },
+                                        onInstallReadyApk = { apkFile -> launchApkInstaller(apkFile) },
                                         onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
                                         onOpenAudioStudio = { tab -> viewModel.openAudioStudio(tab) },
                                         onOpenImageStudio = { tab -> viewModel.openImageStudio(tab) },
@@ -417,15 +490,26 @@ class MainActivity : ComponentActivity() {
                                         },
                                         focusedToolMode = isFocusedToolMode,
                                         onStartCompression = {
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                                ContextCompat.checkSelfPermission(
-                                                    this@MainActivity,
-                                                    Manifest.permission.POST_NOTIFICATIONS
-                                                ) != PackageManager.PERMISSION_GRANTED
-                                            ) {
-                                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                            } else {
-                                                viewModel.startCompression()
+                                            when {
+                                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                    !askedNotifPermOnce &&
+                                                    ContextCompat.checkSelfPermission(
+                                                        this@MainActivity,
+                                                        Manifest.permission.POST_NOTIFICATIONS
+                                                    ) != PackageManager.PERMISSION_GRANTED -> {
+                                                    askedNotifPermOnce = true
+                                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                                Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                                                    !askedLegacyStorageOnce &&
+                                                    ContextCompat.checkSelfPermission(
+                                                        this@MainActivity,
+                                                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                                    ) != PackageManager.PERMISSION_GRANTED -> {
+                                                    askedLegacyStorageOnce = true
+                                                    storagePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                                }
+                                                else -> viewModel.startCompression()
                                             }
                                         }
                                     )
@@ -496,7 +580,9 @@ class MainActivity : ComponentActivity() {
                                         onBack = { viewModel.navigateTo(AppRoute.SETTINGS) },
                                         onSetAppearance = { viewModel.setAppearance(it) },
                                         onSetPalette = { viewModel.setPalette(it) },
-                                        onSetAppIcon = { viewModel.setAppIcon(it) }
+                                        onSetAppIcon = { viewModel.setAppIcon(it) },
+                                        onSetFontStyle = { viewModel.setFontStyle(it) },
+                                        onSetTextScale = { viewModel.setTextScale(it) }
                                     )
                                 }
 
@@ -566,7 +652,18 @@ class MainActivity : ComponentActivity() {
 
                         UpdateCheckDialog(
                             updateState = updateState,
+                            downloadState = updateDownloadState,
                             onDismiss = { viewModel.dismissUpdateDialog() },
+                            onStartDownload = { upd ->
+                                val url = upd.downloadUrl.ifBlank { upd.releaseUrl }
+                                if (url.endsWith(".apk", ignoreCase = true)) {
+                                    viewModel.startUpdateDownload(upd)
+                                } else {
+                                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }
+                            },
+                            onCancelDownload = { viewModel.cancelUpdateDownload() },
+                            onInstallReadyApk = { apkFile -> launchApkInstaller(apkFile) },
                             onOpenUrl = { url ->
                                 runCatching {
                                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -583,28 +680,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingShareIntent(intent)
-    }
-
-    private fun triggerUpdateDownload(update: UpdateCheckResult.UpdateAvailable, toastMsg: String) {
-        val url = update.downloadUrl.ifBlank { update.releaseUrl }
-        if (url.endsWith(".apk", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val fileName = update.assetFileName.ifBlank { "MinabVideoCompressor-v${update.latestVersion}.apk" }
-            val enqueued = runCatching {
-                val req = DownloadManager.Request(Uri.parse(url))
-                    .setTitle(fileName)
-                    .setDescription("Minab Video Compressor v${update.latestVersion}")
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                    .setMimeType("application/vnd.android.package-archive")
-                val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                dm.enqueue(req)
-                Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
-            }.isSuccess
-            if (enqueued) return
-        }
-        runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }
     }
 
     private fun handleIncomingShareIntent(intent: Intent?) {

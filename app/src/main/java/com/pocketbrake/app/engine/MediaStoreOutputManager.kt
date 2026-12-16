@@ -120,21 +120,34 @@ class MediaStoreOutputManager(private val context: Context) {
                 MediaTargetDir.DOWNLOADS -> Environment.DIRECTORY_DOWNLOADS
                 MediaTargetDir.MOVIES -> Environment.DIRECTORY_MOVIES
             }
-            @Suppress("DEPRECATION")
-            val destFolder = File(
-                Environment.getExternalStoragePublicDirectory(baseDir),
-                "MinabVideoCompressor"
-            )
-            if (!destFolder.exists()) destFolder.mkdirs()
-            val destFile = File(destFolder, outName)
-            tempFile.copyTo(destFile, overwrite = true)
-
-            MediaScannerConnection.scanFile(
-                context,
-                arrayOf(destFile.absolutePath),
-                arrayOf(mimeType),
-                null
-            )
+            val destFile = runCatching {
+                @Suppress("DEPRECATION")
+                val destFolder = File(
+                    Environment.getExternalStoragePublicDirectory(baseDir),
+                    "MinabVideoCompressor"
+                )
+                if (!destFolder.exists() && !destFolder.mkdirs()) {
+                    error("Cannot create public folder")
+                }
+                val f = File(destFolder, outName)
+                tempFile.copyTo(f, overwrite = true)
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(f.absolutePath),
+                    arrayOf(mimeType),
+                    null
+                )
+                f
+            }.getOrElse {
+                val appFolder = File(
+                    context.getExternalFilesDir(baseDir) ?: context.filesDir,
+                    "MinabVideoCompressor"
+                )
+                if (!appFolder.exists()) appFolder.mkdirs()
+                val fallbackFile = File(appFolder, outName)
+                tempFile.copyTo(fallbackFile, overwrite = true)
+                fallbackFile
+            }
             FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",

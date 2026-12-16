@@ -94,6 +94,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.data.UpdateCheckResult
+import com.pocketbrake.app.data.UpdateDownloadState
 import com.pocketbrake.app.model.AudioStudioTab
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
@@ -139,7 +140,10 @@ fun HomeScreen(
     onResumeProcessingView: () -> Unit,
     onOpenRecord: (CompressionRecord) -> Unit,
     availableUpdate: UpdateCheckResult.UpdateAvailable? = null,
+    updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     onDownloadUpdate: (UpdateCheckResult.UpdateAvailable) -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
+    onInstallReadyApk: (java.io.File) -> Unit = {},
     onDismissUpdateBanner: () -> Unit = {},
     onOpenAudioStudio: (AudioStudioTab) -> Unit = {},
     onOpenImageStudio: (ImageStudioTab) -> Unit = {},
@@ -205,63 +209,161 @@ fun HomeScreen(
             }
         }
 
-        // Thin Green Auto-Update Banner (visible at the top of ALL 3 tabs: Home, Tools, Output Files)
+        // Green Auto-Update Banner with non-truncated version badge + live in-app download progress
         AnimatedVisibility(
             visible = availableUpdate != null,
             enter = fadeIn() + slideInVertically(),
             exit = androidx.compose.animation.fadeOut()
         ) {
             availableUpdate?.let { upd ->
+                val greenDark = Color(0xFF15803D)
+                val greenFill = Color(0xFF16A34A)
+                val bannerFg = if (colors.isDark) Color(0xFF86EFAC) else Color(0xFF14532D)
+                val dl = updateDownloadState
                 Surface(
-                    color = Color(0xFF15803D).copy(alpha = if (colors.isDark) 0.24f else 0.12f),
-                    border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.45f)),
+                    color = greenDark.copy(alpha = if (colors.isDark) 0.24f else 0.12f),
+                    border = BorderStroke(1.dp, greenFill.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = null,
-                            tint = Color(0xFF15803D),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "${strings.v3.newUpdateBanner} v${upd.latestVersion}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (colors.isDark) Color(0xFF86EFAC) else Color(0xFF14532D),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFF16A34A),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { onDownloadUpdate(upd) }
-                        ) {
-                            Text(
-                                text = strings.updateDownloadBtn,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onDismissUpdateBanner,
-                            modifier = Modifier.size(24.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = strings.close,
-                                tint = if (colors.isDark) Color(0xFF86EFAC) else Color(0xFF166534),
-                                modifier = Modifier.size(15.dp)
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = greenDark,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = when (dl) {
+                                    is UpdateDownloadState.Error -> strings.v3.updateDownloadFailed
+                                    else -> strings.v3.updateBannerShort
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (dl is UpdateDownloadState.Error) colors.danger else bannerFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = greenFill.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, greenFill.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = ltrIsolate("v${upd.latestVersion}"),
+                                    style = MinabMono.bodySmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                    color = bannerFg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            when (dl) {
+                                is UpdateDownloadState.Downloading -> {
+                                    val pctStr = if (dl.progressFraction >= 0f) "${(dl.progressFraction * 100).toInt()}%" else "..."
+                                    Text(
+                                        text = ltrIsolate(pctStr),
+                                        style = MinabMono.bodySmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                        color = bannerFg,
+                                        softWrap = false
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colors.danger.copy(alpha = 0.16f),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onCancelUpdateDownload() }
+                                    ) {
+                                        Text(
+                                            text = strings.cancelBtn,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                            color = colors.danger,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                is UpdateDownloadState.ReadyToInstall -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = greenFill,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onInstallReadyApk(dl.apkFile) }
+                                    ) {
+                                        Text(
+                                            text = strings.v3.installUpdateBtn,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = greenFill,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onDownloadUpdate(upd) }
+                                    ) {
+                                        Text(
+                                            text = if (dl is UpdateDownloadState.Error) strings.retryBtn else strings.updateDownloadBtn,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (dl !is UpdateDownloadState.Downloading) {
+                                IconButton(
+                                    onClick = onDismissUpdateBanner,
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = strings.close,
+                                        tint = bannerFg,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (dl is UpdateDownloadState.Downloading) {
+                            val mbDone = String.format(java.util.Locale.US, "%.1f", dl.downloadedBytes / (1024f * 1024f))
+                            val mbTotal = if (dl.totalBytes > 0L) String.format(java.util.Locale.US, " / %.1f MB", dl.totalBytes / (1024f * 1024f)) else " MB"
+                            val speedStr = if (dl.bytesPerSec > 0L) String.format(java.util.Locale.US, " · %.1f MB/s", dl.bytesPerSec / (1024f * 1024f)) else ""
+                            if (dl.progressFraction >= 0f) {
+                                LinearProgressIndicator(
+                                    progress = { dl.progressFraction },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                                    color = greenFill,
+                                    trackColor = colors.surface.copy(alpha = 0.7f)
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                                    color = greenFill,
+                                    trackColor = colors.surface.copy(alpha = 0.7f)
+                                )
+                            }
+                            Text(
+                                text = ltrIsolate("$mbDone$mbTotal$speedStr"),
+                                style = MinabMono.bodySmall.copy(fontSize = 10.sp),
+                                color = bannerFg
                             )
                         }
                     }
@@ -374,21 +476,6 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.ink
                             )
-
-                            if (totalBytesSaved > 0L || totalCompressedCount > 0) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = colors.surfaceSubtle,
-                                    border = BorderStroke(1.dp, colors.border)
-                                ) {
-                                    Text(
-                                        text = "${strings.totalSavedLabel}: ${formatBytesReadable(totalBytesSaved)} (${maxOf(totalCompressedCount, recentRecords.size)})",
-                                        style = MinabMono.bodySmall,
-                                        color = colors.inkSecondary,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
                         }
 
                         Spacer(modifier = Modifier.weight(1.1f))
@@ -572,7 +659,7 @@ fun HomeScreen(
                                         icon = Icons.Rounded.AudioFile,
                                         tint = colors.success,
                                         onClick = {
-                                            pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_AUDIO_M4A, strings.toolExtractAudioTitle)
+                                            pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_AUDIO_MP3, strings.toolExtractAudioTitle)
                                         }
                                     )
                                 }

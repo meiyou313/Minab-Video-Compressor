@@ -17,8 +17,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AppFontStyle
 import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
@@ -187,6 +190,8 @@ fun MinabTheme(
     appearance: AppAppearance,
     language: AppLanguage = AppLanguage.EN,
     appIcon: AppIconStyle = AppIconStyle.GOLDEN_PLAY,
+    fontStyle: AppFontStyle = AppFontStyle.DEFAULT,
+    textScale: Float = 1.0f,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -283,13 +288,20 @@ fun MinabTheme(
         )
     }
 
+    val baseDensity = LocalDensity.current
+    val scaledDensity = Density(
+        density = baseDensity.density,
+        fontScale = baseDensity.fontScale * textScale.coerceIn(0.85f, 1.20f)
+    )
+
     CompositionLocalProvider(
         LocalMinabColors provides animated,
-        LocalAppIconStyle provides appIcon
+        LocalAppIconStyle provides appIcon,
+        LocalDensity provides scaledDensity
     ) {
         MaterialTheme(
             colorScheme = m3Scheme,
-            typography = typographyFor(language),
+            typography = typographyFor(language, fontStyle),
             content = content
         )
     }

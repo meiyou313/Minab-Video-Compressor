@@ -8,6 +8,7 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Crop
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -21,6 +22,8 @@ import androidx.media3.transformer.VideoEncoderSettings
 import com.pocketbrake.app.data.AppBugLogger
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
+import com.pocketbrake.app.model.FreeformCropRect
+import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +86,10 @@ class HardwareMedia3Compressor(private val context: Context) {
         }
 
         val videoEffects = mutableListOf<Effect>()
+        if (config.freeformCrop.isActive) {
+            val ndc = toMedia3CropNdc(config.freeformCrop)
+            videoEffects.add(Crop(ndc[0], ndc[1], ndc[2], ndc[3]))
+        }
         val targetShort = config.resolution.shortSidePx
         if (targetShort != null && video.shortSide > targetShort) {
             videoEffects.add(Presentation.createForShortSide(targetShort))
@@ -98,7 +105,12 @@ class HardwareMedia3Compressor(private val context: Context) {
             }
         }
 
-        val targetBps = (estimate.targetVideoBitrateKbps * 1000).coerceAtLeast(350_000)
+        val targetBps = if (config.outputMode == OutputMode.FREEFORM_CROP && config.rf <= 18 && video.bitrateBps > 0L) {
+            val area = (config.freeformCrop.widthFraction * config.freeformCrop.heightFraction).coerceIn(0.15f, 1f)
+            (video.bitrateBps * area).toInt().coerceIn(2_500_000, 18_000_000)
+        } else {
+            (estimate.targetVideoBitrateKbps * 1000).coerceAtLeast(350_000)
+        }
         val encoderFactory = DefaultEncoderFactory.Builder(context)
             .setRequestedVideoEncoderSettings(
                 VideoEncoderSettings.Builder()
@@ -178,6 +190,20 @@ class HardwareMedia3Compressor(private val context: Context) {
     fun cancel() {
         mainHandler.post {
             activeTransformer.getAndSet(null)?.cancel()
+        }
+    }
+
+    companion object {
+        /**
+         * Converts normalized [0..1] top-left crop coordinates into Media3 NDC [-1..1]
+         * order: [left, right, bottom, top].
+         */
+        fun toMedia3CropNdc(fc: FreeformCropRect): FloatArray {
+            val ndcLeft = (-1f + 2f * fc.left).coerceIn(-1f, 0.85f)
+            val ndcRight = (-1f + 2f * fc.right).coerceIn(ndcLeft + 0.1f, 1f)
+            val ndcTop = (1f - 2f * fc.top).coerceIn(-0.85f, 1f)
+            val ndcBottom = (1f - 2f * fc.bottom).coerceIn(-1f, ndcTop - 0.1f)
+            return floatArrayOf(ndcLeft, ndcRight, ndcBottom, ndcTop)
         }
     }
 }

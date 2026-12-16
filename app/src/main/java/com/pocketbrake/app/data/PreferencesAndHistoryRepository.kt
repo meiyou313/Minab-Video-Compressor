@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AppFontStyle
 import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
@@ -20,6 +22,7 @@ import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.SavedUserPreset
 import com.pocketbrake.app.model.TargetFramerate
 import com.pocketbrake.app.model.TargetResolution
@@ -37,6 +40,8 @@ data class UserPreferencesState(
     val appearance: AppAppearance = AppAppearance.LIGHT,
     val language: AppLanguage = AppLanguage.EN,
     val appIcon: AppIconStyle = AppIconStyle.GOLDEN_PLAY,
+    val fontStyle: AppFontStyle = AppFontStyle.DEFAULT,
+    val textScale: Float = 1.0f,
     val totalBytesSaved: Long = 0L,
     val totalCompressedCount: Int = 0,
     val recentRecords: List<CompressionRecord> = emptyList(),
@@ -52,6 +57,8 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val APPEARANCE = stringPreferencesKey("theme_appearance")
         val LANGUAGE = stringPreferencesKey("app_language")
         val APP_ICON = stringPreferencesKey("app_icon_style")
+        val FONT_STYLE = stringPreferencesKey("app_font_style")
+        val TEXT_SCALE = floatPreferencesKey("app_text_scale")
         val TOTAL_SAVED = longPreferencesKey("total_bytes_saved")
         val TOTAL_COUNT = intPreferencesKey("total_compressed_count")
         val HISTORY_JSON = stringPreferencesKey("recent_records_json")
@@ -68,6 +75,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             ?: AppLanguage.EN
         val appIcon = AppIconStyle.entries.find { it.id == prefs[Keys.APP_ICON] }
             ?: AppIconStyle.GOLDEN_PLAY
+        val fontStyle = AppFontStyle.entries.find { it.id == prefs[Keys.FONT_STYLE] }
+            ?: AppFontStyle.DEFAULT
+        val textScale = (prefs[Keys.TEXT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.20f)
         val totalSaved = prefs[Keys.TOTAL_SAVED] ?: 0L
         val records = decodeRecords(prefs[Keys.HISTORY_JSON])
         val totalCount = prefs[Keys.TOTAL_COUNT] ?: records.size
@@ -80,6 +90,8 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             appearance = appearance,
             language = language,
             appIcon = appIcon,
+            fontStyle = fontStyle,
+            textScale = textScale,
             totalBytesSaved = totalSaved,
             totalCompressedCount = totalCount,
             recentRecords = records,
@@ -138,6 +150,14 @@ class PreferencesAndHistoryRepository(private val context: Context) {
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
         context.pocketBrakeDataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setFontStyle(style: AppFontStyle) {
+        context.pocketBrakeDataStore.edit { it[Keys.FONT_STYLE] = style.id }
+    }
+
+    suspend fun setTextScale(scale: Float) {
+        context.pocketBrakeDataStore.edit { it[Keys.TEXT_SCALE] = scale.coerceIn(0.85f, 1.20f) }
     }
 
     suspend fun setDefaultConfig(config: CompressionConfig) {
@@ -320,6 +340,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                 put("originalDeleted", r.originalDeleted)
                 put("outputContainer", r.outputContainer.name)
                 put("speedMultiplier", r.speedMultiplier.toDouble())
+                put("outputMimeType", r.outputMimeType)
+                put("outputMode", r.outputMode.name)
+                put("disableSplitCompare", r.disableSplitCompare)
             }
             arr.put(obj)
         }
@@ -355,7 +378,12 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                             timestampMs = o.getLong("timestampMs"),
                             originalDeleted = o.optBoolean("originalDeleted", false),
                             outputContainer = container,
-                            speedMultiplier = o.optDouble("speedMultiplier", 1.0).toFloat().coerceIn(0.5f, 4f)
+                            speedMultiplier = o.optDouble("speedMultiplier", 1.0).toFloat().coerceIn(0.5f, 4f),
+                            outputMimeType = o.optString("outputMimeType", ""),
+                            outputMode = runCatching {
+                                OutputMode.valueOf(o.optString("outputMode", OutputMode.COMPRESS_VIDEO.name))
+                            }.getOrDefault(OutputMode.COMPRESS_VIDEO),
+                            disableSplitCompare = o.optBoolean("disableSplitCompare", false)
                         )
                     )
                 }

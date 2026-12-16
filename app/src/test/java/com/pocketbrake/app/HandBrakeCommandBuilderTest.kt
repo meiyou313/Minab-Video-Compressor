@@ -5,6 +5,7 @@ import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioCodecChoice
 import com.pocketbrake.app.model.AudioMode
+import com.pocketbrake.app.model.AudioOutputFormat
 import com.pocketbrake.app.model.AudioSampleRate
 import com.pocketbrake.app.model.AudioSplitMode
 import com.pocketbrake.app.model.BlurBoxConfig
@@ -13,12 +14,14 @@ import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.CutRange
 import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.EncoderTune
 import com.pocketbrake.app.model.FramerateMode
 import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.ImageResizePreset
+import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ResolutionTierState
@@ -666,5 +669,96 @@ class HandBrakeCommandBuilderTest {
         )
         assertTrue(cropArgs.contains("-vf") && cropArgs[cropArgs.indexOf("-vf") + 1].contains("crop=w="))
         assertTrue(cropArgs.contains("-c:a") && cropArgs.contains("copy"))
+    }
+
+    @Test
+    fun v032MultiCutMiddleAndLosslessTrimEstimate() {
+        val v = sample4k().copy(durationMs = 60_000L, sizeBytes = 60L * 1024L * 1024L)
+        val cuts = listOf(
+            CutRange(10_000L, 20_000L),
+            CutRange(35_000L, 45_000L)
+        )
+        val kept = HandBrakeCommandBuilder.computeKeptSegments(60_000L, cuts)
+        assertEquals(listOf(0L to 10_000L, 20_000L to 35_000L, 45_000L to 60_000L), kept)
+
+        val effSec = HandBrakeCommandBuilder.effectiveDurationSec(60_000L, 0L, null, 1f, true, cuts)
+        assertEquals(40f, effSec, 0.2f)
+
+        val cfg = CompressionConfig(
+            outputMode = OutputMode.LOSSLESS_TRIM,
+            cutMiddle = true,
+            cutRanges = cuts
+        )
+        val args = HandBrakeCommandBuilder.buildFfmpegArguments("/in.mp4", "/out.mp4", v, cfg)
+        assertTrue(args.contains("-filter_complex"))
+        val fc = args[args.indexOf("-filter_complex") + 1]
+        assertTrue(fc.contains("concat=n=3:v=1:a=0"))
+        assertTrue(fc.contains("trim=start=0:end=10.00"))
+        assertTrue(args.contains("18"))
+        assertTrue(args.contains("veryfast"))
+
+        val est = HandBrakeCommandBuilder.estimate(v, cfg)
+        assertTrue("Expected ~38-40 MB after cutting 20s of 60s, got ${est.estimatedOutputMb}", est.estimatedOutputMb in 34f..42f)
+    }
+
+    @Test
+    fun v032HardwareCropLosslessMergeAndExtractAudio() {
+        val v1 = sample4k().copy(width = 1920, height = 1080, videoCodec = "h264", audioTrackCount = 1)
+        val v2 = sample4k().copy(width = 1920, height = 1080, videoCodec = "avc1", audioTrackCount = 1)
+        val vDiffRes = v2.copy(width = 1280, height = 720)
+
+        // Hardware crop eligibility + NDC conversion
+        val cropCfg = HandBrakeCommandBuilder.smartDefaultsFor(v1, OutputMode.FREEFORM_CROP)
+            .copy(freeformCrop = FreeformCropRect(0.25f, 0.1f, 0.75f, 0.9f))
+        assertTrue(HandBrakeCommandBuilder.canUseHardwareCrop(cropCfg, v1))
+        assertFalse(HandBrakeCommandBuilder.requiresSoftwareEngine(cropCfg, v1))
+        val ndc = HardwareMedia3Compressor.toMedia3CropNdc(cropCfg.freeformCrop)
+        assertEquals(-0.5f, ndc[0], 0.01f)
+        assertEquals(0.5f, ndc[1], 0.01f)
+        assertEquals(-0.8f, ndc[2], 0.01f)
+        assertEquals(0.8f, ndc[3], 0.01f)
+
+        // Lossless concat merge rules
+        val mergeCfg = HandBrakeCommandBuilder.smartDefaultsFor(v1, OutputMode.MERGE_VIDEOS)
+        assertTrue(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v1, v2), mergeCfg))
+        assertFalse(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v1, vDiffRes), mergeCfg))
+        assertFalse(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v1, v2), mergeCfg.copy(mergeLayout = MergeLayout.SIDE_BY_SIDE)))
+        assertFalse(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v1, v2), mergeCfg.copy(mergeCrossfadeSec = 0.5f)))
+        assertFalse(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v1, v2), mergeCfg.copy(mergeForceReencode = true)))
+
+        val mergeEst = HandBrakeCommandBuilder.estimateMerge(listOf(v1, v2), mergeCfg)
+        assertEquals(v1.sizeMb + v2.sizeMb, mergeEst.estimatedOutputMb, 0.5f)
+
+        // Extract Audio MP3 default + controls + estimate
+        val extractDefaults = HandBrakeCommandBuilder.smartDefaultsFor(v1, OutputMode.EXTRACT_AUDIO_MP3)
+        assertEquals(OutputMode.EXTRACT_AUDIO_MP3, extractDefaults.outputMode)
+        assertEquals(AudioOutputFormat.MP3, extractDefaults.extractAudioFormat)
+        val extractArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp3", v1,
+            extractDefaults.copy(
+                extractAudioBitrateKbps = 96,
+                speedMultiplier = 1.5f,
+                extractAudioBoostDb = 6f,
+                audioDenoise = true,
+                audioNormalize = true,
+                audioMono = true
+            )
+        )
+        assertTrue(extractArgs.contains("libmp3lame"))
+        assertTrue(extractArgs.contains("96k"))
+        assertTrue(extractArgs.contains("-ac") && extractArgs.contains("1"))
+        val af = extractArgs[extractArgs.indexOf("-af") + 1]
+        assertTrue(af.contains("afftdn") && af.contains("atempo=1.500") && af.contains("volume=6.0dB") && af.contains("dynaudnorm"))
+
+        // Guard AppV3Extras and AppStrings DEX param count & new v0.3.2 strings
+        for (ctor in AppStrings::class.java.declaredConstructors) {
+            assertTrue("AppStrings exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)
+        }
+        for (ctor in AppV3Extras::class.java.declaredConstructors) {
+            assertTrue("AppV3Extras exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)
+        }
+        assertTrue(stringsFor(AppLanguage.EN).v3.fontSahelLabel.isNotBlank())
+        assertTrue(stringsFor(AppLanguage.FA).v3.mergeInstantLosslessBadge.isNotBlank())
+        assertTrue(stringsFor(AppLanguage.FA).v3.audioCompareOriginal.isNotBlank())
     }
 }

@@ -12,6 +12,8 @@ import com.pocketbrake.app.data.BugLogEntry
 import com.pocketbrake.app.data.PreferencesAndHistoryRepository
 import com.pocketbrake.app.data.UpdateCheckResult
 import com.pocketbrake.app.data.UpdateChecker
+import com.pocketbrake.app.data.UpdateDownloadState
+import com.pocketbrake.app.data.UpdateDownloader
 import com.pocketbrake.app.data.UserPreferencesState
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
@@ -20,6 +22,7 @@ import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.engine.SoftwareFfmpegCompressor
 import com.pocketbrake.app.engine.VideoProbeRepository
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AppFontStyle
 import com.pocketbrake.app.model.AppIconStyle
 import com.pocketbrake.app.model.AppLanguage
 import com.pocketbrake.app.model.AppThemePalette
@@ -535,6 +538,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
+    private val _updateDownloadState = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    val updateDownloadState: StateFlow<UpdateDownloadState> = _updateDownloadState.asStateFlow()
+    private var updateDownloadJob: Job? = null
+
     fun checkForUpdates() {
         if (_updateState.value is UpdateUiState.Checking) return
         _updateState.value = UpdateUiState.Checking
@@ -544,6 +551,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (res is UpdateCheckResult.UpdateAvailable) {
                 _bannerUpdate.value = res
             }
+        }
+    }
+
+    fun startUpdateDownload(update: UpdateCheckResult.UpdateAvailable) {
+        val url = update.downloadUrl.ifBlank { update.releaseUrl }
+        if (!url.endsWith(".apk", ignoreCase = true)) {
+            return
+        }
+        val cur = _updateDownloadState.value
+        if (cur is UpdateDownloadState.Downloading && cur.version == update.latestVersion) {
+            return
+        }
+        updateDownloadJob?.cancel()
+        val ctx = getApplication<Application>()
+        _updateDownloadState.value = UpdateDownloadState.Downloading(update.latestVersion, 0L, -1L, 0L)
+        updateDownloadJob = viewModelScope.launch {
+            runCatching {
+                UpdateDownloader.downloadApk(ctx, update.latestVersion, url) { progress ->
+                    _updateDownloadState.value = progress
+                }
+            }.onSuccess { apkFile ->
+                _updateDownloadState.value = UpdateDownloadState.ReadyToInstall(update.latestVersion, apkFile)
+            }.onFailure { t ->
+                if (t is kotlinx.coroutines.CancellationException) {
+                    _updateDownloadState.value = UpdateDownloadState.Idle
+                } else {
+                    AppBugLogger.logError(
+                        category = "UPDATE",
+                        title = "In-app update download failed (v${update.latestVersion})",
+                        details = "${t.javaClass.simpleName}: ${t.message}"
+                    )
+                    _updateDownloadState.value = UpdateDownloadState.Error(
+                        version = update.latestVersion,
+                        message = t.message ?: t.javaClass.simpleName
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _updateDownloadState.value = UpdateDownloadState.Idle
+    }
+
+    fun resetUpdateDownloadState() {
+        if (_updateDownloadState.value !is UpdateDownloadState.Downloading) {
+            _updateDownloadState.value = UpdateDownloadState.Idle
         }
     }
 
@@ -580,5 +636,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAppIcon(style: AppIconStyle) {
         viewModelScope.launch { prefsRepo.setAppIcon(style) }
+    }
+
+    fun setFontStyle(style: AppFontStyle) {
+        viewModelScope.launch { prefsRepo.setFontStyle(style) }
+    }
+
+    fun setTextScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setTextScale(scale) }
     }
 }
