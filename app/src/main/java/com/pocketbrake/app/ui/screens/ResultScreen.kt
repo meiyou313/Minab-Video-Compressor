@@ -1181,6 +1181,7 @@ private fun AudioABCompareStage(
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun CropSideBySideCompareStage(
     originalUriString: String,

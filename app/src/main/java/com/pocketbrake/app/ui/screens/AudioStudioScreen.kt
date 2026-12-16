@@ -241,7 +241,7 @@ fun AudioStudioScreen(
     var previewDurMs by remember(primaryClip?.uri) { mutableLongStateOf(primaryClip?.durationMs ?: 0L) }
 
     val liveAudioFx = remember(previewExo) { LiveAudioPreviewEffects() }
-    LaunchedEffect(previewExo, speedMult, boostDb, normalize, denoise) {
+    LaunchedEffect(previewExo, isPlayingPreview, speedMult, boostDb, normalize, denoise) {
         previewExo?.let { p ->
             liveAudioFx.apply(
                 player = p,

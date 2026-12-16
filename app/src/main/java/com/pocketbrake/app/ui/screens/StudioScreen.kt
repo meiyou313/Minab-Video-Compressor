@@ -673,6 +673,7 @@ fun StudioScreen(
                                     val liveAudioFx = remember(inlineExo) { LiveAudioPreviewEffects() }
                                     LaunchedEffect(
                                         inlineExo,
+                                        isInlinePlaying,
                                         config.speedMultiplier,
                                         config.extractAudioBoostDb,
                                         config.audioNormalize,
