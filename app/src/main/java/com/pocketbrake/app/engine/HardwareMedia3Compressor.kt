@@ -56,10 +56,18 @@ class HardwareMedia3Compressor(private val context: Context) {
         onUpdate: (HwUpdate) -> Unit
     ): File = withContext(Dispatchers.Main) {
         val estimate = HandBrakeCommandBuilder.estimate(video, config)
-        val mimeType = when (config.codec) {
-            VideoCodec.H264 -> MimeTypes.VIDEO_H264
-            VideoCodec.H265 -> MimeTypes.VIDEO_H265
-            VideoCodec.AV1 -> MimeTypes.VIDEO_AV1
+        val isLosslessStyleCrop = config.outputMode == OutputMode.FREEFORM_CROP && !config.cropForceReencode
+        val sourceIsHevc = video.videoCodec.contains("hevc", ignoreCase = true) ||
+            video.videoCodec.contains("265", ignoreCase = true) ||
+            video.videoCodec.contains("hvc", ignoreCase = true)
+        val mimeType = if (isLosslessStyleCrop && sourceIsHevc) {
+            MimeTypes.VIDEO_H265
+        } else {
+            when (config.codec) {
+                VideoCodec.H264 -> MimeTypes.VIDEO_H264
+                VideoCodec.H265 -> MimeTypes.VIDEO_H265
+                VideoCodec.AV1 -> MimeTypes.VIDEO_AV1
+            }
         }
 
         val sourceUri = requireNotNull(video.uri) { "Missing video Uri" }
@@ -105,8 +113,8 @@ class HardwareMedia3Compressor(private val context: Context) {
             }
         }
 
-        val targetBps = if (config.outputMode == OutputMode.FREEFORM_CROP && !config.cropForceReencode) {
-            HandBrakeCommandBuilder.computeProportionalCropVideoKbps(video, config) * 1000
+        val targetBps = if (isLosslessStyleCrop) {
+            HandBrakeCommandBuilder.computeProportionalCropVideoKbps(video, config, forHardwareMediaCodec = true) * 1000
         } else {
             (estimate.targetVideoBitrateKbps * 1000).coerceAtLeast(250_000)
         }

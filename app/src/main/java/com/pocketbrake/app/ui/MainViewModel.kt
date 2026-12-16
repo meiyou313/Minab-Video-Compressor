@@ -117,6 +117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var filmstripJob: Job? = null
     private var comparisonJob: Job? = null
     private var bugLogsReturnRoute: AppRoute = AppRoute.HOME
+    private var mediaInfoReturnRoute: AppRoute = AppRoute.HOME
 
     private val _audioStudioInitialTab = MutableStateFlow(AudioStudioTab.COMPRESS)
     val audioStudioInitialTab: StateFlow<AudioStudioTab> = _audioStudioInitialTab.asStateFlow()
@@ -251,9 +252,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openMediaInfo(uri: Uri? = null, mimeFilter: String = "*/*") {
+        if (_route.value != AppRoute.MEDIA_INFO) {
+            mediaInfoReturnRoute = _route.value
+        }
         _mediaInfoInitialUri.value = uri
         _mediaInfoMimeFilter.value = mimeFilter
         _route.value = AppRoute.MEDIA_INFO
+    }
+
+    fun closeMediaInfo() {
+        _route.value = mediaInfoReturnRoute
     }
 
     fun moveSelectedVideo(fromIndex: Int, toIndex: Int) {
@@ -276,17 +284,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val oldMuted = _config.value.mergeMutedClipIndices
-        if (oldMuted.isNotEmpty()) {
-            val remapped = (0 until current.size).mapNotNull { newIdx ->
+        val oldVols = _config.value.mergeClipVolumes
+        if (oldMuted.isNotEmpty() || oldVols.isNotEmpty()) {
+            val remappedMuted = mutableSetOf<Int>()
+            val remappedVols = mutableMapOf<Int, Float>()
+            for (newIdx in 0 until current.size) {
                 val oldIdx = when {
                     newIdx == toIndex -> fromIndex
                     fromIndex < toIndex && newIdx in fromIndex until toIndex -> newIdx + 1
                     fromIndex > toIndex && newIdx in (toIndex + 1)..fromIndex -> newIdx - 1
                     else -> newIdx
                 }
-                if (oldIdx in oldMuted) newIdx else null
-            }.toSet()
-            _config.value = _config.value.copy(mergeMutedClipIndices = remapped)
+                if (oldIdx in oldMuted) remappedMuted.add(newIdx)
+                oldVols[oldIdx]?.let { remappedVols[newIdx] = it }
+            }
+            _config.value = _config.value.copy(
+                mergeMutedClipIndices = remappedMuted,
+                mergeClipVolumes = remappedVols
+            )
         }
     }
 

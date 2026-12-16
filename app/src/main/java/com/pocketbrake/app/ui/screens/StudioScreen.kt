@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeOff
@@ -135,6 +136,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.pocketbrake.app.engine.AudioStudioEngine
 import com.pocketbrake.app.engine.HandBrakeCommandBuilder
+import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.AudioOutputFormat
@@ -147,6 +149,7 @@ import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMediaKind
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ResolutionChoice
 import com.pocketbrake.app.model.ResolutionTierState
@@ -154,6 +157,7 @@ import com.pocketbrake.app.model.SavedUserPreset
 import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
+import com.pocketbrake.app.ui.components.ConfirmResetDialog
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
 import com.pocketbrake.app.ui.components.EditorialSkeletonBlock
@@ -214,7 +218,10 @@ fun StudioScreen(
     onPickCustomAudio: () -> Unit = {},
     onMoveBatchVideo: (Int, Int) -> Unit = { _, _ -> },
     onInspectMediaInfo: () -> Unit = {},
-    focusedToolMode: Boolean = false
+    focusedToolMode: Boolean = false,
+    nextVideoSeq: Int = 1,
+    nextAudioSeq: Int = 1,
+    nextImageSeq: Int = 1
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -244,6 +251,7 @@ fun StudioScreen(
     var showExtractQuickTools by remember { mutableStateOf(false) }
     var pendingUpscaleResolution by remember { mutableStateOf<TargetResolution?>(null) }
     var showQuickSavePresetDialog by remember { mutableStateOf(false) }
+    var pendingResetAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     LaunchedEffect(initialOpenProTab, primaryVideo?.uri) {
         if (initialOpenProTab != null && primaryVideo != null) {
@@ -639,6 +647,7 @@ fun StudioScreen(
                                 previewLabel = strings.v3.mergePreviewLabel,
                                 height = pinnedPreviewHeight,
                                 mutedIndices = config.mergeMutedClipIndices,
+                                clipVolumes = config.mergeClipVolumes,
                                 onToggleClipMute = { idx ->
                                     val nextMuted = if (idx in config.mergeMutedClipIndices) {
                                         config.mergeMutedClipIndices - idx
@@ -919,11 +928,28 @@ fun StudioScreen(
                                     )
                                 }
                                 if (config.cutMiddle && (config.outputMode == OutputMode.COMPRESS_VIDEO || config.outputMode == OutputMode.LOSSLESS_TRIM)) {
-                                    Text(
-                                        text = strings.v3.deleteMiddleHint,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                        color = colors.danger.copy(alpha = 0.9f)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = strings.v3.deleteMiddleHint,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                            color = colors.danger.copy(alpha = 0.9f),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                pendingResetAction = {
+                                                    onUpdateConfig(config.copy(trimStartMs = 0L, trimEndMs = null, cutRanges = emptyList()))
+                                                }
+                                            },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.RestartAlt, contentDescription = strings.resetDefaultsBtn, tint = colors.danger, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
                                 }
                                 if (config.outputMode == OutputMode.LOSSLESS_TRIM && !showOptionalCompression) {
                                     Surface(
@@ -1112,7 +1138,30 @@ fun StudioScreen(
                                     modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(strings.v3.mergeLayoutLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(strings.v3.mergeLayoutLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                        IconButton(
+                                            onClick = {
+                                                pendingResetAction = {
+                                                    onUpdateConfig(
+                                                        config.copy(
+                                                            mergeLayout = MergeLayout.SEQUENTIAL,
+                                                            mergeCrossfadeSec = 0f,
+                                                            mergeMutedClipIndices = emptySet(),
+                                                            mergeClipVolumes = emptyMap()
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.RestartAlt, contentDescription = strings.resetDefaultsBtn, tint = colors.danger, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(MinabRadius.Micro),
                                         color = if (isLosslessMerge) colors.success.copy(alpha = 0.14f) else colors.accentSoft,
@@ -1154,56 +1203,99 @@ fun StudioScreen(
                                     }
                                     Text(strings.v3.mergeOrderLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
                                     videos.forEachIndexed { idx, vid ->
-                                        Row(
+                                        val isClipMuted = idx in config.mergeMutedClipIndices
+                                        val clipVol = (config.mergeClipVolumes[idx] ?: 1.0f).coerceIn(0f, 1.5f)
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(colors.surfaceSubtle)
                                                 .padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Text(
-                                                text = ltrIsolate("${idx + 1}. ${vid.displayName}"),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.ink,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Row {
-                                                val isClipMuted = idx in config.mergeMutedClipIndices
-                                                IconButton(
-                                                    onClick = {
-                                                        val nextMuted = if (isClipMuted) {
-                                                            config.mergeMutedClipIndices - idx
-                                                        } else {
-                                                            config.mergeMutedClipIndices + idx
-                                                        }
-                                                        onUpdateConfig(config.copy(mergeMutedClipIndices = nextMuted))
-                                                    },
-                                                    modifier = Modifier.size(28.dp)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = ltrIsolate("${idx + 1}. ${vid.displayName}"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.ink,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Row {
+                                                    IconButton(
+                                                        onClick = {
+                                                            val nextMuted = if (isClipMuted) {
+                                                                config.mergeMutedClipIndices - idx
+                                                            } else {
+                                                                config.mergeMutedClipIndices + idx
+                                                            }
+                                                            onUpdateConfig(config.copy(mergeMutedClipIndices = nextMuted))
+                                                        },
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isClipMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                                            contentDescription = if (isClipMuted) strings.v3.mergeAudioMutedLabel else strings.v3.mergeAudioOnLabel,
+                                                            tint = if (isClipMuted) colors.danger else colors.success,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { onMoveBatchVideo(idx, idx - 1) },
+                                                        enabled = idx > 0,
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = if (idx > 0) colors.accent else colors.inkMuted, modifier = Modifier.size(15.dp))
+                                                    }
+                                                    IconButton(
+                                                        onClick = { onMoveBatchVideo(idx, idx + 1) },
+                                                        enabled = idx < videos.lastIndex,
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = if (idx < videos.lastIndex) colors.accent else colors.inkMuted, modifier = Modifier.size(15.dp))
+                                                    }
+                                                }
+                                            }
+                                            if (!isClipMuted && vid.audioTrackCount > 0) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(22.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    Icon(
-                                                        imageVector = if (isClipMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                                                        contentDescription = if (isClipMuted) strings.v3.mergeAudioMutedLabel else strings.v3.mergeAudioOnLabel,
-                                                        tint = if (isClipMuted) colors.danger else colors.success,
-                                                        modifier = Modifier.size(15.dp)
+                                                    Text(
+                                                        text = strings.v3.mergeVolumeLabel,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                                        color = colors.inkMuted
                                                     )
-                                                }
-                                                IconButton(
-                                                    onClick = { onMoveBatchVideo(idx, idx - 1) },
-                                                    enabled = idx > 0,
-                                                    modifier = Modifier.size(28.dp)
-                                                ) {
-                                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = if (idx > 0) colors.accent else colors.inkMuted, modifier = Modifier.size(15.dp))
-                                                }
-                                                IconButton(
-                                                    onClick = { onMoveBatchVideo(idx, idx + 1) },
-                                                    enabled = idx < videos.lastIndex,
-                                                    modifier = Modifier.size(28.dp)
-                                                ) {
-                                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = if (idx < videos.lastIndex) colors.accent else colors.inkMuted, modifier = Modifier.size(15.dp))
+                                                    Slider(
+                                                        value = clipVol,
+                                                        valueRange = 0f..1.5f,
+                                                        onValueChange = { v ->
+                                                            val snapped = (v * 20f).roundToInt() / 20f
+                                                            val nextMap = config.mergeClipVolumes.toMutableMap().apply {
+                                                                this[idx] = snapped
+                                                            }
+                                                            onUpdateConfig(config.copy(mergeClipVolumes = nextMap))
+                                                        },
+                                                        colors = SliderDefaults.colors(
+                                                            thumbColor = colors.accent,
+                                                            activeTrackColor = colors.accent,
+                                                            inactiveTrackColor = colors.borderStrong
+                                                        ),
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Text(
+                                                        text = ltrIsolate("${(clipVol * 100).roundToInt()}%"),
+                                                        style = MinabMono.bodySmall.copy(fontSize = 9.5.sp),
+                                                        color = colors.accent
+                                                    )
                                                 }
                                             }
                                         }
@@ -1334,7 +1426,24 @@ fun StudioScreen(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(strings.v3.quickAudioToolsLabel, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink)
+                                                Text(strings.v3.quickAudioToolsLabel, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink, modifier = Modifier.weight(1f))
+                                                IconButton(
+                                                    onClick = {
+                                                        pendingResetAction = {
+                                                            onUpdateConfig(
+                                                                config.copy(
+                                                                    speedMultiplier = 1f,
+                                                                    extractAudioBoostDb = 0f,
+                                                                    audioNormalize = false,
+                                                                    audioDenoise = false
+                                                                )
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(26.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.RestartAlt, contentDescription = strings.resetDefaultsBtn, tint = colors.danger, modifier = Modifier.size(16.dp))
+                                                }
                                                 Icon(if (showExtractQuickTools) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = colors.inkSecondary)
                                             }
                                             AnimatedVisibility(visible = showExtractQuickTools) {
@@ -1401,8 +1510,12 @@ fun StudioScreen(
                                                 color = colors.accent
                                             )
                                         }
-                                        TextButton(onClick = { onUpdateConfig(config.copy(freeformCrop = FreeformCropRect(), aspectCrop = AspectCropPreset.NONE)) }) {
-                                            Text("Reset", style = MaterialTheme.typography.labelSmall, color = colors.danger)
+                                        TextButton(onClick = {
+                                            pendingResetAction = {
+                                                onUpdateConfig(config.copy(freeformCrop = FreeformCropRect(), aspectCrop = AspectCropPreset.NONE))
+                                            }
+                                        }) {
+                                            Text(strings.resetDefaultsBtn, style = MaterialTheme.typography.labelSmall, color = colors.danger)
                                         }
                                     }
                                     Text(
@@ -1575,7 +1688,13 @@ fun StudioScreen(
                             config.outputMode != OutputMode.EXTRACT_SUBTITLES
                         if (showFullCompressControls) {
                         val isTargetSize = config.preset == CompressionPreset.TARGET_SIZE
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Card),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1589,8 +1708,12 @@ fun StudioScreen(
                                 Switch(
                                     checked = isTargetSize,
                                     onCheckedChange = { checked ->
-                                        if (checked) onSelectPreset(CompressionPreset.TARGET_SIZE)
-                                        else onSelectPreset(CompressionPreset.BALANCED)
+                                        // Only toggle preset mode — never overwrite user's resolution/codec/audio!
+                                        onUpdateConfig(
+                                            config.copy(
+                                                preset = if (checked) CompressionPreset.TARGET_SIZE else CompressionPreset.BALANCED
+                                            )
+                                        )
                                     }
                                 )
                             }
@@ -1630,7 +1753,9 @@ fun StudioScreen(
                             }
                         }
 
-                        // Item #7: Playback Speed moved directly below Target Exact Size
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
+
+                        // Item #7: Playback Speed inside Target Size / Speed Card
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1694,11 +1819,17 @@ fun StudioScreen(
                                 }
                             }
                         }
+                        }
+                        }
 
-                        HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
-
-                        // 3. Compact Resolution Grid + Item #6: Codec & Format directly underneath Resolution
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // 3. Compact Resolution Grid + Codec & Format in crisp bordered card
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Card),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = strings.resolutionLabel,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -1760,11 +1891,16 @@ fun StudioScreen(
                                 )
                             }
                         }
+                        }
 
-                        HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
-
-                        // 4. Bitrate / Quality RF Slider
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // 4. Bitrate / Quality RF Slider Card
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Card),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1850,11 +1986,16 @@ fun StudioScreen(
                                 }
                             }
                         }
+                        }
 
-                        HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
-
-                        // 5. Sound Toggle + Inline Audio Quality Strip + Compact Codec/Format Pills
-                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        // 5. Sound Toggle + Inline Audio Quality Strip Card
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Card),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1964,6 +2105,7 @@ fun StudioScreen(
                         }
 
                         // 6. Minimal Zero-Truncation Before -> After Comparison Box (hidden in focused tool mode without optional compression)
+                        }
                         }
                         if (!focusedToolMode || showOptionalCompression) {
                         val beforeCompactBitrate = if (primaryVideo.bitrateBps > 0L) {
@@ -2369,11 +2511,13 @@ fun StudioScreen(
     }
 
     if (showOutputNameDialog && primaryVideo != null) {
-        val defaultBase = if (config.outputMode == OutputMode.MERGE_VIDEOS && videos.size > 1) {
-            "${primaryVideo.displayName.substringBeforeLast(".")}_merged"
-        } else {
-            "${primaryVideo.displayName.substringBeforeLast(".")}_Minab"
+        val kind = MediaStoreOutputManager.mediaKindFor(config.outputMode)
+        val nextSeq = when (kind) {
+            OutputMediaKind.AUDIO -> nextAudioSeq
+            OutputMediaKind.IMAGE -> nextImageSeq
+            OutputMediaKind.VIDEO -> nextVideoSeq
         }
+        val defaultBase = MediaStoreOutputManager.formatSequentialName(primaryVideo.displayName, nextSeq)
         OutputFileNameDialog(
             initialBaseName = defaultBase,
             extension = HandBrakeCommandBuilder.outputExtension(config),
@@ -2385,6 +2529,21 @@ fun StudioScreen(
             onConfirm = { customName ->
                 showOutputNameDialog = false
                 onStartCompression(customName)
+            }
+        )
+    }
+
+    val resetAction = pendingResetAction
+    if (resetAction != null) {
+        ConfirmResetDialog(
+            title = strings.v3.resetSectionTitle,
+            body = strings.v3.resetSectionBody,
+            confirmLabel = strings.v3.resetConfirmBtn,
+            cancelLabel = strings.cancelBtn,
+            onDismiss = { pendingResetAction = null },
+            onConfirm = {
+                pendingResetAction = null
+                resetAction()
             }
         )
     }
@@ -2524,6 +2683,7 @@ private fun TaperedQualitySlider(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalMinabColors.current
+    val currentOnRfChange by rememberUpdatedState(onRfChange)
     val minRf = 16f
     val maxRf = 32f
     val fraction = ((maxRf - rf.coerceIn(16, 32)) / (maxRf - minRf)).coerceIn(0f, 1f)
@@ -2532,7 +2692,7 @@ private fun TaperedQualitySlider(
         val usable = (widthPx - padPx * 2f).coerceAtLeast(1f)
         val norm = ((xPx - padPx) / usable).coerceIn(0f, 1f)
         val mappedRf = (maxRf - norm * (maxRf - minRf)).roundToInt().coerceIn(16, 32)
-        onRfChange(mappedRf)
+        currentOnRfChange(mappedRf)
     }
 
     Canvas(
@@ -2767,6 +2927,7 @@ private fun MergeLayoutPreviewBox(
     previewLabel: String,
     height: androidx.compose.ui.unit.Dp = 198.dp,
     mutedIndices: Set<Int> = emptySet(),
+    clipVolumes: Map<Int, Float> = emptyMap(),
     onToggleClipMute: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -2822,9 +2983,11 @@ private fun MergeLayoutPreviewBox(
                             playWhenReady = true
                         }
                     }
-                    LaunchedEffect(p1, p2, mutedIndices) {
-                        p1.volume = if (0 in mutedIndices) 0f else 0.75f
-                        p2.volume = if (1 in mutedIndices) 0f else 0.75f
+                    LaunchedEffect(p1, p2, mutedIndices, clipVolumes) {
+                        val v0 = if (0 in mutedIndices) 0f else (clipVolumes[0] ?: 1f).coerceIn(0f, 1.5f)
+                        val v1 = if (1 in mutedIndices) 0f else (clipVolumes[1] ?: 1f).coerceIn(0f, 1.5f)
+                        p1.volume = v0.coerceIn(0f, 1f)
+                        p2.volume = v1.coerceIn(0f, 1f)
                     }
                     DisposableEffect(p1, p2) {
                         onDispose {

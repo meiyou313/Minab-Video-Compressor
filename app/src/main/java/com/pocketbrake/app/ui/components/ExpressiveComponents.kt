@@ -804,7 +804,8 @@ fun CompressionApertureCanvas(
     statusLabel: String,
     etaText: String,
     modifier: Modifier = Modifier,
-    ringSize: Dp = 204.dp
+    ringSize: Dp = 204.dp,
+    showBrandIcon: Boolean = false
 ) {
     val colors = LocalMinabColors.current
     val reducedMotion = rememberReducedMotion()
@@ -946,15 +947,23 @@ fun CompressionApertureCanvas(
                 maxLines = 1
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = arcColor
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (showBrandIcon) {
+                    MinabBrandMark(containerSize = 15.dp)
+                }
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = arcColor
+                )
+            }
             if (etaText.isNotBlank()) {
                 Text(
                     text = etaText,
@@ -1616,4 +1625,120 @@ fun OutputFileNameDialog(
             }
         }
     )
+}
+
+@Composable
+fun ConfirmResetDialog(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    cancelLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val colors = LocalMinabColors.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.ink
+            )
+        },
+        text = {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.inkSecondary
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onConfirm) {
+                Text(confirmLabel, color = colors.danger, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text(cancelLabel, color = colors.ink)
+            }
+        }
+    )
+}
+
+@Composable
+fun SleekUpdateProgressBar(
+    fraction: Float,
+    modifier: Modifier = Modifier,
+    height: Dp = 7.dp
+) {
+    val isIndeterminate = fraction < 0f
+    val clamped = if (isIndeterminate) 0.3f else fraction.coerceIn(0f, 1f)
+    val animatedFrac by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = tween(durationMillis = 220, easing = MinabMotion.EaseOutExpo),
+        label = "upd_prog_frac"
+    )
+    val inf = rememberInfiniteTransition(label = "upd_sheen")
+    val sheenOffset by inf.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "upd_sheen_x"
+    )
+    val trackColor = Color(0xFF16A34A).copy(alpha = 0.16f)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+    ) {
+        val r = CornerRadius(size.height / 2f, size.height / 2f)
+        drawRoundRect(color = trackColor, cornerRadius = r)
+        if (isIndeterminate) {
+            val segW = size.width * 0.30f
+            val x = (sheenOffset * size.width - segW / 2f).coerceIn(-segW, size.width)
+            drawRoundRect(
+                brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF22C55E), Color(0xFF15803D)),
+                    startX = x,
+                    endX = x + segW
+                ),
+                topLeft = Offset(x, 0f),
+                size = Size(segW, size.height),
+                cornerRadius = r
+            )
+        } else {
+            val fillW = (size.width * animatedFrac).coerceAtLeast(if (clamped > 0f) size.height else 0f)
+            if (fillW > 0f) {
+                drawRoundRect(
+                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        colors = listOf(Color(0xFF16A34A), Color(0xFF22C55E), Color(0xFF4ADE80)),
+                        startX = 0f,
+                        endX = fillW.coerceAtLeast(1f)
+                    ),
+                    size = Size(fillW, size.height),
+                    cornerRadius = r
+                )
+                val sheenX = fillW * sheenOffset
+                val sheenW = (fillW * 0.32f).coerceAtLeast(18f)
+                clipRect(right = fillW) {
+                    drawRoundRect(
+                        brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.40f), Color.Transparent),
+                            startX = sheenX - sheenW / 2f,
+                            endX = sheenX + sheenW / 2f
+                        ),
+                        size = Size(fillW, size.height),
+                        cornerRadius = r
+                    )
+                }
+            }
+        }
+    }
 }

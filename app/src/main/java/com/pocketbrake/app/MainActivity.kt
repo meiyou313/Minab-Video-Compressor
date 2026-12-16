@@ -411,10 +411,10 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = route != AppRoute.HOME && route != AppRoute.PROCESSING) {
                 when (route) {
                     AppRoute.STUDIO -> relaunchLastPickerOrGoHome()
+                    AppRoute.MEDIA_INFO -> viewModel.closeMediaInfo()
                     AppRoute.SETTINGS,
                     AppRoute.AUDIO_STUDIO,
-                    AppRoute.IMAGE_STUDIO,
-                    AppRoute.MEDIA_INFO -> viewModel.navigateTo(AppRoute.HOME)
+                    AppRoute.IMAGE_STUDIO -> viewModel.navigateTo(AppRoute.HOME)
                     AppRoute.SETTINGS_APPEARANCE,
                     AppRoute.SETTINGS_LANGUAGE,
                     AppRoute.SETTINGS_DEFAULT_QUALITY,
@@ -594,6 +594,9 @@ class MainActivity : ComponentActivity() {
                                             viewModel.openMediaInfo(uri, "video/*")
                                         },
                                         focusedToolMode = isFocusedToolMode,
+                                        nextVideoSeq = prefs.nextVideoSeq,
+                                        nextAudioSeq = prefs.nextAudioSeq,
+                                        nextImageSeq = prefs.nextImageSeq,
                                         onStartCompression = { customName ->
                                             when {
                                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -759,7 +762,7 @@ class MainActivity : ComponentActivity() {
                                     MediaInfoScreen(
                                         initialUri = mediaInfoInitialUri,
                                         mimeFilter = mediaInfoMimeFilter,
-                                        onBack = { viewModel.navigateTo(AppRoute.HOME) }
+                                        onBack = { viewModel.closeMediaInfo() }
                                     )
                                 }
                             }

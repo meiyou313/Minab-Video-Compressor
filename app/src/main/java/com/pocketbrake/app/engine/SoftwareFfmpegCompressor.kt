@@ -384,6 +384,11 @@ class SoftwareFfmpegCompressor(private val context: Context) {
         }
     }
 
+    private fun clipEffectiveVolume(config: CompressionConfig, index: Int): Float {
+        if (index in config.mergeMutedClipIndices) return 0f
+        return (config.mergeClipVolumes[index] ?: 1.0f).coerceIn(0f, 1.5f)
+    }
+
     suspend fun mergeVideos(
         videos: List<VideoInfo>,
         config: CompressionConfig,
@@ -477,7 +482,9 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             val activeAudioIndices = if (!wantAudio) {
                 emptyList()
             } else {
-                (0 until n).filter { it !in config.mergeMutedClipIndices && videos[it].audioTrackCount > 0 }
+                (0 until n).filter { i ->
+                    videos[i].audioTrackCount > 0 && clipEffectiveVolume(config, i) >= 0.02f
+                }
             }
             val hasOutputAudio = wantAudio && (config.mergeLayout == MergeLayout.SEQUENTIAL || activeAudioIndices.isNotEmpty())
             val xfadeD = config.mergeCrossfadeSec.coerceIn(0f, 1.5f)
@@ -497,12 +504,16 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                         when {
                             activeAudioIndices.size == 1 -> {
                                 val ai = activeAudioIndices.first()
-                                append(";[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo[aout]")
+                                val vol = clipEffectiveVolume(config, ai)
+                                val volFilter = if (kotlin.math.abs(vol - 1f) > 0.03f) String.format(Locale.US, ",volume=%.2f", vol) else ""
+                                append(";[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo$volFilter[aout]")
                             }
                             activeAudioIndices.size >= 2 -> {
                                 append(";")
                                 activeAudioIndices.forEach { ai ->
-                                    append("[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$ai];")
+                                    val vol = clipEffectiveVolume(config, ai)
+                                    val volFilter = if (kotlin.math.abs(vol - 1f) > 0.03f) String.format(Locale.US, ",volume=%.2f", vol) else ""
+                                    append("[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo$volFilter[a$ai];")
                                 }
                                 activeAudioIndices.forEach { ai -> append("[a$ai]") }
                                 append("amix=inputs=${activeAudioIndices.size}:duration=longest:dropout_transition=2[aout]")
@@ -519,12 +530,16 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                         when {
                             activeAudioIndices.size == 1 -> {
                                 val ai = activeAudioIndices.first()
-                                append(";[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo[aout]")
+                                val vol = clipEffectiveVolume(config, ai)
+                                val volFilter = if (kotlin.math.abs(vol - 1f) > 0.03f) String.format(Locale.US, ",volume=%.2f", vol) else ""
+                                append(";[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo$volFilter[aout]")
                             }
                             activeAudioIndices.size >= 2 -> {
                                 append(";")
                                 activeAudioIndices.forEach { ai ->
-                                    append("[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$ai];")
+                                    val vol = clipEffectiveVolume(config, ai)
+                                    val volFilter = if (kotlin.math.abs(vol - 1f) > 0.03f) String.format(Locale.US, ",volume=%.2f", vol) else ""
+                                    append("[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo$volFilter[a$ai];")
                                 }
                                 activeAudioIndices.forEach { ai -> append("[a$ai]") }
                                 append("amix=inputs=${activeAudioIndices.size}:duration=longest:dropout_transition=2[aout]")
@@ -535,8 +550,10 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                         for (i in 0 until n) {
                             append("[$i:v:0]scale=$outW:$outH:force_original_aspect_ratio=decrease,pad=$outW:$outH:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v$i];")
                             if (wantAudio) {
-                                if (i !in config.mergeMutedClipIndices && videos[i].audioTrackCount > 0) {
-                                    append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
+                                val vol = clipEffectiveVolume(config, i)
+                                if (videos[i].audioTrackCount > 0 && vol >= 0.02f) {
+                                    val volFilter = if (kotlin.math.abs(vol - 1f) > 0.03f) String.format(Locale.US, ",volume=%.2f", vol) else ""
+                                    append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo$volFilter[a$i];")
                                 } else {
                                     val durF = (videos[i].durationMs.coerceAtLeast(1000L) / 1000f)
                                     append("anullsrc=r=48000:cl=stereo:d=${String.format(Locale.US, "%.2f", durF)}[a$i];")
@@ -589,12 +606,20 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             }
 
             val mergeCodec = if (config.mergeForceReencode && config.codec == VideoCodec.H265) "libx265" else "libx264"
-            val mergeRf = if (config.mergeForceReencode) config.rf else 18
+            val mergeRf = if (config.mergeForceReencode) config.rf else 23
             val mergePreset = if (config.mergeForceReencode) config.speed.ffmpegPreset else "veryfast"
             args.add("-c:v")
             args.add(mergeCodec)
             args.add("-crf")
             args.add(mergeRf.toString())
+            if (!config.mergeForceReencode) {
+                val avgBps = (videos.sumOf { it.sizeBytes } * 8f / (totalDurMs / 1000f).coerceAtLeast(1f)).toLong()
+                val maxMergeKbps = ((avgBps / 1000L) * 0.95f).toInt().coerceIn(500, 14_000)
+                args.add("-maxrate")
+                args.add("${maxMergeKbps}k")
+                args.add("-bufsize")
+                args.add("${maxMergeKbps * 2}k")
+            }
             args.add("-preset")
             args.add(mergePreset)
             args.add("-pix_fmt")

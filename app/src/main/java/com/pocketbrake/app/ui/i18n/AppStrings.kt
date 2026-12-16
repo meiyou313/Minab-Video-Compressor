@@ -199,7 +199,22 @@ data class AppV3Extras(
     val livePreviewFxHint: String = "Live audio effects active",
     val openUrlBtn: String = "Open link",
     val deleteOutputConfirmBtn: String = "Delete Output",
-    val deleteOutputCancelBtn: String = "Keep"
+    val deleteOutputCancelBtn: String = "Keep",
+    // v0.3.4
+    val resetSectionTitle: String = "Reset Settings?",
+    val resetSectionBody: String = "Restore default values for this tool?",
+    val resetConfirmBtn: String = "Reset",
+    val changelogBtn: String = "Changelog",
+    val resumeDownloadBtn: String = "Resume",
+    val outputFilterAll: String = "All",
+    val outputFilterCompress: String = "Compress",
+    val outputFilterTrim: String = "Trim",
+    val outputFilterCrop: String = "Crop",
+    val outputFilterMerge: String = "Merge",
+    val outputFilterAudio: String = "Audio",
+    val outputFilterGif: String = "GIF/WebP",
+    val outputFilterOther: String = "Other",
+    val mergeVolumeLabel: String = "Clip Volume"
 )
 
 @Immutable
@@ -861,7 +876,7 @@ val PersianStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "فشرده‌ساز آفلاین ویدیو",
-    versionBadge = "v0.3.3",
+    versionBadge = "v0.3.4",
     gplBadge = "GPLv3",
     dropZoneTitle = "ویدیو را انتخاب کنید",
     dropZoneSub = "MP4 · MOV · MKV · WebM — پردازش کاملاً آفلاین",
@@ -1402,7 +1417,22 @@ val PersianStrings = AppStrings(
             livePreviewFxHint = "پیشنمایش زنده افکت‌های صدا فعال است",
             openUrlBtn = "باز کردن لینک",
             deleteOutputConfirmBtn = "حذف خروجی",
-            deleteOutputCancelBtn = "نگهداری"
+            deleteOutputCancelBtn = "نگهداری",
+            // v0.3.4
+            resetSectionTitle = "بازنشانی تنظیمات؟",
+            resetSectionBody = "تنظیمات این بخش به حالت پیش‌فرض برگردد؟",
+            resetConfirmBtn = "بازنشانی",
+            changelogBtn = "تغییرات نسخه",
+            resumeDownloadBtn = "ادامه دانلود",
+            outputFilterAll = "همه",
+            outputFilterCompress = "فشرده",
+            outputFilterTrim = "برش",
+            outputFilterCrop = "کراپ",
+            outputFilterMerge = "ادغام",
+            outputFilterAudio = "صدا",
+            outputFilterGif = "گیف",
+            outputFilterOther = "سایر",
+            mergeVolumeLabel = "صدای کلیپ"
         )
     )
 )
@@ -1411,7 +1441,7 @@ val EnglishStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "Offline Video & HandBrake Studio",
-    versionBadge = "v0.3.3",
+    versionBadge = "v0.3.4",
     gplBadge = "GPLv3",
     dropZoneTitle = "Select a video to compress",
     dropZoneSub = "MP4 · MOV · MKV · WebM — 100% offline",

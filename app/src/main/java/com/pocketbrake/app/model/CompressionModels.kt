@@ -34,6 +34,12 @@ enum class OutputMode {
     FREEFORM_CROP
 }
 
+enum class OutputMediaKind {
+    VIDEO,
+    AUDIO,
+    IMAGE
+}
+
 enum class CompressionPreset {
     BALANCED,    // Default: Fast 1080p HandBrake style (H.264, RF 23)
     SOCIAL,      // Small / Lightweight (H.264, 720p, RF 26)
@@ -332,6 +338,7 @@ data class CompressionConfig(
     val trimForceReencode: Boolean = false,
     val cropForceReencode: Boolean = false,
     val mergeMutedClipIndices: Set<Int> = emptySet(),
+    val mergeClipVolumes: Map<Int, Float> = emptyMap(),
     val extractAudioFormat: AudioOutputFormat = AudioOutputFormat.MP3,
     val extractAudioBitrateKbps: Int = 128,
     val extractAudioBoostDb: Float = 0f,

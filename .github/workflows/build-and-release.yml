@@ -111,7 +111,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.3.3"
+            VERSION_TAG="v0.3.4"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -138,9 +138,9 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Renamed trim mode to Trim & Cut and Cut Middle to Delete Middle with instant lossless cuts and synced frame scrubbing
-            - Fixed back navigation to return to the picker and preserved the active Home/Tools tab
-            - Added pinned collapsing live previews across Video, Crop, Merge, Extract Audio, Audio Studio, and Image Studio
-            - Fixed Freeform Crop bitrate bloat, added compact edge sliders, side-by-side before/after compare, and per-clip Merge mute toggles
-            - Added real-time audio FX previews (speed, boost, normalize, denoise) and a custom output filename prompt before processing
-            - Changed Result delete button to remove the created output file safely and made MediaInfo URLs clickable and copyable
+            - Kept original resolution by default with smart RF 28–29 compression and fixed resolution changing on bitrate/target-size edits
+            - Matched Original and native resolution pipelines/estimates identically and upgraded output size estimation to a bitrate-per-pixel model
+            - Fixed Freeform Crop size bloat on compressed/HEVC videos with codec matching and hardware bitrate compensation
+            - Added per-clip Merge volume sliders, Minab brand logo inside the progress ring, and independent sequential naming (minab 001+)
+            - Fixed MediaInfo back navigation, bottom-sheet scroll jitter, and added Reset confirmations and clearer card spacing
+            - Added Output Files category island tabs, rounded update card with inline Changelog, sleek progress bar, and HTTP resume downloads

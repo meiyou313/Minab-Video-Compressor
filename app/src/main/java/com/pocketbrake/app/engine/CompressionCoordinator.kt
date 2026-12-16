@@ -159,21 +159,19 @@ object CompressionCoordinator {
 
                     val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1000L)
                     val compressedBytes = encodedFile.length()
-                    val customBase = customOutputName?.trim()?.takeIf { it.isNotBlank() }
+                    val seq = prefsRepo.consumeNextOutputSeq(MediaStoreOutputManager.mediaKindFor(OutputMode.MERGE_VIDEOS))
+                    val resolvedBase = customOutputName?.trim()?.takeIf { it.isNotBlank() }
+                        ?: MediaStoreOutputManager.formatSequentialName(primary.displayName, seq)
                     val galleryUri = outputManager.saveOutputFile(
                         tempFile = encodedFile,
                         originalDisplayName = activeVideoName,
                         ext = ext,
                         mimeType = mime,
                         outputMode = OutputMode.MERGE_VIDEOS,
-                        customFileName = customBase
+                        customFileName = resolvedBase
                     )
                     encodedFile.delete()
-                    val finalRecordName = if (customBase != null) {
-                        "${MediaStoreOutputManager.sanitizeOutputBaseName(customBase, ext)}.$ext"
-                    } else {
-                        activeVideoName
-                    }
+                    val finalRecordName = "${MediaStoreOutputManager.sanitizeOutputBaseName(resolvedBase, ext)}.$ext"
 
                     val record = CompressionRecord(
                         id = UUID.randomUUID().toString(),
@@ -271,23 +269,20 @@ object CompressionCoordinator {
 
                         val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1000L)
                         val compressedBytes = encodedFile.length()
-                        val customBase = customOutputName?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
-                            if (videos.size > 1) "${raw}_${index + 1}" else raw
-                        }
+                        val seq = prefsRepo.consumeNextOutputSeq(MediaStoreOutputManager.mediaKindFor(effectiveConfig.outputMode))
+                        val resolvedBase = customOutputName?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+                            if (videos.size > 1) "$raw ${String.format(java.util.Locale.US, "%03d", index + 1)}" else raw
+                        } ?: MediaStoreOutputManager.formatSequentialName(video.displayName, seq)
                         val galleryUri = outputManager.saveOutputFile(
                             tempFile = encodedFile,
                             originalDisplayName = video.displayName,
                             ext = ext,
                             mimeType = mime,
                             outputMode = effectiveConfig.outputMode,
-                            customFileName = customBase
+                            customFileName = resolvedBase
                         )
                         encodedFile.delete()
-                        val finalRecordName = if (customBase != null) {
-                            "${MediaStoreOutputManager.sanitizeOutputBaseName(customBase, ext)}.$ext"
-                        } else {
-                            video.displayName
-                        }
+                        val finalRecordName = "${MediaStoreOutputManager.sanitizeOutputBaseName(resolvedBase, ext)}.$ext"
 
                         val record = CompressionRecord(
                             id = UUID.randomUUID().toString(),

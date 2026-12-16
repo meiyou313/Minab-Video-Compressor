@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -97,6 +98,7 @@ import com.pocketbrake.app.model.ImageResizePreset
 import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.PickedImageInfo
 import com.pocketbrake.app.model.WatermarkFont
+import com.pocketbrake.app.ui.components.ConfirmResetDialog
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.TactileChip
@@ -175,6 +177,7 @@ fun ImageStudioScreen(
     var batchResult by remember { mutableStateOf<ImageBatchResult?>(null) }
     var slideshowUri by remember { mutableStateOf<Uri?>(null) }
     var showDeleteOutputDialog by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
 
     val multiPhotoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 30)
@@ -231,8 +234,14 @@ fun ImageStudioScreen(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = colors.ink,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            if (images.isNotEmpty()) {
+                IconButton(onClick = { showResetDialog = true }) {
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = strings.resetDefaultsBtn, tint = colors.danger, modifier = Modifier.size(20.dp))
+                }
+            }
         }
         HorizontalDivider(color = colors.border)
 
@@ -815,6 +824,40 @@ fun ImageStudioScreen(
                 androidx.compose.material3.TextButton(onClick = { showDeleteOutputDialog = false }) {
                     Text(strings.v3.deleteOutputCancelBtn, color = colors.ink)
                 }
+            }
+        )
+    }
+
+    if (showResetDialog) {
+        ConfirmResetDialog(
+            title = strings.v3.resetSectionTitle,
+            body = strings.v3.resetSectionBody,
+            confirmLabel = strings.v3.resetConfirmBtn,
+            cancelLabel = strings.cancelBtn,
+            onDismiss = { showResetDialog = false },
+            onConfirm = {
+                showResetDialog = false
+                outFormat = ImageOutputFormat.JPG
+                quality = 80
+                targetKbEnabled = false
+                targetKbText = "200"
+                stripExif = true
+                resizePreset = ImageResizePreset.ORIGINAL
+                customWText = "1280"
+                customHText = ""
+                aspectCrop = AspectCropPreset.NONE
+                freeformCrop = FreeformCropRect()
+                useFreeform = false
+                wmText = ""
+                wmFont = WatermarkFont.MODERN
+                wmLogoUri = null
+                wmX = 0.85f
+                wmY = 0.88f
+                wmOpacity = 0.75f
+                secPerPhoto = 2.5f
+                slideAspect = AspectCropPreset.R16_9
+                slideCrossfade = true
+                slideMusicUri = null
             }
         )
     }

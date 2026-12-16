@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -26,9 +27,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -49,6 +53,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -89,12 +95,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketbrake.app.data.UpdateCheckResult
 import com.pocketbrake.app.data.UpdateDownloadState
+import com.pocketbrake.app.data.UpdateDownloader
 import com.pocketbrake.app.model.AudioStudioTab
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
@@ -103,6 +111,7 @@ import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.ui.components.MinabBrandMark
 import com.pocketbrake.app.ui.components.SectionOverline
+import com.pocketbrake.app.ui.components.SleekUpdateProgressBar
 import com.pocketbrake.app.ui.components.formatBytesReadable
 import com.pocketbrake.app.ui.components.formatPercentDelta
 import com.pocketbrake.app.ui.components.formatSizeArrow
@@ -156,6 +165,8 @@ fun HomeScreen(
     val strings = LocalAppStrings.current
     val reducedMotion = rememberReducedMotion()
     var toolsFilterIndex by rememberSaveable { mutableIntStateOf(0) }
+    var outputFilterIndex by rememberSaveable { mutableIntStateOf(0) }
+    var changelogExpanded by remember { mutableStateOf(false) }
     var pendingSourceSheet by remember { mutableStateOf<SourceSheetRequest?>(null) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
 
@@ -210,27 +221,42 @@ fun HomeScreen(
             }
         }
 
-        // Green Auto-Update Banner with non-truncated version badge + live in-app download progress
+        // Floating Rounded Green Auto-Update Card with modern progress bar + inline expandable Changelog
         AnimatedVisibility(
             visible = availableUpdate != null,
             enter = fadeIn() + slideInVertically(),
             exit = androidx.compose.animation.fadeOut()
         ) {
             availableUpdate?.let { upd ->
+                val context = LocalContext.current
                 val greenDark = Color(0xFF15803D)
                 val greenFill = Color(0xFF16A34A)
                 val bannerFg = if (colors.isDark) Color(0xFF86EFAC) else Color(0xFF14532D)
                 val dl = updateDownloadState
+                val partialBytes = remember(upd.latestVersion, dl) {
+                    if (dl is UpdateDownloadState.Idle || dl is UpdateDownloadState.Error) {
+                        UpdateDownloader.partialDownloadBytes(context, upd.latestVersion)
+                    } else 0L
+                }
+                val cleanChangelogLines = remember(upd.changelog) {
+                    upd.changelog.lines()
+                        .map { it.trim().removePrefix("- ").removePrefix("* ").removePrefix("• ").trim() }
+                        .filter { it.isNotBlank() && !it.startsWith("#") }
+                }
+
                 Surface(
-                    color = greenDark.copy(alpha = if (colors.isDark) 0.24f else 0.12f),
-                    border = BorderStroke(1.dp, greenFill.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(16.dp),
+                    color = greenDark.copy(alpha = if (colors.isDark) 0.22f else 0.10f),
+                    border = BorderStroke(1.dp, greenFill.copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = MinabSpace.Lg, vertical = 4.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -255,8 +281,8 @@ fun HomeScreen(
                             )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = greenFill.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, greenFill.copy(alpha = 0.45f))
+                                color = greenFill.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, greenFill.copy(alpha = 0.40f))
                             ) {
                                 Text(
                                     text = ltrIsolate("v${upd.latestVersion}"),
@@ -279,7 +305,7 @@ fun HomeScreen(
                                     )
                                     Surface(
                                         shape = CircleShape,
-                                        color = colors.danger.copy(alpha = 0.16f),
+                                        color = colors.danger.copy(alpha = 0.15f),
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .clickable { onCancelUpdateDownload() }
@@ -319,7 +345,11 @@ fun HomeScreen(
                                             .clickable { onDownloadUpdate(upd) }
                                     ) {
                                         Text(
-                                            text = if (dl is UpdateDownloadState.Error) strings.retryBtn else strings.updateDownloadBtn,
+                                            text = when {
+                                                partialBytes > 0L -> strings.v3.resumeDownloadBtn
+                                                dl is UpdateDownloadState.Error -> strings.retryBtn
+                                                else -> strings.updateDownloadBtn
+                                            },
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
                                             color = Color.White,
                                             maxLines = 1,
@@ -347,25 +377,61 @@ fun HomeScreen(
                             val mbDone = String.format(java.util.Locale.US, "%.1f", dl.downloadedBytes / (1024f * 1024f))
                             val mbTotal = if (dl.totalBytes > 0L) String.format(java.util.Locale.US, " / %.1f MB", dl.totalBytes / (1024f * 1024f)) else " MB"
                             val speedStr = if (dl.bytesPerSec > 0L) String.format(java.util.Locale.US, " · %.1f MB/s", dl.bytesPerSec / (1024f * 1024f)) else ""
-                            if (dl.progressFraction >= 0f) {
-                                LinearProgressIndicator(
-                                    progress = { dl.progressFraction },
-                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                                    color = greenFill,
-                                    trackColor = colors.surface.copy(alpha = 0.7f)
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                                    color = greenFill,
-                                    trackColor = colors.surface.copy(alpha = 0.7f)
-                                )
-                            }
+                            SleekUpdateProgressBar(fraction = dl.progressFraction)
                             Text(
                                 text = ltrIsolate("$mbDone$mbTotal$speedStr"),
                                 style = MinabMono.bodySmall.copy(fontSize = 10.sp),
                                 color = bannerFg
                             )
+                        }
+
+                        if (cleanChangelogLines.isNotEmpty()) {
+                            AnimatedVisibility(visible = changelogExpanded) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = colors.surface.copy(alpha = if (colors.isDark) 0.55f else 0.72f),
+                                    border = BorderStroke(1.dp, greenFill.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 104.dp)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        cleanChangelogLines.forEach { line ->
+                                            Text(
+                                                text = "• $line",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 14.sp),
+                                                color = colors.ink
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { changelogExpanded = !changelogExpanded }
+                                    .padding(vertical = 1.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = strings.v3.changelogBtn,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                    color = bannerFg
+                                )
+                                Icon(
+                                    imageVector = if (changelogExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = bannerFg,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -840,8 +906,31 @@ fun HomeScreen(
                     }
                 }
 
-                // TAB 2: OUTPUT FILES
+                // TAB 2: OUTPUT FILES (with compact island category filter pills)
                 else -> {
+                    val outputFilterTabs = listOf(
+                        0 to strings.v3.outputFilterAll,
+                        1 to strings.v3.outputFilterCompress,
+                        2 to strings.v3.outputFilterTrim,
+                        3 to strings.v3.outputFilterCrop,
+                        4 to strings.v3.outputFilterMerge,
+                        5 to strings.v3.outputFilterAudio,
+                        6 to strings.v3.outputFilterGif,
+                        7 to strings.v3.outputFilterOther
+                    )
+                    val filteredRecords = remember(recentRecords, outputFilterIndex) {
+                        when (outputFilterIndex) {
+                            1 -> recentRecords.filter { it.outputMode == OutputMode.COMPRESS_VIDEO }
+                            2 -> recentRecords.filter { it.outputMode == OutputMode.LOSSLESS_TRIM }
+                            3 -> recentRecords.filter { it.outputMode == OutputMode.FREEFORM_CROP }
+                            4 -> recentRecords.filter { it.outputMode == OutputMode.MERGE_VIDEOS }
+                            5 -> recentRecords.filter { it.outputMode == OutputMode.EXTRACT_AUDIO_MP3 || it.outputMode == OutputMode.EXTRACT_AUDIO_M4A }
+                            6 -> recentRecords.filter { it.outputMode == OutputMode.EXPORT_GIF || it.outputMode == OutputMode.EXPORT_WEBP }
+                            7 -> recentRecords.filter { it.outputMode == OutputMode.LOSSLESS_REMUX || it.outputMode == OutputMode.EXTRACT_SUBTITLES }
+                            else -> recentRecords
+                        }
+                    }
+
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = MinabSpace.Sm, bottom = MinabSpace.Lg)
@@ -898,17 +987,56 @@ fun HomeScreen(
                         }
 
                         item {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp, bottom = 6.dp),
+                                contentPadding = PaddingValues(horizontal = MinabSpace.Lg),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                itemsIndexed(outputFilterTabs) { _, (tabIdx, label) ->
+                                    val selected = outputFilterIndex == tabIdx
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (selected) colors.accent else colors.surface,
+                                        border = BorderStroke(1.dp, if (selected) colors.accent else colors.border),
+                                        modifier = Modifier
+                                            .height(27.dp)
+                                            .clip(CircleShape)
+                                            .clickable { outputFilterIndex = tabIdx }
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (selected) Color.White else colors.inkSecondary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = MinabSpace.Lg)
-                                    .padding(top = MinabSpace.Sm, bottom = MinabSpace.Sm),
+                                    .padding(top = 2.dp, bottom = MinabSpace.Sm),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 SectionOverline(
                                     text = strings.navOutputFiles,
-                                    trailing = if (recentRecords.isNotEmpty()) ltrIsolate("${recentRecords.size}") else null,
+                                    trailing = if (filteredRecords.isNotEmpty()) ltrIsolate("${filteredRecords.size}") else null,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (totalBytesSaved <= 0L && totalCompressedCount <= 0 && recentRecords.isNotEmpty()) {
@@ -931,7 +1059,7 @@ fun HomeScreen(
                             )
                         }
 
-                        if (recentRecords.isEmpty()) {
+                        if (filteredRecords.isEmpty()) {
                             item {
                                 Text(
                                     text = strings.emptyRecentNote,
@@ -941,12 +1069,12 @@ fun HomeScreen(
                                 )
                             }
                         } else {
-                            itemsIndexed(recentRecords, key = { _, rec -> rec.id }) { index, rec ->
+                            itemsIndexed(filteredRecords, key = { _, rec -> rec.id }) { index, rec ->
                                 RecentCompressionRow(
                                     record = rec,
                                     onClick = { onOpenRecord(rec) }
                                 )
-                                if (index < recentRecords.lastIndex) {
+                                if (index < filteredRecords.lastIndex) {
                                     HorizontalDivider(
                                         color = colors.border,
                                         modifier = Modifier.padding(start = 80.dp, end = MinabSpace.Lg)

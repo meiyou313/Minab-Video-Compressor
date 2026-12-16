@@ -103,13 +103,7 @@ object HandBrakeCommandBuilder {
             TargetResolution.P2160
         )
 
-        val optimalSet: Set<TargetResolution> = when {
-            src >= 1440 -> setOf(TargetResolution.P1080)
-            src >= 1000 -> setOf(TargetResolution.P720)
-            src >= 680 -> setOf(TargetResolution.P480)
-            src >= 440 -> setOf(TargetResolution.P480)
-            else -> setOf(TargetResolution.ORIGINAL)
-        }
+        val optimalSet: Set<TargetResolution> = setOf(TargetResolution.ORIGINAL)
 
         val belowOrEqual = orderedTiers.filter { (it.shortSidePx ?: 0) <= src + 20 }
         val oneAbove = orderedTiers.firstOrNull { (it.shortSidePx ?: 0) > src + 20 }
@@ -144,30 +138,19 @@ object HandBrakeCommandBuilder {
     }
 
     /**
-     * Item #8: Recommends one resolution step down for 1080p (→ 720p) and 720p (→ 480p),
-     * and never upscales smaller clips.
+     * v0.3.4: Keeps source resolution by default (720p, 1080p, 4K+ stay original)
+     * and applies smart RF 28..29 compression instead of shrinking dimensions.
      */
-    fun recommendedResolution(video: VideoInfo): TargetResolution {
-        val src = video.shortSide
-        return when {
-            src >= 1440 -> TargetResolution.P1080
-            src >= 1000 -> TargetResolution.P720
-            src >= 680 -> TargetResolution.P480
-            src >= 440 -> TargetResolution.P480
-            else -> TargetResolution.ORIGINAL
-        }
-    }
+    fun recommendedResolution(video: VideoInfo): TargetResolution = TargetResolution.ORIGINAL
 
     /**
-     * Item #9: Smart RF default in 25..28 tuned to source bitrate and size.
+     * v0.3.4: Smart RF default in 28..29 tuned to source bitrate, size and resolution.
      */
     fun recommendedRf(video: VideoInfo): Int {
         val mbps = video.bitrateBps / 1_000_000f
         return when {
-            mbps >= 18f || video.sizeMb >= 250f -> 28
-            mbps >= 10f || video.sizeMb >= 100f -> 27
-            video.bitrateBps > 0L && mbps < 2f -> 25
-            else -> 26
+            mbps >= 8f || video.sizeMb >= 80f || (video.shortSide >= 1080 && mbps >= 5f) -> 29
+            else -> 28
         }
     }
 
@@ -412,6 +395,7 @@ object HandBrakeCommandBuilder {
         if (config.mergeCrossfadeSec > 0.05f) return false
         if (config.mergeForceReencode) return false
         if (config.mergeMutedClipIndices.isNotEmpty()) return false
+        if (config.mergeClipVolumes.values.any { abs(it - 1f) > 0.03f }) return false
         val first = videos.first()
         val baseCodec = normalizeCodecFamily(first.videoCodec)
         val baseHasAudio = first.audioTrackCount > 0
@@ -434,7 +418,11 @@ object HandBrakeCommandBuilder {
         }
     }
 
-    fun computeProportionalCropVideoKbps(video: VideoInfo, config: CompressionConfig): Int {
+    fun computeProportionalCropVideoKbps(
+        video: VideoInfo,
+        config: CompressionConfig,
+        forHardwareMediaCodec: Boolean = false
+    ): Int {
         val rawTotalBps = if (video.bitrateBps > 0L) {
             video.bitrateBps
         } else {
@@ -449,9 +437,12 @@ object HandBrakeCommandBuilder {
         } else {
             1f
         }
-        val scaledBps = (srcVideoBps * area.toDouble().pow(0.85)).toLong()
-            .coerceAtMost((srcVideoBps * 0.98).toLong())
-            .coerceIn(250_000L, 18_000_000L)
+        val areaFactor = area.toDouble().pow(0.95)
+        val hwComp = if (forHardwareMediaCodec) 0.76 else 1.0
+        val hardCap = (srcVideoBps * area.toDouble().coerceAtMost(0.98)).toLong()
+        val scaledBps = (srcVideoBps * areaFactor * hwComp).toLong()
+            .coerceAtMost(hardCap)
+            .coerceIn(220_000L, 18_000_000L)
         return (scaledBps / 1000L).toInt()
     }
 
@@ -632,10 +623,10 @@ object HandBrakeCommandBuilder {
             }
             OutputMode.FREEFORM_CROP -> {
                 if (!config.cropForceReencode) {
+                    val fc = config.freeformCrop
+                    val area = if (fc.isActive) (fc.widthFraction * fc.heightFraction).coerceIn(0.15f, 1f) else 1f
                     val targetVideoKbps = computeProportionalCropVideoKbps(video, config)
-                    val audioKbps = if (config.audioMode == AudioMode.MUTE) 0 else video.audioBitrateKbps.coerceIn(64, 256)
-                    val outMb = (((targetVideoKbps + audioKbps) * effSec) / 8192f)
-                        .coerceIn(0.15f, (effOrigMb * 0.98f).coerceAtLeast(0.15f))
+                    val outMb = (effOrigMb * area * 0.96f).coerceIn(0.15f, (effOrigMb * 0.98f).coerceAtLeast(0.15f))
                     val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(0, 95)
                     return CompressionEstimate(
                         effectiveSourceMb = effOrigMb,
@@ -653,49 +644,66 @@ object HandBrakeCommandBuilder {
         }
 
         val targetShort = config.resolution.shortSidePx
-        val resFactor = when {
-            targetShort == null -> 1.0f
-            video.shortSide < targetShort && config.allowUpscale ->
-                ((targetShort.toFloat() / video.shortSide.toFloat()).pow(1.65f)).coerceIn(1.1f, 3.8f)
-            video.shortSide <= targetShort -> 0.96f
-            else -> ((targetShort.toFloat() / video.shortSide.toFloat()).pow(1.45f)).coerceIn(0.16f, 0.96f)
+        val effectiveTargetFps = config.framerate.fps?.toFloat()?.coerceAtMost(video.fps.coerceAtLeast(1f))
+            ?: video.fps.coerceIn(15f, 60f)
+
+        val srcW = video.width.coerceAtLeast(16).toFloat()
+        val srcH = video.height.coerceAtLeast(16).toFloat()
+        val srcFps = video.fps.coerceIn(15f, 120f)
+
+        // Include exact freeform or aspect crop area so cropped estimates reflect remaining pixels.
+        val cropArea = if (config.freeformCrop.isActive) {
+            (config.freeformCrop.widthFraction * config.freeformCrop.heightFraction).coerceIn(0.15f, 1f)
+        } else if (config.aspectCrop != AspectCropPreset.NONE && config.aspectCrop.ratio != null && !config.blurBackgroundFit) {
+            val srcRatio = srcW / srcH
+            val tgtRatio = config.aspectCrop.ratio
+            if (srcRatio > tgtRatio) (tgtRatio / srcRatio).coerceIn(0.25f, 1f)
+            else (srcRatio / tgtRatio).coerceIn(0.25f, 1f)
+        } else {
+            1f
         }
 
-        val fpsFactor = when (config.framerate) {
-            TargetFramerate.VFR_ORIGINAL -> 1.0f
-            TargetFramerate.FPS_60 -> if (video.fps > 64f) (60f / video.fps).coerceIn(0.65f, 1f) else 1.0f
-            TargetFramerate.FPS_30 -> if (video.fps > 32f) (30f / video.fps).coerceIn(0.55f, 1f) else 1.0f
-            TargetFramerate.FPS_24 -> if (video.fps > 26f) (24f / video.fps).coerceIn(0.45f, 1f) else 1.0f
+        // Original and selecting the source's own native resolution tier (within 16px) produce identical scale = 1.0f.
+        val scaleLin = when {
+            targetShort == null -> 1.0f
+            !config.allowUpscale && video.shortSide <= targetShort + 16 -> 1.0f
+            video.shortSide < targetShort && config.allowUpscale -> (targetShort.toFloat() / video.shortSide.toFloat()).coerceIn(1f, 2.5f)
+            else -> (targetShort.toFloat() / video.shortSide.toFloat()).coerceIn(0.2f, 1f)
         }
+        val outW = srcW * scaleLin
+        val outH = srcH * scaleLin
+        val outPixelsPerSec = (outW * outH * cropArea * effectiveTargetFps).coerceAtLeast(100_000f)
+        val srcPixelsPerSec = (srcW * srcH * srcFps).coerceAtLeast(100_000f)
 
         val codecFactor = when (config.codec) {
             VideoCodec.H264 -> 1.0f
-            VideoCodec.H265 -> 0.70f
-            VideoCodec.AV1 -> 0.58f
+            VideoCodec.H265 -> 0.72f
+            VideoCodec.AV1 -> 0.60f
         }
 
         val denoiseFactor = when (config.denoise.filterArgs) {
             null -> 1.0f
-            else -> 0.88f
+            else -> 0.90f
         }
 
         val efficiencyFactor = if (config.engine == CompressionEngine.HARDWARE_MEDIACODEC && !config.allowUpscale) {
-            1.22f
+            1.12f
         } else {
             when (config.speed) {
-                EncoderSpeed.VERYFAST -> 1.12f
+                EncoderSpeed.VERYFAST -> 1.08f
                 EncoderSpeed.FAST -> 1.00f
-                EncoderSpeed.MEDIUM -> 0.93f
-                EncoderSpeed.SLOW -> 0.87f
+                EncoderSpeed.MEDIUM -> 0.94f
+                EncoderSpeed.SLOW -> 0.88f
             }
         }
 
-        val rfScale = 0.89f.pow(config.rf - 23)
+        val rfScale = 0.885f.pow(config.rf - 23)
 
         val audioKbps = when {
             config.audioMode == AudioMode.MUTE -> 0
+            config.audioMode == AudioMode.COPY -> video.audioBitrateKbps.coerceIn(48, 320)
             config.audioMono -> ((config.audioMode.bitrateKbps ?: 128) / 2).coerceAtLeast(48)
-            else -> config.audioMode.bitrateKbps ?: 192
+            else -> config.audioMode.bitrateKbps ?: 128
         }
         val audioMb = (audioKbps * effSec) / 8192f
 
@@ -708,28 +716,48 @@ object HandBrakeCommandBuilder {
             val totalKbps = ((clampedTargetMb * 8192f) / effSec).roundToInt()
             targetVideoBitrateKbps = (totalKbps - audioKbps).coerceAtLeast(180)
         } else {
-            val sourceNormalized = if (video.videoCodec.contains("hevc", true) ||
+            val rawTotalBps = if (video.bitrateBps > 0L) {
+                video.bitrateBps.toFloat()
+            } else {
+                ((effOrigMb * 8f * 1024f * 1024f) / effSec.coerceAtLeast(1f))
+            }
+            val srcVideoBps = (rawTotalBps - video.audioBitrateKbps.coerceAtLeast(0) * 1000f)
+                .coerceAtLeast(rawTotalBps * 0.78f)
+                .coerceAtLeast(180_000f)
+            val sourceBpp = (srcVideoBps / srcPixelsPerSec).coerceIn(0.01f, 0.6f)
+            val baseBpp23 = when {
+                sourceBpp >= 0.14f -> 0.095f
+                sourceBpp >= 0.05f -> 0.055f + ((sourceBpp - 0.05f) / 0.09f) * 0.040f
+                else -> (sourceBpp * 0.94f).coerceAtLeast(0.025f)
+            }
+            val sourceCodecMult = if (video.videoCodec.contains("hevc", true) ||
                 video.videoCodec.contains("265", true) ||
                 video.videoCodec.contains("av1", true)
-            ) 0.62f else 0.43f
+            ) 1.18f else 1.0f
 
-            val rawVideoMb = effOrigMb * sourceNormalized * resFactor * fpsFactor *
-                codecFactor * efficiencyFactor * denoiseFactor * rfScale
-            val maxCap = if (config.allowUpscale && (targetShort ?: 0) > video.shortSide) {
+            val estVideoBps = (outPixelsPerSec * baseBpp23 * sourceCodecMult *
+                rfScale * codecFactor * efficiencyFactor * denoiseFactor)
+                .let { raw ->
+                    if (config.allowUpscale && (targetShort ?: 0) > video.shortSide + 16) raw
+                    else raw.coerceAtMost(srcVideoBps * cropArea * 1.05f)
+                }
+                .coerceAtLeast(140_000f)
+
+            val rawVideoMb = (estVideoBps * effSec) / (8f * 1024f * 1024f)
+            val overheadMb = (rawVideoMb + audioMb) * 0.02f
+            val maxCap = if (config.allowUpscale && (targetShort ?: 0) > video.shortSide + 16) {
                 effOrigMb * 2.5f
             } else {
-                max(0.5f, effOrigMb * 0.94f)
+                max(0.4f, effOrigMb * 0.98f)
             }
-            estOutMb = (rawVideoMb + audioMb).coerceIn(0.4f, maxCap)
-            targetVideoBitrateKbps = (((estOutMb - audioMb).coerceAtLeast(0.2f) * 8192f) / effSec)
-                .roundToInt()
-                .coerceAtLeast(350)
+            estOutMb = (rawVideoMb + audioMb + overheadMb).coerceIn(0.25f, maxCap)
+            targetVideoBitrateKbps = (estVideoBps / 1000f).roundToInt().coerceAtLeast(180)
         }
 
         val savingsPct = if (estOutMb >= effOrigMb) {
             0
         } else {
-            ((1f - (estOutMb / effOrigMb)) * 100f).roundToInt().coerceIn(1, 96)
+            ((1f - (estOutMb / effOrigMb)) * 100f).roundToInt().coerceIn(0, 96)
         }
 
         val outShort = when {
@@ -766,8 +794,6 @@ object HandBrakeCommandBuilder {
             (baseSw * resSpeedMult * presetMult).roundToInt().coerceAtLeast(3)
         }
 
-        val effectiveTargetFps = config.framerate.fps?.toFloat()?.coerceAtMost(video.fps.coerceAtLeast(1f))
-            ?: video.fps.coerceIn(24f, 60f)
         val totalFrames = max(30f, effSec * effectiveTargetFps)
         val estTimeSec = (totalFrames / estFpsSpeed.coerceAtLeast(1)).roundToInt().coerceAtLeast(2)
 
@@ -803,7 +829,7 @@ object HandBrakeCommandBuilder {
         allowUpscale: Boolean
     ): String? {
         val targetShort = targetResolution.shortSidePx ?: return null
-        if (!allowUpscale && video.shortSide <= targetShort) return null
+        if (!allowUpscale && video.shortSide <= targetShort + 16) return null
         return if (allowUpscale && video.shortSide < targetShort) {
             if (video.width >= video.height) {
                 "scale=-2:$targetShort:flags=lanczos"
@@ -1443,7 +1469,7 @@ object HandBrakeCommandBuilder {
         val isProportionalCropFallback = config.outputMode == OutputMode.FREEFORM_CROP && !config.cropForceReencode
         val effectiveRf = when {
             isLosslessTrimReencodeFallback -> 18
-            isProportionalCropFallback -> 21
+            isProportionalCropFallback -> 23
             else -> config.rf
         }
         val effectiveSpeed = when {

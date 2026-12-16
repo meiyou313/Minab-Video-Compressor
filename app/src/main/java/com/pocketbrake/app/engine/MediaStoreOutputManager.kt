@@ -12,7 +12,9 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.pocketbrake.app.data.PreferencesAndHistoryRepository
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMediaKind
 import com.pocketbrake.app.model.OutputMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -76,12 +78,10 @@ class MediaStoreOutputManager(private val context: Context) {
             val clean = sanitizeOutputBaseName(customFileName, ext)
             "$clean.$ext"
         } else {
-            val baseName = displayNameBase.substringBeforeLast(".")
-                .replace(Regex("""[^\w\u0600-\u06FF\- ]"""), "_")
-                .take(42)
-                .ifBlank { "minab" }
-            val cleanSuffix = if (suffix.isNotBlank()) "_$suffix" else ""
-            "${baseName}_Minab${cleanSuffix}_${System.currentTimeMillis() % 100000}.$ext"
+            val seq = PreferencesAndHistoryRepository(context).consumeNextOutputSeq(mediaKindFor(targetDir))
+            val seqBase = formatSequentialName(displayNameBase, seq)
+            val finalBase = if (suffix.isNotBlank()) "${seqBase}_$suffix" else seqBase
+            "$finalBase.$ext"
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -267,6 +267,32 @@ class MediaStoreOutputManager(private val context: Context) {
     }
 
     companion object {
+        private val TRAILING_MINAB_SEQ = Regex("""\s+minab\s+\d+$""", RegexOption.IGNORE_CASE)
+
+        fun mediaKindFor(outputMode: OutputMode): OutputMediaKind = when (outputMode) {
+            OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> OutputMediaKind.AUDIO
+            OutputMode.EXPORT_GIF, OutputMode.EXPORT_WEBP -> OutputMediaKind.IMAGE
+            else -> OutputMediaKind.VIDEO
+        }
+
+        fun mediaKindFor(targetDir: MediaTargetDir): OutputMediaKind = when (targetDir) {
+            MediaTargetDir.MUSIC -> OutputMediaKind.AUDIO
+            MediaTargetDir.PICTURES -> OutputMediaKind.IMAGE
+            MediaTargetDir.MOVIES, MediaTargetDir.DOWNLOADS -> OutputMediaKind.VIDEO
+        }
+
+        fun formatSequentialName(sourceDisplayName: String, seq: Int): String {
+            val safeSeq = seq.coerceAtLeast(1)
+            val cleanedBase = sourceDisplayName
+                .substringBeforeLast(".")
+                .replace(Regex("""[/\\:*?"<>|\r\n]"""), "_")
+                .replace(TRAILING_MINAB_SEQ, "")
+                .trim(' ', '.')
+                .take(58)
+                .ifBlank { "media" }
+            return String.format(java.util.Locale.US, "%s minab %03d", cleanedBase, safeSeq)
+        }
+
         fun sanitizeOutputBaseName(raw: String, ext: String): String {
             var clean = raw.trim()
                 .replace(Regex("""[/\\:*?"<>|\r\n]"""), "_")

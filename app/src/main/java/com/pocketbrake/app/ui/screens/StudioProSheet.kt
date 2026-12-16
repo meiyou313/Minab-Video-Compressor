@@ -88,9 +88,13 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
@@ -132,6 +136,7 @@ import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.model.VideoRotation
 import com.pocketbrake.app.model.WatermarkFont
 import com.pocketbrake.app.model.WatermarkPosition
+import com.pocketbrake.app.ui.components.ConfirmResetDialog
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
@@ -179,6 +184,7 @@ fun StudioProSheetContent(
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
     var showEngineCommand by remember { mutableStateOf(false) }
     var previewSpeedPlayer by remember { mutableStateOf(false) }
     var audioSheetWarn by remember(primaryVideo.uri) { mutableStateOf<String?>(null) }
@@ -196,9 +202,24 @@ fun StudioProSheetContent(
         if (hasChanges) showDiscardDialog = true else onApplyAndClose()
     }
 
+    val consumeSheetScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                // Consume remaining vertical delta so hitting top/bottom never shakes or drags the sheet.
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                return Velocity(0f, available.y)
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .fillMaxHeight(0.92f)
+            .nestedScroll(consumeSheetScroll)
             .navigationBarsPadding()
     ) {
         // Req #11: Clean Top Bar with Back / Save / single-line Reset
@@ -232,7 +253,7 @@ fun StudioProSheetContent(
                 IconButton(onClick = { showSavePresetDialog = true }) {
                     Icon(Icons.Rounded.BookmarkAdd, contentDescription = strings.savePresetBtn, tint = colors.accent, modifier = Modifier.size(20.dp))
                 }
-                TextButton(onClick = onReset) {
+                TextButton(onClick = { showResetDialog = true }) {
                     Text(
                         text = strings.resetDefaultsBtn,
                         style = MaterialTheme.typography.labelMedium,
@@ -615,11 +636,11 @@ fun StudioProSheetContent(
 
         Column(
             modifier = Modifier
-                .weight(1f, fill = false)
+                .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             when (activeTab) {
                 0 -> {
@@ -656,8 +677,12 @@ fun StudioProSheetContent(
                             Switch(
                                 checked = isTargetSize,
                                 onCheckedChange = { checked ->
-                                    if (checked) onSelectPreset(CompressionPreset.TARGET_SIZE)
-                                    else onSelectPreset(CompressionPreset.BALANCED)
+                                    // Only toggle preset mode — never overwrite user's resolution/codec/audio!
+                                    onUpdateConfig(
+                                        config.copy(
+                                            preset = if (checked) CompressionPreset.TARGET_SIZE else CompressionPreset.BALANCED
+                                        )
+                                    )
                                 }
                             )
                         }
@@ -1615,6 +1640,20 @@ fun StudioProSheetContent(
             },
             dismissButton = {
                 TextButton(onClick = { showSavePresetDialog = false }) { Text(strings.close, color = colors.ink) }
+            }
+        )
+    }
+
+    if (showResetDialog) {
+        ConfirmResetDialog(
+            title = strings.v3.resetSectionTitle,
+            body = strings.v3.resetSectionBody,
+            confirmLabel = strings.v3.resetConfirmBtn,
+            cancelLabel = strings.cancelBtn,
+            onDismiss = { showResetDialog = false },
+            onConfirm = {
+                showResetDialog = false
+                onReset()
             }
         )
     }

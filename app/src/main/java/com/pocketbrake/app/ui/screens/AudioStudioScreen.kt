@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -94,6 +95,7 @@ import com.pocketbrake.app.model.AudioSplitMode
 import com.pocketbrake.app.model.AudioStudioTab
 import com.pocketbrake.app.model.AudioVisualStyle
 import com.pocketbrake.app.ui.components.AudioSourceChoiceSheet
+import com.pocketbrake.app.ui.components.ConfirmResetDialog
 import com.pocketbrake.app.ui.components.DeviceMusicLibraryDialog
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
@@ -178,6 +180,7 @@ fun AudioStudioScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var jobResult by remember { mutableStateOf<AudioJobResult?>(null) }
     var showDeleteOutputDialog by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
 
     fun loadAudioUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -299,8 +302,14 @@ fun AudioStudioScreen(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = colors.ink,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            if (primaryClip != null) {
+                IconButton(onClick = { showResetDialog = true }) {
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = strings.resetDefaultsBtn, tint = colors.danger, modifier = Modifier.size(20.dp))
+                }
+            }
         }
         HorizontalDivider(color = colors.border)
 
@@ -1062,6 +1071,37 @@ fun AudioStudioScreen(
                 androidx.compose.material3.TextButton(onClick = { showDeleteOutputDialog = false }) {
                     Text(strings.v3.deleteOutputCancelBtn, color = colors.ink)
                 }
+            }
+        )
+    }
+
+    if (showResetDialog) {
+        ConfirmResetDialog(
+            title = strings.v3.resetSectionTitle,
+            body = strings.v3.resetSectionBody,
+            confirmLabel = strings.v3.resetConfirmBtn,
+            cancelLabel = strings.cancelBtn,
+            onDismiss = { showResetDialog = false },
+            onConfirm = {
+                showResetDialog = false
+                outFormat = AudioOutputFormat.MP3
+                bitrateKbps = primaryClip?.let { AudioStudioEngine.smartDefaultAudioBitrateKbps(it.bitrateKbps) } ?: 48
+                mono = false
+                denoise = false
+                sampleRateHz = null
+                trimStartSec = 0f
+                trimEndSec = null
+                speedMult = 1f
+                boostDb = 0f
+                fadeSec = 0f
+                normalize = false
+                splitMode = AudioSplitMode.EQUAL_PARTS
+                partsCount = 3
+                chunkSecText = "60"
+                maxMbText = "5"
+                splitKeepOriginal = true
+                visualStyle = AudioVisualStyle.LIVE_WAVEFORM
+                videoAspect = AspectCropPreset.R16_9
             }
         )
     }

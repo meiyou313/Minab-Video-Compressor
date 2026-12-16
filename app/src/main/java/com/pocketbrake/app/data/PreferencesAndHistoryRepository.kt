@@ -22,6 +22,7 @@ import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMediaKind
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.SavedUserPreset
 import com.pocketbrake.app.model.TargetFramerate
@@ -47,7 +48,10 @@ data class UserPreferencesState(
     val recentRecords: List<CompressionRecord> = emptyList(),
     val keepScreenOn: Boolean = false,
     val defaultConfig: CompressionConfig = CompressionConfig(),
-    val savedPresets: List<SavedUserPreset> = emptyList()
+    val savedPresets: List<SavedUserPreset> = emptyList(),
+    val nextVideoSeq: Int = 1,
+    val nextAudioSeq: Int = 1,
+    val nextImageSeq: Int = 1
 )
 
 class PreferencesAndHistoryRepository(private val context: Context) {
@@ -65,6 +69,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val DEFAULT_CONFIG_JSON = stringPreferencesKey("default_config_json")
         val SAVED_PRESETS_JSON = stringPreferencesKey("saved_presets_json")
+        val NEXT_VIDEO_SEQ = intPreferencesKey("next_video_output_seq")
+        val NEXT_AUDIO_SEQ = intPreferencesKey("next_audio_output_seq")
+        val NEXT_IMAGE_SEQ = intPreferencesKey("next_image_output_seq")
     }
 
     val stateFlow: Flow<UserPreferencesState> = context.pocketBrakeDataStore.data.map { prefs ->
@@ -84,6 +91,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
         val defaultConfig = decodeConfig(prefs[Keys.DEFAULT_CONFIG_JSON])
         val savedPresets = decodePresets(prefs[Keys.SAVED_PRESETS_JSON])
+        val nextVideoSeq = (prefs[Keys.NEXT_VIDEO_SEQ] ?: 1).coerceAtLeast(1)
+        val nextAudioSeq = (prefs[Keys.NEXT_AUDIO_SEQ] ?: 1).coerceAtLeast(1)
+        val nextImageSeq = (prefs[Keys.NEXT_IMAGE_SEQ] ?: 1).coerceAtLeast(1)
 
         UserPreferencesState(
             palette = palette,
@@ -97,7 +107,10 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             recentRecords = records,
             keepScreenOn = keepScreenOn,
             defaultConfig = defaultConfig,
-            savedPresets = savedPresets
+            savedPresets = savedPresets,
+            nextVideoSeq = nextVideoSeq,
+            nextAudioSeq = nextAudioSeq,
+            nextImageSeq = nextImageSeq
         )
     }
 
@@ -158,6 +171,20 @@ class PreferencesAndHistoryRepository(private val context: Context) {
 
     suspend fun setTextScale(scale: Float) {
         context.pocketBrakeDataStore.edit { it[Keys.TEXT_SCALE] = scale.coerceIn(0.85f, 1.20f) }
+    }
+
+    suspend fun consumeNextOutputSeq(kind: OutputMediaKind): Int {
+        var allocated = 1
+        val key = when (kind) {
+            OutputMediaKind.VIDEO -> Keys.NEXT_VIDEO_SEQ
+            OutputMediaKind.AUDIO -> Keys.NEXT_AUDIO_SEQ
+            OutputMediaKind.IMAGE -> Keys.NEXT_IMAGE_SEQ
+        }
+        context.pocketBrakeDataStore.edit { prefs ->
+            allocated = (prefs[key] ?: 1).coerceAtLeast(1)
+            prefs[key] = allocated + 1
+        }
+        return allocated
     }
 
     suspend fun setDefaultConfig(config: CompressionConfig) {

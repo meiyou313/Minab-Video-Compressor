@@ -41,6 +41,15 @@ object UpdateDownloader {
     private const val UPDATES_DIR = "updates"
     private const val MAX_REDIRECTS = 6
 
+    private fun safeVersionTag(version: String): String =
+        version.replace(Regex("""[^0-9A-Za-z._-]"""), "").ifBlank { "latest" }
+
+    fun partialDownloadBytes(context: Context, version: String): Long {
+        val safeVersion = safeVersionTag(version)
+        val partFile = File(File(context.cacheDir, UPDATES_DIR), "MinabVideoCompressor-v$safeVersion.apk.part")
+        return if (partFile.exists() && partFile.isFile) partFile.length() else 0L
+    }
+
     suspend fun downloadApk(
         context: Context,
         version: String,
@@ -49,63 +58,102 @@ object UpdateDownloader {
     ): File = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, UPDATES_DIR)
         if (!updatesDir.exists()) updatesDir.mkdirs()
-        // Clean older cached update files to keep storage lean
-        updatesDir.listFiles()?.forEach { f ->
-            if (f.isFile) runCatching { f.delete() }
-        }
 
-        val safeVersion = version.replace(Regex("""[^0-9A-Za-z._-]"""), "").ifBlank { "latest" }
+        val safeVersion = safeVersionTag(version)
         val finalFile = File(updatesDir, "MinabVideoCompressor-v$safeVersion.apk")
         val partFile = File(updatesDir, "MinabVideoCompressor-v$safeVersion.apk.part")
 
+        // Keep matching partial file for HTTP Range resume; clean older versions only.
+        updatesDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name != partFile.name && f.name != finalFile.name) {
+                runCatching { f.delete() }
+            }
+        }
+
         var conn: HttpURLConnection? = null
+        var retriedWithoutRange = false
         try {
-            var currentUrl = downloadUrl
-            var redirects = 0
+            var existingBytes = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
+            var appendMode = false
+            var totalBytes = -1L
+
             while (true) {
-                currentCoroutineContext().ensureActive()
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    instanceFollowRedirects = false
-                    connectTimeout = 15_000
-                    readTimeout = 25_000
-                    setRequestProperty("User-Agent", "Minab-Video-Compressor/$safeVersion")
-                    setRequestProperty("Accept", "application/octet-stream, application/vnd.android.package-archive, */*")
-                }
-                val code = conn.responseCode
-                if (code in setOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    conn = null
-                    if (loc.isNullOrBlank() || redirects >= MAX_REDIRECTS) {
-                        error("Invalid redirect (HTTP $code)")
+                var currentUrl = downloadUrl
+                var redirects = 0
+                var needRestartNoRange = false
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        instanceFollowRedirects = false
+                        connectTimeout = 15_000
+                        readTimeout = 25_000
+                        setRequestProperty("User-Agent", "Minab-Video-Compressor/$safeVersion")
+                        setRequestProperty("Accept", "application/octet-stream, application/vnd.android.package-archive, */*")
+                        if (existingBytes > 0L) {
+                            setRequestProperty("Range", "bytes=$existingBytes-")
+                        }
                     }
-                    currentUrl = URL(URL(currentUrl), loc).toString()
-                    redirects++
-                    continue
+                    val code = conn.responseCode
+                    if (code in setOf(301, 302, 303, 307, 308)) {
+                        val loc = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        conn = null
+                        if (loc.isNullOrBlank() || redirects >= MAX_REDIRECTS) {
+                            error("Invalid redirect (HTTP $code)")
+                        }
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        redirects++
+                        continue
+                    }
+                    if (code == 416 && existingBytes > 0L && !retriedWithoutRange) {
+                        conn.disconnect()
+                        conn = null
+                        runCatching { partFile.delete() }
+                        existingBytes = 0L
+                        retriedWithoutRange = true
+                        needRestartNoRange = true
+                        break
+                    }
+                    if (code !in 200..299) {
+                        error("HTTP $code")
+                    }
+                    if (code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L) {
+                        appendMode = true
+                        val contentRange = conn.getHeaderField("Content-Range")
+                        val crTotal = contentRange?.substringAfter('/', "")?.trim()?.toLongOrNull() ?: -1L
+                        val len = conn.contentLengthLong
+                        totalBytes = when {
+                            crTotal > 0L -> crTotal
+                            len > 0L -> existingBytes + len
+                            else -> -1L
+                        }
+                    } else {
+                        appendMode = false
+                        existingBytes = 0L
+                        totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
+                    }
+                    break
                 }
-                if (code !in 200..299) {
-                    error("HTTP $code")
-                }
-                break
+                if (!needRestartNoRange) break
             }
 
-            val totalBytes = conn!!.contentLengthLong.takeIf { it > 0L } ?: -1L
             val startMs = System.currentTimeMillis()
             var lastEmitMs = 0L
-            var downloaded = 0L
+            var downloaded = existingBytes
+            var sessionBytes = 0L
 
             onProgress(
                 UpdateDownloadState.Downloading(
                     version = version,
-                    downloadedBytes = 0L,
+                    downloadedBytes = downloaded,
                     totalBytes = totalBytes,
                     bytesPerSec = 0L
                 )
             )
 
-            conn.inputStream.use { input ->
-                partFile.outputStream().use { output ->
+            conn!!.inputStream.use { input ->
+                java.io.FileOutputStream(partFile, appendMode).use { output ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
                         currentCoroutineContext().ensureActive()
@@ -114,11 +162,12 @@ object UpdateDownloader {
                         if (read > 0) {
                             output.write(buffer, 0, read)
                             downloaded += read
+                            sessionBytes += read
                             val now = System.currentTimeMillis()
                             if (now - lastEmitMs >= 150L) {
                                 lastEmitMs = now
                                 val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.15)
-                                val bps = (downloaded / elapsedSec).toLong()
+                                val bps = (sessionBytes / elapsedSec).toLong()
                                 onProgress(
                                     UpdateDownloadState.Downloading(
                                         version = version,
@@ -149,15 +198,18 @@ object UpdateDownloader {
                     version = version,
                     downloadedBytes = finalFile.length(),
                     totalBytes = finalFile.length(),
-                    bytesPerSec = (finalFile.length() / elapsedSec).toLong()
+                    bytesPerSec = (sessionBytes.coerceAtLeast(1L) / elapsedSec).toLong()
                 )
             )
             finalFile
         } catch (ce: CancellationException) {
-            runCatching { partFile.delete() }
+            // Preserve partial file so next tap resumes from where it stopped.
             throw ce
         } catch (t: Throwable) {
-            runCatching { partFile.delete() }
+            // Keep partial file if it has substantial progress; clean tiny corrupted fragments.
+            if (partFile.exists() && partFile.length() < 64_000L) {
+                runCatching { partFile.delete() }
+            }
             throw t
         } finally {
             conn?.disconnect()

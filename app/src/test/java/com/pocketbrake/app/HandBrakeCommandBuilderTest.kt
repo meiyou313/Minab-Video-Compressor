@@ -257,7 +257,8 @@ class HandBrakeCommandBuilderTest {
             ),
             choices.map { it.resolution }
         )
-        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P480 }.state)
+        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.ORIGINAL }.state)
+        assertEquals(ResolutionTierState.NORMAL, choices.first { it.resolution == TargetResolution.P720 }.state)
         assertEquals(ResolutionTierState.UPSCALE_WARN, choices.first { it.resolution == TargetResolution.P1080 }.state)
         assertFalse(choices.any { it.resolution == TargetResolution.P2160 })
     }
@@ -347,13 +348,13 @@ class HandBrakeCommandBuilderTest {
     }
 
     @Test
-    fun optimalResolutionsFor1080pStepsDownTo720p() {
+    fun optimalResolutionsFor1080pKeepsOriginalWithSmartRf() {
         val v1080 = samplePortrait()
         val choices = HandBrakeCommandBuilder.availableResolutions(v1080)
+        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.ORIGINAL }.state)
         assertEquals(ResolutionTierState.NORMAL, choices.first { it.resolution == TargetResolution.P1080 }.state)
-        assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.P720 }.state)
         assertEquals(ResolutionTierState.UPSCALE_WARN, choices.first { it.resolution == TargetResolution.P2160 }.state)
-        assertEquals(TargetResolution.P720, HandBrakeCommandBuilder.recommendedResolution(v1080))
+        assertEquals(TargetResolution.ORIGINAL, HandBrakeCommandBuilder.recommendedResolution(v1080))
     }
 
     @Test
@@ -431,7 +432,7 @@ class HandBrakeCommandBuilderTest {
             HandBrakeCommandBuilder.clampResolutionForSource(CompressionConfig(resolution = TargetResolution.P1080), sd240).resolution
         )
         assertEquals(
-            TargetResolution.P480,
+            TargetResolution.ORIGINAL,
             HandBrakeCommandBuilder.clampResolutionForSource(CompressionConfig(resolution = TargetResolution.P1080), hd720).resolution
         )
         assertEquals(
@@ -523,15 +524,15 @@ class HandBrakeCommandBuilderTest {
         val d720 = HandBrakeCommandBuilder.smartDefaultsFor(v720Mid)
         val dLow = HandBrakeCommandBuilder.smartDefaultsFor(vLowBitrate)
 
-        assertEquals(TargetResolution.P720, d1080.resolution)
-        assertEquals(28, d1080.rf)
+        assertEquals(TargetResolution.ORIGINAL, d1080.resolution)
+        assertEquals(29, d1080.rf)
         assertEquals(EncoderSpeed.MEDIUM, d1080.speed)
 
-        assertEquals(TargetResolution.P480, d720.resolution)
-        assertEquals(26, d720.rf)
+        assertEquals(TargetResolution.ORIGINAL, d720.resolution)
+        assertEquals(28, d720.rf)
         assertEquals(EncoderSpeed.MEDIUM, d720.speed)
 
-        assertEquals(25, dLow.rf)
+        assertEquals(28, dLow.rf)
     }
 
     @Test
@@ -826,5 +827,70 @@ class HandBrakeCommandBuilderTest {
         assertEquals("Delete Middle", stringsFor(AppLanguage.EN).v3.trimCutMiddle)
         assertEquals("حذف از وسط", stringsFor(AppLanguage.FA).v3.trimCutMiddle)
         assertTrue(stringsFor(AppLanguage.FA).v3.deleteOutputDialogTitle.isNotBlank())
+    }
+
+    @Test
+    fun v034OriginalMatchesNativeResolutionAndCalibratedEstimatesAndNaming() {
+        val v1080 = samplePortrait().copy(
+            width = 1080,
+            height = 1920,
+            fps = 30f,
+            bitrateBps = 6_000_000L,
+            sizeBytes = 30L * 1024 * 1024,
+            durationMs = 40_000L
+        )
+        val cfgOrig = CompressionConfig(resolution = TargetResolution.ORIGINAL, rf = 28)
+        val cfg1080 = CompressionConfig(resolution = TargetResolution.P1080, rf = 28)
+        assertEquals(HandBrakeCommandBuilder.estimate(v1080, cfgOrig).estimatedOutputMb, HandBrakeCommandBuilder.estimate(v1080, cfg1080).estimatedOutputMb, 0.001f)
+        assertEquals(
+            HandBrakeCommandBuilder.buildFfmpegArguments("/in.mp4", "/out.mp4", v1080, cfgOrig),
+            HandBrakeCommandBuilder.buildFfmpegArguments("/in.mp4", "/out.mp4", v1080, cfg1080)
+        )
+
+        // Calibrated BPP estimation on 720x1080 12.5MB video with 10% bottom crop at RF 26
+        val v720x1080 = samplePortrait().copy(
+            width = 720,
+            height = 1080,
+            fps = 30f,
+            videoCodec = "h264",
+            bitrateBps = 2_330_000L,
+            audioBitrateKbps = 128,
+            sizeBytes = (12.5 * 1024 * 1024).toLong(),
+            durationMs = 45_000L
+        )
+        val cropReencodeCfg = CompressionConfig(
+            outputMode = OutputMode.FREEFORM_CROP,
+            cropForceReencode = true,
+            resolution = TargetResolution.ORIGINAL,
+            rf = 26,
+            freeformCrop = FreeformCropRect(0f, 0f, 1f, 0.9f)
+        )
+        val cropEstMb = HandBrakeCommandBuilder.estimate(v720x1080, cropReencodeCfg).estimatedOutputMb
+        assertTrue("Expected realistic ~6.5-11.0 MB crop estimate, got $cropEstMb", cropEstMb in 6.5f..11.0f)
+
+        // HW crop bitrate compensation must stay strictly below proportional source video bitrate
+        val cropNoCompress = HandBrakeCommandBuilder.smartDefaultsFor(v720x1080, OutputMode.FREEFORM_CROP)
+            .copy(freeformCrop = FreeformCropRect(0f, 0f, 1f, 0.9f))
+        val hwKbps = HandBrakeCommandBuilder.computeProportionalCropVideoKbps(v720x1080, cropNoCompress, forHardwareMediaCodec = true)
+        val swKbps = HandBrakeCommandBuilder.computeProportionalCropVideoKbps(v720x1080, cropNoCompress, forHardwareMediaCodec = false)
+        assertTrue("Expected HW crop kbps ($hwKbps) < SW crop kbps ($swKbps)", hwKbps < swKbps)
+
+        // Merge lossless concat disabled when per-clip volume differs from 1.0
+        val mergeCfg = HandBrakeCommandBuilder.smartDefaultsFor(v720x1080, OutputMode.MERGE_VIDEOS)
+        assertTrue(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v720x1080, v720x1080), mergeCfg))
+        assertFalse(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v720x1080, v720x1080), mergeCfg.copy(mergeClipVolumes = mapOf(0 to 0.5f))))
+
+        // Sequential naming format + stripping previous minab sequence suffix
+        assertEquals("Vacation minab 001", MediaStoreOutputManager.formatSequentialName("Vacation.mp4", 1))
+        assertEquals("Vacation minab 012", MediaStoreOutputManager.formatSequentialName("Vacation minab 001.mp4", 12))
+        assertEquals("Track minab 1000", MediaStoreOutputManager.formatSequentialName("Track.mp3", 1000))
+
+        // DEX param safety guards
+        for (ctor in AppStrings::class.java.declaredConstructors) {
+            assertTrue("AppStrings exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)
+        }
+        for (ctor in AppV3Extras::class.java.declaredConstructors) {
+            assertTrue("AppV3Extras exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)
+        }
     }
 }

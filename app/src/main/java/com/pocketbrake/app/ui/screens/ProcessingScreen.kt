@@ -207,9 +207,7 @@ fun ProcessingScreen(
     val isFinalizing = progress.progressFraction >= 0.99f
     val statusText = when {
         isFinalizing -> strings.finalizingLabel
-        progress.outputMode != OutputMode.COMPRESS_VIDEO -> strings.outputModeNames[progress.outputMode] ?: "FFmpeg"
-        isHw -> "Media3 HW"
-        else -> "HandBrake"
+        else -> "Minab"
     }
 
     Column(
@@ -290,7 +288,8 @@ fun ProcessingScreen(
                         isHardware = isHw,
                         statusLabel = statusText,
                         etaText = if (isFinalizing) "" else formatEtaDuration(easedEta),
-                        ringSize = 166.dp
+                        ringSize = 166.dp,
+                        showBrandIcon = !isFinalizing
                     )
                     Text(
                         text = ltrIsolate(progress.currentFileName),
