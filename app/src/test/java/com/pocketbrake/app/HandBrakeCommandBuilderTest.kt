@@ -370,7 +370,12 @@ class HandBrakeCommandBuilderTest {
             "/in.mp4",
             "/out.m4a",
             highAudio,
-            CompressionConfig(outputMode = OutputMode.EXTRACT_AUDIO_M4A, audioMode = AudioMode.AAC_96)
+            CompressionConfig(
+                outputMode = OutputMode.EXTRACT_AUDIO_M4A,
+                extractAudioFormat = AudioOutputFormat.M4A,
+                extractAudioLosslessCopy = true,
+                audioMode = AudioMode.AAC_96
+            )
         )
         assertTrue(extractM4a.contains("-c:a"))
         assertTrue(extractM4a.contains("copy"))
@@ -379,7 +384,12 @@ class HandBrakeCommandBuilderTest {
             "/in.mp4",
             "/out.mp3",
             highAudio,
-            CompressionConfig(outputMode = OutputMode.EXTRACT_AUDIO_MP3, audioMode = AudioMode.AAC_96)
+            CompressionConfig(
+                outputMode = OutputMode.EXTRACT_AUDIO_MP3,
+                extractAudioFormat = AudioOutputFormat.MP3,
+                extractAudioBitrateKbps = 256,
+                audioMode = AudioMode.AAC_96
+            )
         )
         assertTrue(extractMp3.contains("256k"))
     }

@@ -138,8 +138,9 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Fixed immediate crash on Android 15, 16, and 17 when pressing Compress, plus Android 7–9 save compatibility and automated Lint and 16 KB checks
-            - Added in-app update downloads with live progress, speed, cancel, direct install, and a full un-truncated version badge
-            - Added Sahel, Estedad, Outfit, System, Serif, and Mono font options, adjustable text size, refined compact Appearance & About screens, and removed the Home saved-space pill
-            - Upgraded Trim with synced preview and multi-segment Cut Middle, Crop with direct drag-to-resize and fast GPU cropping, and Merge with live layout preview and instant lossless concat
-            - Made Extract Audio default to MP3 with compression controls, added live A/B audio comparison, removed split-screen from Trim/Merge results, and showed estimated output size on every tool button
+            - Fixed crash on Android 15–17 when starting compression and Android 7–9 save compatibility
+            - Added in-app update download with live progress, cancel, direct install, and full version badge
+            - Added Sahel, Estedad, and Outfit fonts, adjustable text size, and compact Appearance & About screens
+            - Upgraded Trim with synced preview and multi-cut, interactive GPU Crop, and lossless Merge with live layout preview
+            - Set Extract Audio default to MP3 with compression controls and live Original/Output A/B comparison
+            - Added estimated output size on every tool button and simplified Home and Trim/Merge result views
