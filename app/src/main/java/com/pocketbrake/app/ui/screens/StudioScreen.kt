@@ -1751,7 +1751,6 @@ fun StudioScreen(
                                     }
                                 }
                             }
-                        }
 
                         HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
 
