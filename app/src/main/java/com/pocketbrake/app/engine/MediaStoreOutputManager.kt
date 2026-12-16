@@ -200,13 +200,11 @@ class MediaStoreOutputManager(private val context: Context) {
                 val rows = context.contentResolver.delete(sourceUri, null, null)
                 if (rows > 0) DeleteResult.Deleted else DeleteResult.Failed
             }
-        } catch (rse: RecoverableSecurityException) {
+        } catch (e: Exception) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                DeleteResult.NeedsConsent(rse.userAction.actionIntent.intentSender)
-            } else {
-                DeleteResult.Failed
+                val consent = extractRecoverableConsent(e)
+                if (consent != null) return DeleteResult.NeedsConsent(consent)
             }
-        } catch (_: Exception) {
             try {
                 val id = ContentUris.parseId(sourceUri)
                 val mediaUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
@@ -225,5 +223,10 @@ class MediaStoreOutputManager(private val context: Context) {
                 DeleteResult.Failed
             }
         }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private fun extractRecoverableConsent(e: Exception): IntentSender? {
+        return (e as? RecoverableSecurityException)?.userAction?.actionIntent?.intentSender
     }
 }
