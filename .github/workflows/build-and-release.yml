@@ -111,7 +111,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.3.2"
+            VERSION_TAG="v0.3.3"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -138,9 +138,9 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Fixed crash on Android 15–17 when starting compression and Android 7–9 save compatibility
-            - Added in-app update download with live progress, cancel, direct install, and full version badge
-            - Added Sahel, Estedad, and Outfit fonts, adjustable text size, and compact Appearance & About screens
-            - Upgraded Trim with synced preview and multi-cut, interactive GPU Crop, and lossless Merge with live layout preview
-            - Set Extract Audio default to MP3 with compression controls and live Original/Output A/B comparison
-            - Added estimated output size on every tool button and simplified Home and Trim/Merge result views
+            - Renamed trim mode to Trim & Cut and Cut Middle to Delete Middle with instant lossless cuts and synced frame scrubbing
+            - Fixed back navigation to return to the picker and preserved the active Home/Tools tab
+            - Added pinned collapsing live previews across Video, Crop, Merge, Extract Audio, Audio Studio, and Image Studio
+            - Fixed Freeform Crop bitrate bloat, added compact edge sliders, side-by-side before/after compare, and per-clip Merge mute toggles
+            - Added real-time audio FX previews (speed, boost, normalize, denoise) and a custom output filename prompt before processing
+            - Changed Result delete button to remove the created output file safely and made MediaInfo URLs clickable and copyable

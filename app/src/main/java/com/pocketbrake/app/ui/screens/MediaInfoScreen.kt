@@ -3,12 +3,14 @@ package com.pocketbrake.app.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketbrake.app.engine.MediaInfoEngine
@@ -227,9 +230,13 @@ private fun StreamGroupCard(title: String, streams: List<MediaStreamDetail>) {
     }
 }
 
+private val URL_REGEX = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+
 @Composable
 private fun InfoSectionCard(title: String, rows: List<Pair<String, String>>) {
     val colors = LocalMinabColors.current
+    val context = LocalContext.current
+    val strings = LocalAppStrings.current
     Surface(
         shape = RoundedCornerShape(MinabRadius.Card),
         color = colors.surface,
@@ -240,19 +247,58 @@ private fun InfoSectionCard(title: String, rows: List<Pair<String, String>>) {
             Text(title, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.accent)
             HorizontalDivider(color = colors.border)
             rows.forEach { (k, v) ->
+                val urlMatch = URL_REGEX.find(v)?.value
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
                     Text(k, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary, modifier = Modifier.padding(end = 12.dp))
-                    Text(
-                        text = ltrIsolate(v),
-                        style = MinabMono.bodySmall,
-                        color = colors.ink,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (urlMatch != null) {
+                        Row(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = ltrIsolate(v),
+                                style = MinabMono.bodySmall.copy(textDecoration = TextDecoration.Underline),
+                                color = colors.accent,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clickable {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlMatch)))
+                                        }
+                                    }
+                            )
+                            IconButton(
+                                onClick = {
+                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cb.setPrimaryClip(ClipData.newPlainText(k, urlMatch))
+                                    Toast.makeText(context, strings.v3.copiedToast, Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = strings.copyAllBtn,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = ltrIsolate(v),
+                            style = MinabMono.bodySmall,
+                            color = colors.ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

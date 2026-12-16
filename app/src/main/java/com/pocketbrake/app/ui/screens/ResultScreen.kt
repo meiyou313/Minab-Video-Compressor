@@ -123,7 +123,7 @@ fun ResultScreen(
     comparisonFraction: Float,
     onSelectComparisonFraction: (Float) -> Unit,
     onShare: () -> Unit,
-    onDeleteOriginal: () -> Unit,
+    onDeleteOutput: () -> Unit,
     onDone: () -> Unit
 ) {
     val colors = LocalMinabColors.current
@@ -217,6 +217,13 @@ fun ResultScreen(
                     originalLabel = strings.v3.audioCompareOriginal,
                     outputLabel = strings.v3.audioCompareOutput,
                     hint = strings.v3.audioCompareHint
+                )
+            } else if (record.outputMode == OutputMode.FREEFORM_CROP && hasDualSourceCompare) {
+                CropSideBySideCompareStage(
+                    originalUriString = record.sourceUriString,
+                    outputUriString = record.outputUriString,
+                    originalLabel = strings.v3.cropCompareOriginal,
+                    croppedLabel = strings.v3.cropCompareCropped
                 )
             } else {
                 // Item #21: Unified Live-Playing Video Split Compare (disabled for Trim/Merge!)
@@ -354,24 +361,22 @@ fun ResultScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (!record.originalDeleted) {
-                        Surface(
-                            shape = RoundedCornerShape(MinabRadius.Control),
-                            color = colors.danger.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(RoundedCornerShape(MinabRadius.Control))
-                                .clickable { showDeleteDialog = true }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = strings.deleteOrigBtn,
-                                    tint = colors.danger,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Control),
+                        color = colors.danger.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(MinabRadius.Control))
+                            .clickable { showDeleteDialog = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = strings.v3.deleteOutputConfirmBtn,
+                                tint = colors.danger,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
 
@@ -408,19 +413,19 @@ fun ResultScreen(
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             containerColor = colors.surface,
-            title = { Text(strings.deleteDialogTitle, color = colors.ink) },
-            text = { Text(strings.deleteDialogBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            title = { Text(strings.v3.deleteOutputDialogTitle, color = colors.ink) },
+            text = { Text(strings.v3.deleteOutputDialogBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteDialog = false
-                    onDeleteOriginal()
+                    onDeleteOutput()
                 }) {
-                    Text(strings.deleteConfirm, color = colors.danger, fontWeight = FontWeight.Bold)
+                    Text(strings.v3.deleteOutputConfirmBtn, color = colors.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(strings.deleteCancel, color = colors.ink)
+                    Text(strings.v3.deleteOutputCancelBtn, color = colors.ink)
                 }
             }
         )
@@ -1171,6 +1176,241 @@ private fun AudioABCompareStage(
                     style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
                     color = colors.inkSecondary
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CropSideBySideCompareStage(
+    originalUriString: String,
+    outputUriString: String,
+    originalLabel: String,
+    croppedLabel: String
+) {
+    val context = LocalContext.current
+    val colors = LocalMinabColors.current
+
+    var isPlaying by remember(outputUriString) { mutableStateOf(false) }
+    var isMuted by remember(outputUriString) { mutableStateOf(false) }
+    var positionMs by remember(outputUriString) { mutableLongStateOf(0L) }
+    var durationMs by remember(outputUriString) { mutableLongStateOf(1000L) }
+    var origAvailable by remember(originalUriString) { mutableStateOf(originalUriString.isNotBlank()) }
+    var origReady by remember(originalUriString) { mutableStateOf(false) }
+    var compReady by remember(outputUriString) { mutableStateOf(false) }
+    var initialStarted by remember(outputUriString) { mutableStateOf(false) }
+
+    val compPlayer = remember(outputUriString) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.parse(outputUriString)))
+            repeatMode = Player.REPEAT_MODE_ONE
+            prepare()
+        }
+    }
+    val origPlayer = remember(originalUriString, origAvailable) {
+        if (origAvailable) {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(Uri.parse(originalUriString)))
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                prepare()
+            }
+        } else null
+    }
+
+    DisposableEffect(compPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) compReady = true
+            }
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        compPlayer.addListener(listener)
+        onDispose {
+            compPlayer.removeListener(listener)
+            compPlayer.release()
+        }
+    }
+
+    DisposableEffect(origPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) origReady = true
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                origAvailable = false
+                origReady = false
+            }
+        }
+        origPlayer?.addListener(listener)
+        onDispose {
+            origPlayer?.removeListener(listener)
+            origPlayer?.release()
+        }
+    }
+
+    LaunchedEffect(compReady, origReady, origAvailable) {
+        if (!initialStarted && compReady && (!origAvailable || origReady)) {
+            initialStarted = true
+            compPlayer.seekTo(0L)
+            origPlayer?.seekTo(0L)
+            origPlayer?.playWhenReady = true
+            compPlayer.playWhenReady = true
+        }
+    }
+
+    LaunchedEffect(isMuted, compPlayer) {
+        compPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    LaunchedEffect(compPlayer, origPlayer, origAvailable) {
+        while (true) {
+            val dur = compPlayer.duration.coerceAtLeast(1000L)
+            val pos = compPlayer.currentPosition.coerceAtLeast(0L)
+            durationMs = dur
+            positionMs = pos
+            if (origAvailable && origPlayer != null && origReady && compReady) {
+                if (origPlayer.playWhenReady != compPlayer.playWhenReady) {
+                    origPlayer.playWhenReady = compPlayer.playWhenReady
+                }
+                if (compPlayer.isPlaying && abs(origPlayer.currentPosition - pos) > 250L) {
+                    origPlayer.seekTo(pos)
+                }
+            }
+            delay(100L)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(238.dp)
+                .background(Color(0xFF0A0B0D)),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (origAvailable && origPlayer != null) {
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    AndroidView(
+                        factory = { ctx ->
+                            androidx.media3.ui.PlayerView(ctx).apply {
+                                player = origPlayer
+                                useController = false
+                                resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(MinabRadius.Micro),
+                        color = Color.Black.copy(alpha = 0.68f),
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                    ) {
+                        Text(
+                            text = originalLabel,
+                            style = MinabMono.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Box(modifier = Modifier.width(1.5.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.55f)))
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                AndroidView(
+                    factory = { ctx ->
+                        androidx.media3.ui.PlayerView(ctx).apply {
+                            player = compPlayer
+                            useController = false
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Micro),
+                    color = colors.success.copy(alpha = 0.88f),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                ) {
+                    Text(
+                        text = croppedLabel,
+                        style = MinabMono.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
+        Surface(color = colors.surface) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MinabSpace.Lg, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.accentSoft,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val nextPlay = !compPlayer.playWhenReady
+                            compPlayer.playWhenReady = nextPlay
+                            origPlayer?.playWhenReady = nextPlay
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                val maxSlider = durationMs.coerceAtLeast(1000L).toFloat()
+                Slider(
+                    value = positionMs.toFloat().coerceIn(0f, maxSlider),
+                    valueRange = 0f..maxSlider,
+                    onValueChange = { target ->
+                        val tgtMs = target.toLong()
+                        positionMs = tgtMs
+                        compPlayer.seekTo(tgtMs)
+                        origPlayer?.seekTo(tgtMs)
+                    },
+                    colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = ltrIsolate("${formatClockMs(positionMs)}/${formatClockMs(durationMs)}"),
+                    style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
+                    color = colors.inkSecondary
+                )
+                IconButton(
+                    onClick = { isMuted = !isMuted },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        contentDescription = null,
+                        tint = if (isMuted) colors.danger else colors.inkSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
         }
     }

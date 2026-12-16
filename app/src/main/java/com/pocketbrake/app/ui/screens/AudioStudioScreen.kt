@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -97,6 +98,7 @@ import com.pocketbrake.app.ui.components.DeviceMusicLibraryDialog
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
+import com.pocketbrake.app.ui.components.LiveAudioPreviewEffects
 import com.pocketbrake.app.ui.components.SegmentOption
 import com.pocketbrake.app.ui.components.TactileChip
 import com.pocketbrake.app.ui.components.TickedValueSlider
@@ -175,6 +177,7 @@ fun AudioStudioScreen(
     var progressState by remember { mutableStateOf(AudioProgressUpdate(0f, "", 0, 0)) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var jobResult by remember { mutableStateOf<AudioJobResult?>(null) }
+    var showDeleteOutputDialog by remember { mutableStateOf(false) }
 
     fun loadAudioUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -237,11 +240,16 @@ fun AudioStudioScreen(
     var previewPosMs by remember(primaryClip?.uri) { mutableLongStateOf(0L) }
     var previewDurMs by remember(primaryClip?.uri) { mutableLongStateOf(primaryClip?.durationMs ?: 0L) }
 
-    LaunchedEffect(previewExo, speedMult, boostDb) {
+    val liveAudioFx = remember(previewExo) { LiveAudioPreviewEffects() }
+    LaunchedEffect(previewExo, speedMult, boostDb, normalize, denoise) {
         previewExo?.let { p ->
-            p.setPlaybackSpeed(speedMult.coerceIn(0.5f, 3f))
-            val linearVol = 10f.pow(boostDb.coerceIn(-6f, 6f) / 20f).coerceIn(0.25f, 1.5f)
-            p.volume = linearVol
+            liveAudioFx.apply(
+                player = p,
+                speedMultiplier = speedMult,
+                boostDb = boostDb,
+                normalize = normalize,
+                denoise = denoise
+            )
         }
     }
     LaunchedEffect(previewExo, isPlayingPreview) {
@@ -259,7 +267,10 @@ fun AudioStudioScreen(
         }
     }
     DisposableEffect(previewExo) {
-        onDispose { previewExo?.release() }
+        onDispose {
+            liveAudioFx.release()
+            previewExo?.release()
+        }
     }
 
     Column(
@@ -292,6 +303,76 @@ fun AudioStudioScreen(
             )
         }
         HorizontalDivider(color = colors.border)
+
+        // Pinned Live ExoPlayer Audio Preview Bar (stays visible while scrolling!)
+        if (primaryClip != null && previewExo != null) {
+            val activeFx = buildList {
+                if (kotlin.math.abs(speedMult - 1f) >= 0.02f) add(String.format(Locale.US, "%.2f×", speedMult))
+                if (kotlin.math.abs(boostDb) >= 0.5f) add(String.format(Locale.US, "%+.0fdB", boostDb))
+                if (normalize) add("Norm")
+                if (denoise) add("Denoise")
+            }
+            Surface(
+                color = colors.surfaceSubtle.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = MinabSpace.Lg, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.accent,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (isPlayingPreview) {
+                                        previewExo.pause()
+                                        isPlayingPreview = false
+                                    } else {
+                                        previewExo.play()
+                                        isPlayingPreview = true
+                                    }
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = strings.v3.audioPreviewLabel,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Slider(
+                            value = previewPosMs.toFloat().coerceIn(0f, previewDurMs.coerceAtLeast(1L).toFloat()),
+                            valueRange = 0f..previewDurMs.coerceAtLeast(1L).toFloat(),
+                            onValueChange = { pos ->
+                                previewPosMs = pos.toLong()
+                                previewExo.seekTo(previewPosMs)
+                            },
+                            colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = ltrIsolate("${formatClockMs(previewPosMs)}/${formatClockMs(previewDurMs)}"),
+                            style = MinabMono.bodySmall.copy(fontSize = 10.sp),
+                            color = colors.inkSecondary
+                        )
+                    }
+                    if (activeFx.isNotEmpty()) {
+                        Text(
+                            text = "${strings.v3.livePreviewFxHint}: ${ltrIsolate(activeFx.joinToString(" · "))}",
+                            style = MinabMono.bodySmall.copy(fontSize = 9.5.sp),
+                            color = colors.accent
+                        )
+                    }
+                }
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -402,63 +483,6 @@ fun AudioStudioScreen(
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            // Live ExoPlayer Audio Preview Bar (#11)
-            if (primaryClip != null && previewExo != null) {
-                Surface(
-                    shape = RoundedCornerShape(MinabRadius.Control),
-                    color = colors.surfaceSubtle.copy(alpha = 0.7f),
-                    border = BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.accent,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    if (isPlayingPreview) {
-                                        previewExo.pause()
-                                        isPlayingPreview = false
-                                    } else {
-                                        previewExo.play()
-                                        isPlayingPreview = true
-                                    }
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isPlayingPreview) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = strings.v3.audioPreviewLabel,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                        Slider(
-                            value = previewPosMs.toFloat().coerceIn(0f, previewDurMs.coerceAtLeast(1L).toFloat()),
-                            valueRange = 0f..previewDurMs.coerceAtLeast(1L).toFloat(),
-                            onValueChange = { pos ->
-                                previewPosMs = pos.toLong()
-                                previewExo.seekTo(previewPosMs)
-                            },
-                            colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = ltrIsolate("${formatClockMs(previewPosMs)}/${formatClockMs(previewDurMs)}"),
-                            style = MinabMono.bodySmall.copy(fontSize = 10.sp),
-                            color = colors.inkSecondary
-                        )
                     }
                 }
             }
@@ -874,13 +898,37 @@ fun AudioStudioScreen(
                             color = colors.ink
                         )
                         Text(res.savedFolderLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
-                        EditorialSecondaryButton(
-                            text = if (res.savedUris.size > 1) strings.v3.shareAllBtn else strings.shareBtn,
-                            icon = Icons.Rounded.Share,
-                            onClick = { context.startActivity(outputManager.createShareMultipleIntent(res.savedUris, res.mimeType)) },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            height = 42.dp
-                        )
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Control),
+                                color = colors.danger.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(MinabRadius.Control))
+                                    .clickable { showDeleteOutputDialog = true }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = strings.v3.deleteOutputConfirmBtn,
+                                        tint = colors.danger,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            EditorialSecondaryButton(
+                                text = if (res.savedUris.size > 1) strings.v3.shareAllBtn else strings.shareBtn,
+                                icon = Icons.Rounded.Share,
+                                onClick = { context.startActivity(outputManager.createShareMultipleIntent(res.savedUris, res.mimeType)) },
+                                modifier = Modifier.weight(1f),
+                                height = 42.dp
+                            )
+                        }
                     }
                 }
             }
@@ -990,6 +1038,31 @@ fun AudioStudioScreen(
             allowMultiple = allowMultiple,
             onDismiss = { showLibraryDialog = false },
             onSelected = { loadAudioUris(it) }
+        )
+    }
+
+    if (showDeleteOutputDialog && jobResult != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDeleteOutputDialog = false },
+            containerColor = colors.surface,
+            title = { Text(strings.v3.deleteOutputDialogTitle, color = colors.ink) },
+            text = { Text(strings.v3.deleteOutputDialogBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val uris = jobResult?.savedUris.orEmpty()
+                    showDeleteOutputDialog = false
+                    uris.forEach { outputManager.deleteOutputFile(it) }
+                    jobResult = null
+                    Toast.makeText(context, strings.v3.outputDeletedToast, Toast.LENGTH_SHORT).show()
+                }) {
+                    Text(strings.v3.deleteOutputConfirmBtn, color = colors.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showDeleteOutputDialog = false }) {
+                    Text(strings.v3.deleteOutputCancelBtn, color = colors.ink)
+                }
+            }
         )
     }
 }

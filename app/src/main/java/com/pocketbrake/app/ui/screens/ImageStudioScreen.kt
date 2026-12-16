@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -173,6 +174,7 @@ fun ImageStudioScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var batchResult by remember { mutableStateOf<ImageBatchResult?>(null) }
     var slideshowUri by remember { mutableStateOf<Uri?>(null) }
+    var showDeleteOutputDialog by remember { mutableStateOf(false) }
 
     val multiPhotoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 30)
@@ -234,10 +236,120 @@ fun ImageStudioScreen(
         }
         HorizontalDivider(color = colors.border)
 
+        val imageScroll = rememberScrollState()
+        val imgCollapseFrac = (imageScroll.value / 240f).coerceIn(0f, 1f)
+        val pinnedImgHeight = (184f - 58f * imgCollapseFrac).dp
+
+        // Pinned Collapsing Image Preview Header (stays visible while scrolling!)
+        if (previewBmp != null && initialTab != ImageStudioTab.SLIDESHOW) {
+            val bmp = previewBmp!!
+            val aspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1)).coerceIn(0.5f, 2f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MinabSpace.Lg, vertical = 6.dp)
+            ) {
+                when {
+                    afterPreviewBmp != null && batchResult != null -> {
+                        ImageSplitCompareBox(
+                            beforeBmp = bmp,
+                            afterBmp = afterPreviewBmp!!,
+                            beforeBytes = batchResult!!.firstOriginalBytes,
+                            afterBytes = batchResult!!.firstOutputBytes,
+                            height = pinnedImgHeight
+                        )
+                    }
+                    initialTab == ImageStudioTab.WATERMARK -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(pinnedImgHeight)
+                                .clip(RoundedCornerShape(MinabRadius.Control))
+                                .background(Color(0xFF101216)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BoxWithConstraints(
+                                modifier = (if (aspect < 1f) Modifier.fillMaxHeight().aspectRatio(aspect) else Modifier.fillMaxWidth().aspectRatio(aspect))
+                                    .clipToBounds()
+                                    .pointerInput(wmX, wmY) {
+                                        detectDragGestures { change, drag ->
+                                            change.consume()
+                                            wmX = (wmX + drag.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0.05f, 0.95f)
+                                            wmY = (wmY + drag.y / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0.08f, 0.92f)
+                                        }
+                                    }
+                            ) {
+                                val bw = constraints.maxWidth
+                                val bh = constraints.maxHeight
+                                Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                                if (wmText.isNotBlank() || wmLogoUri != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = Color.Black.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .offset {
+                                                IntOffset(
+                                                    ((bw - 70).coerceAtLeast(4) * wmX).roundToInt(),
+                                                    ((bh - 24).coerceAtLeast(4) * wmY).roundToInt()
+                                                )
+                                            }
+                                            .alpha(wmOpacity.coerceIn(0.2f, 1f))
+                                    ) {
+                                        Text(
+                                            text = wmText.ifBlank { "LOGO" },
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(pinnedImgHeight)
+                                .clip(RoundedCornerShape(MinabRadius.Control))
+                                .background(Color(0xFF101216)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BoxWithConstraints(
+                                modifier = (if (aspect < 1f) Modifier.fillMaxHeight().aspectRatio(aspect) else Modifier.fillMaxWidth().aspectRatio(aspect))
+                                    .clipToBounds()
+                            ) {
+                                val bw = constraints.maxWidth
+                                val bh = constraints.maxHeight
+                                val density = LocalDensity.current
+                                Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                                val showCropFrame = (initialTab == ImageStudioTab.RESIZE_CROP || enableResizeInCompress) &&
+                                    (useFreeform || aspectCrop != AspectCropPreset.NONE)
+                                if (showCropFrame && useFreeform) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .offset { IntOffset((bw * freeformCrop.left).roundToInt(), (bh * freeformCrop.top).roundToInt()) }
+                                            .size(
+                                                width = with(density) { (bw * freeformCrop.widthFraction).toDp() },
+                                                height = with(density) { (bh * freeformCrop.heightFraction).toDp() }
+                                            )
+                                            .border(2.dp, colors.success, RoundedCornerShape(2.dp))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(imageScroll)
                 .padding(horizontal = MinabSpace.Lg, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -328,7 +440,7 @@ fun ImageStudioScreen(
                                 }
                                 AnimatedVisibility(visible = enableResizeInCompress) {
                                     ResizeCropControlsBlock(
-                                        previewBmp = previewBmp,
+                                        previewBmp = null,
                                         resizePreset = resizePreset,
                                         onResizePresetChange = { resizePreset = it },
                                         customWText = customWText,
@@ -346,20 +458,12 @@ fun ImageStudioScreen(
                             }
                         }
 
-                        // Pixel-exact Before / After Split-Screen Comparison (#14)
-                        if (previewBmp != null && afterPreviewBmp != null && batchResult != null) {
-                            ImageSplitCompareBox(
-                                beforeBmp = previewBmp!!,
-                                afterBmp = afterPreviewBmp!!,
-                                beforeBytes = batchResult!!.firstOriginalBytes,
-                                afterBytes = batchResult!!.firstOutputBytes
-                            )
-                        }
+                        // Pixel-exact Before / After Split-Screen is shown in the pinned header above
                     }
 
                     ImageStudioTab.RESIZE_CROP -> {
                         ResizeCropControlsBlock(
-                            previewBmp = previewBmp,
+                            previewBmp = null,
                             resizePreset = resizePreset,
                             onResizePresetChange = { resizePreset = it },
                             customWText = customWText,
@@ -406,68 +510,10 @@ fun ImageStudioScreen(
                                 }
                             }
                         }
-
-                        if (previewBmp != null && afterPreviewBmp != null && batchResult != null) {
-                            ImageSplitCompareBox(
-                                beforeBmp = previewBmp!!,
-                                afterBmp = afterPreviewBmp!!,
-                                beforeBytes = batchResult!!.firstOriginalBytes,
-                                afterBytes = batchResult!!.firstOutputBytes
-                            )
-                        }
                     }
 
                     ImageStudioTab.WATERMARK -> {
                         if (previewBmp != null) {
-                            val bmp = previewBmp!!
-                            val aspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1)).coerceIn(0.5f, 2f)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(190.dp)
-                                    .clip(RoundedCornerShape(MinabRadius.Control))
-                                    .background(Color(0xFF101216)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                BoxWithConstraints(
-                                    modifier = (if (aspect < 1f) Modifier.fillMaxHeight().aspectRatio(aspect) else Modifier.fillMaxWidth().aspectRatio(aspect))
-                                        .clipToBounds()
-                                        .pointerInput(wmX, wmY) {
-                                            detectDragGestures { change, drag ->
-                                                change.consume()
-                                                wmX = (wmX + drag.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0.05f, 0.95f)
-                                                wmY = (wmY + drag.y / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0.08f, 0.92f)
-                                            }
-                                        }
-                                ) {
-                                    val bw = constraints.maxWidth
-                                    val bh = constraints.maxHeight
-                                    Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                                    if (wmText.isNotBlank() || wmLogoUri != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(4.dp),
-                                            color = Color.Black.copy(alpha = 0.45f),
-                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
-                                            modifier = Modifier
-                                                .align(Alignment.TopStart)
-                                                .offset {
-                                                    IntOffset(
-                                                        ((bw - 70).coerceAtLeast(4) * wmX).roundToInt(),
-                                                        ((bh - 24).coerceAtLeast(4) * wmY).roundToInt()
-                                                    )
-                                                }
-                                                .alpha(wmOpacity.coerceIn(0.2f, 1f))
-                                        ) {
-                                            Text(
-                                                text = wmText.ifBlank { "LOGO" },
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                             Text(strings.watermarkDragHint, style = MaterialTheme.typography.labelSmall, color = colors.inkMuted)
                         }
 
@@ -604,13 +650,37 @@ fun ImageStudioScreen(
                             Text("${res.processedCount} photo(s) saved", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.success)
                         }
                         Text(ltrIsolate("${formatBytesReadable(res.totalOriginalBytes)} → ${formatBytesReadable(res.totalOutputBytes)}"), style = MinabMono.metric, color = colors.ink)
-                        EditorialSecondaryButton(
-                            text = if (res.savedUris.size > 1) strings.v3.shareAllBtn else strings.shareBtn,
-                            icon = Icons.Rounded.Share,
-                            onClick = { context.startActivity(outputManager.createShareMultipleIntent(res.savedUris, res.outputMimeType)) },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            height = 42.dp
-                        )
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Control),
+                                color = colors.danger.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(MinabRadius.Control))
+                                    .clickable { showDeleteOutputDialog = true }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = strings.v3.deleteOutputConfirmBtn,
+                                        tint = colors.danger,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            EditorialSecondaryButton(
+                                text = if (res.savedUris.size > 1) strings.v3.shareAllBtn else strings.shareBtn,
+                                icon = Icons.Rounded.Share,
+                                onClick = { context.startActivity(outputManager.createShareMultipleIntent(res.savedUris, res.outputMimeType)) },
+                                modifier = Modifier.weight(1f),
+                                height = 42.dp
+                            )
+                        }
                     }
                 }
             }
@@ -624,13 +694,37 @@ fun ImageStudioScreen(
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Slideshow MP4 saved to Movies/MinabVideoCompressor", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.success)
-                        EditorialSecondaryButton(
-                            text = strings.shareBtn,
-                            icon = Icons.Rounded.Share,
-                            onClick = { context.startActivity(outputManager.createShareIntent(uri, "video/mp4")) },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            height = 42.dp
-                        )
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Control),
+                                color = colors.danger.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(MinabRadius.Control))
+                                    .clickable { showDeleteOutputDialog = true }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = strings.v3.deleteOutputConfirmBtn,
+                                        tint = colors.danger,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            EditorialSecondaryButton(
+                                text = strings.shareBtn,
+                                icon = Icons.Rounded.Share,
+                                onClick = { context.startActivity(outputManager.createShareIntent(uri, "video/mp4")) },
+                                modifier = Modifier.weight(1f),
+                                height = 42.dp
+                            )
+                        }
                     }
                 }
             }
@@ -693,6 +787,36 @@ fun ImageStudioScreen(
                 )
             }
         }
+    }
+
+    if (showDeleteOutputDialog && (batchResult != null || slideshowUri != null)) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDeleteOutputDialog = false },
+            containerColor = colors.surface,
+            title = { Text(strings.v3.deleteOutputDialogTitle, color = colors.ink) },
+            text = { Text(strings.v3.deleteOutputDialogBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val uris = buildList {
+                        batchResult?.savedUris?.let { addAll(it) }
+                        slideshowUri?.let { add(it) }
+                    }
+                    showDeleteOutputDialog = false
+                    uris.forEach { outputManager.deleteOutputFile(it) }
+                    batchResult = null
+                    afterPreviewBmp = null
+                    slideshowUri = null
+                    Toast.makeText(context, strings.v3.outputDeletedToast, Toast.LENGTH_SHORT).show()
+                }) {
+                    Text(strings.v3.deleteOutputConfirmBtn, color = colors.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showDeleteOutputDialog = false }) {
+                    Text(strings.v3.deleteOutputCancelBtn, color = colors.ink)
+                }
+            }
+        )
     }
 }
 
@@ -882,7 +1006,8 @@ private fun ImageSplitCompareBox(
     beforeBmp: Bitmap,
     afterBmp: Bitmap,
     beforeBytes: Long,
-    afterBytes: Long
+    afterBytes: Long,
+    height: androidx.compose.ui.unit.Dp = 250.dp
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -910,7 +1035,7 @@ private fun ImageSplitCompareBox(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(250.dp)
+                .height(height)
                 .clip(RoundedCornerShape(MinabRadius.Card))
                 .background(Color(0xFF0A0B0D))
                 .pointerInput(Unit) {

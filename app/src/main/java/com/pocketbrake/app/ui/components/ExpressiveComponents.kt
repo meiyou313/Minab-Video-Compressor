@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material3.Icon
@@ -1525,4 +1526,94 @@ fun TickedValueSlider(
             modifier = Modifier.fillMaxWidth()
         )
     }
+}
+
+@Composable
+fun OutputFileNameDialog(
+    initialBaseName: String,
+    extension: String,
+    title: String,
+    hint: String,
+    confirmLabel: String,
+    cancelLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String?) -> Unit
+) {
+    val colors = LocalMinabColors.current
+    var text by remember(initialBaseName) { mutableStateOf(initialBaseName) }
+    val cleanExt = extension.trimStart('.').lowercase(Locale.US).ifBlank { "mp4" }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.ink
+            )
+        },
+        text = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { raw ->
+                        text = raw.replace(Regex("""[/\\:*?"<>|\r\n]"""), "").take(72)
+                    },
+                    placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (text.isNotEmpty()) {
+                            androidx.compose.material3.IconButton(
+                                onClick = { text = "" },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = null,
+                                    tint = colors.inkMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(MinabRadius.Control),
+                    color = colors.accentSoft,
+                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = ltrIsolate(".$cleanExt"),
+                        style = MinabMono.bodySmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.accent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.Button(
+                onClick = { onConfirm(text.trim().takeIf { it.isNotBlank() }) },
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(MinabRadius.Control)
+            ) {
+                Text(confirmLabel, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text(cancelLabel, color = colors.inkSecondary)
+            }
+        }
+    )
 }

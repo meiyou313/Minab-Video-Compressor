@@ -771,4 +771,60 @@ class HandBrakeCommandBuilderTest {
         assertTrue(stringsFor(AppLanguage.FA).v3.mergeInstantLosslessBadge.isNotBlank())
         assertTrue(stringsFor(AppLanguage.FA).v3.audioCompareOriginal.isNotBlank())
     }
+
+    @Test
+    fun v033LosslessTrimCropBitrateCapAndMergeMute() {
+        val vLow = sample4k().copy(
+            width = 1280,
+            height = 720,
+            bitrateBps = 800_000L,
+            audioBitrateKbps = 96,
+            sizeBytes = 6L * 1024 * 1024,
+            durationMs = 60_000L,
+            videoCodec = "h264",
+            audioTrackCount = 1
+        )
+        val vLow2 = vLow.copy(displayName = "second.mp4")
+
+        // 1) LOSSLESS_TRIM: lossless (-c copy) when trimForceReencode=false, re-encode when true
+        val trimLossless = HandBrakeCommandBuilder.smartDefaultsFor(vLow, OutputMode.LOSSLESS_TRIM)
+        assertFalse(trimLossless.trimForceReencode)
+        val trimCopyArgs = HandBrakeCommandBuilder.buildFfmpegArguments("/in.mp4", "/out.mp4", vLow, trimLossless)
+        assertTrue(trimCopyArgs.contains("-c") && trimCopyArgs.contains("copy"))
+        val trimReencodeArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", vLow,
+            trimLossless.copy(trimForceReencode = true, rf = 26, speed = EncoderSpeed.MEDIUM)
+        )
+        assertTrue(trimReencodeArgs.contains("libx264") && trimReencodeArgs.contains("26") && trimReencodeArgs.contains("medium"))
+
+        // 2) FREEFORM_CROP proportional bitrate cap never bloats an 800 kbps source to 2.5 Mbps
+        val cropCfg = HandBrakeCommandBuilder.smartDefaultsFor(vLow, OutputMode.FREEFORM_CROP)
+            .copy(freeformCrop = FreeformCropRect(0.1f, 0.1f, 0.9f, 0.9f))
+        val targetKbps = HandBrakeCommandBuilder.computeProportionalCropVideoKbps(vLow, cropCfg)
+        assertTrue("Expected crop target < 750 kbps for 800 kbps source, got $targetKbps", targetKbps in 250..750)
+        val cropEst = HandBrakeCommandBuilder.estimate(vLow, cropCfg)
+        assertTrue("Expected crop estimate <= source MB, got ${cropEst.estimatedOutputMb}", cropEst.estimatedOutputMb < vLow.sizeMb)
+        // SW fallback emits -maxrate cap when cropForceReencode=false
+        val cropSwArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", vLow,
+            cropCfg.copy(engine = CompressionEngine.SOFTWARE_FFMPEG)
+        )
+        assertTrue(cropSwArgs.contains("-maxrate") && cropSwArgs.contains("${targetKbps}k"))
+        // Hardware crop disabled when cropForceReencode=true
+        assertFalse(HandBrakeCommandBuilder.canUseHardwareCrop(cropCfg.copy(cropForceReencode = true), vLow))
+
+        // 3) Lossless concat merge disabled when any clip is muted
+        val mergeCfg = HandBrakeCommandBuilder.smartDefaultsFor(vLow, OutputMode.MERGE_VIDEOS)
+        assertTrue(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(vLow, vLow2), mergeCfg))
+        assertFalse(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(vLow, vLow2), mergeCfg.copy(mergeMutedClipIndices = setOf(1))))
+
+        // 4) Output filename sanitization preserves user intent cleanly
+        assertEquals("my_vacation_clip", MediaStoreOutputManager.sanitizeOutputBaseName("my/vacation:clip.mp4", "mp4"))
+
+        // 5) Guard v0.3.3 localized strings and AppV3Extras constructor size
+        assertEquals("Trim & Cut", stringsFor(AppLanguage.EN).toolLosslessTrimTitle)
+        assertEquals("Delete Middle", stringsFor(AppLanguage.EN).v3.trimCutMiddle)
+        assertEquals("حذف از وسط", stringsFor(AppLanguage.FA).v3.trimCutMiddle)
+        assertTrue(stringsFor(AppLanguage.FA).v3.deleteOutputDialogTitle.isNotBlank())
+    }
 }

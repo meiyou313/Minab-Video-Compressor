@@ -105,11 +105,10 @@ class HardwareMedia3Compressor(private val context: Context) {
             }
         }
 
-        val targetBps = if (config.outputMode == OutputMode.FREEFORM_CROP && config.rf <= 18 && video.bitrateBps > 0L) {
-            val area = (config.freeformCrop.widthFraction * config.freeformCrop.heightFraction).coerceIn(0.15f, 1f)
-            (video.bitrateBps * area).toInt().coerceIn(2_500_000, 18_000_000)
+        val targetBps = if (config.outputMode == OutputMode.FREEFORM_CROP && !config.cropForceReencode) {
+            HandBrakeCommandBuilder.computeProportionalCropVideoKbps(video, config) * 1000
         } else {
-            (estimate.targetVideoBitrateKbps * 1000).coerceAtLeast(350_000)
+            (estimate.targetVideoBitrateKbps * 1000).coerceAtLeast(250_000)
         }
         val encoderFactory = DefaultEncoderFactory.Builder(context)
             .setRequestedVideoEncoderSettings(

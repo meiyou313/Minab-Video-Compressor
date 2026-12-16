@@ -56,13 +56,17 @@ object CompressionCoordinator {
     @Volatile
     private var lastPerVideoConfigs: Map<Int, CompressionConfig> = emptyMap()
 
+    @Volatile
+    private var lastCustomOutputName: String? = null
+
     fun currentQueue(): List<VideoInfo> = lastQueue
 
     fun startQueue(
         context: Context,
         videos: List<VideoInfo>,
         config: CompressionConfig,
-        perVideoConfigs: Map<Int, CompressionConfig> = emptyMap()
+        perVideoConfigs: Map<Int, CompressionConfig> = emptyMap(),
+        customOutputName: String? = null
     ) {
         if (videos.isEmpty()) return
         val appCtx = context.applicationContext
@@ -71,6 +75,7 @@ object CompressionCoordinator {
         lastQueue = videos
         lastConfig = config
         lastPerVideoConfigs = perVideoConfigs
+        lastCustomOutputName = customOutputName?.trim()?.takeIf { it.isNotBlank() }
 
         val sw = SoftwareFfmpegCompressor(appCtx)
         val hw = HardwareMedia3Compressor(appCtx)
@@ -154,12 +159,25 @@ object CompressionCoordinator {
 
                     val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1000L)
                     val compressedBytes = encodedFile.length()
-                    val galleryUri = outputManager.saveOutputFile(encodedFile, activeVideoName, ext, mime, OutputMode.MERGE_VIDEOS)
+                    val customBase = customOutputName?.trim()?.takeIf { it.isNotBlank() }
+                    val galleryUri = outputManager.saveOutputFile(
+                        tempFile = encodedFile,
+                        originalDisplayName = activeVideoName,
+                        ext = ext,
+                        mimeType = mime,
+                        outputMode = OutputMode.MERGE_VIDEOS,
+                        customFileName = customBase
+                    )
                     encodedFile.delete()
+                    val finalRecordName = if (customBase != null) {
+                        "${MediaStoreOutputManager.sanitizeOutputBaseName(customBase, ext)}.$ext"
+                    } else {
+                        activeVideoName
+                    }
 
                     val record = CompressionRecord(
                         id = UUID.randomUUID().toString(),
-                        fileName = activeVideoName,
+                        fileName = finalRecordName,
                         // Merged output combines multiple clips; leave sourceUriString blank so ResultScreen
                         // plays the merged output cleanly instead of comparing clip #1 against total duration.
                         sourceUriString = "",
@@ -253,18 +271,27 @@ object CompressionCoordinator {
 
                         val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1000L)
                         val compressedBytes = encodedFile.length()
+                        val customBase = customOutputName?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+                            if (videos.size > 1) "${raw}_${index + 1}" else raw
+                        }
                         val galleryUri = outputManager.saveOutputFile(
                             tempFile = encodedFile,
                             originalDisplayName = video.displayName,
                             ext = ext,
                             mimeType = mime,
-                            outputMode = effectiveConfig.outputMode
+                            outputMode = effectiveConfig.outputMode,
+                            customFileName = customBase
                         )
                         encodedFile.delete()
+                        val finalRecordName = if (customBase != null) {
+                            "${MediaStoreOutputManager.sanitizeOutputBaseName(customBase, ext)}.$ext"
+                        } else {
+                            video.displayName
+                        }
 
                         val record = CompressionRecord(
                             id = UUID.randomUUID().toString(),
-                            fileName = video.displayName,
+                            fileName = finalRecordName,
                             sourceUriString = video.uri?.toString().orEmpty(),
                             outputUriString = galleryUri.toString(),
                             originalBytes = video.sizeBytes,
@@ -447,7 +474,7 @@ object CompressionCoordinator {
 
     fun retryLast(context: Context) {
         if (lastQueue.isNotEmpty()) {
-            startQueue(context, lastQueue, lastConfig, lastPerVideoConfigs)
+            startQueue(context, lastQueue, lastConfig, lastPerVideoConfigs, lastCustomOutputName)
         }
     }
 

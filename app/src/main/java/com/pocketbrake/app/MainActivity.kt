@@ -109,11 +109,18 @@ class MainActivity : ComponentActivity() {
             val mediaInfoMimeFilter by viewModel.mediaInfoMimeFilter.collectAsStateWithLifecycle()
             val studioInitialProTab by viewModel.studioInitialProTab.collectAsStateWithLifecycle()
             val isFocusedToolMode by viewModel.isFocusedToolMode.collectAsStateWithLifecycle()
+            val homeTabIndex by viewModel.homeTabIndex.collectAsStateWithLifecycle()
 
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
+            var pendingDeleteIsOutput by remember { mutableStateOf(false) }
+            var pendingCustomOutputName by remember { mutableStateOf<String?>(null) }
             var pendingToolMode by remember { mutableStateOf(OutputMode.COMPRESS_VIDEO) }
             var pendingProTab by remember { mutableStateOf<Int?>(null) }
             var pendingFocusedTool by remember { mutableStateOf(false) }
+            var lastPickerSource by remember { mutableStateOf(PickerSource.NONE) }
+            var lastToolMode by remember { mutableStateOf(OutputMode.COMPRESS_VIDEO) }
+            var lastProTab by remember { mutableStateOf<Int?>(null) }
+            var lastFocusedTool by remember { mutableStateOf(false) }
             var askedNotifPermOnce by remember { mutableStateOf(false) }
             var askedLegacyStorageOnce by remember { mutableStateOf(false) }
             var pendingInstallApkFile by remember { mutableStateOf<java.io.File?>(null) }
@@ -161,6 +168,8 @@ class MainActivity : ComponentActivity() {
                 pendingFocusedTool = false
                 if (uri != null) {
                     viewModel.loadPickedVideos(listOf(uri), initialMode = mode, openProTab = proTab, focusedToolMode = focused)
+                } else if (route == AppRoute.STUDIO) {
+                    viewModel.navigateTo(AppRoute.HOME)
                 }
             }
 
@@ -175,6 +184,8 @@ class MainActivity : ComponentActivity() {
                 pendingFocusedTool = false
                 if (uri != null) {
                     viewModel.loadPickedVideos(listOf(uri), initialMode = mode, openProTab = proTab, focusedToolMode = focused)
+                } else if (route == AppRoute.STUDIO) {
+                    viewModel.navigateTo(AppRoute.HOME)
                 }
             }
 
@@ -189,6 +200,8 @@ class MainActivity : ComponentActivity() {
                 pendingFocusedTool = false
                 if (uris.isNotEmpty()) {
                     viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab, focusedToolMode = focused)
+                } else if (route == AppRoute.STUDIO) {
+                    viewModel.navigateTo(AppRoute.HOME)
                 }
             }
 
@@ -203,6 +216,58 @@ class MainActivity : ComponentActivity() {
                 pendingFocusedTool = false
                 if (uris.isNotEmpty()) {
                     viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab, focusedToolMode = focused)
+                } else if (route == AppRoute.STUDIO) {
+                    viewModel.navigateTo(AppRoute.HOME)
+                }
+            }
+
+            fun relaunchLastPickerOrGoHome() {
+                when (lastPickerSource) {
+                    PickerSource.SINGLE_GALLERY -> {
+                        pendingToolMode = OutputMode.COMPRESS_VIDEO
+                        pendingProTab = null
+                        pendingFocusedTool = false
+                        singleVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    }
+                    PickerSource.SINGLE_FILE -> {
+                        pendingToolMode = OutputMode.COMPRESS_VIDEO
+                        pendingProTab = null
+                        pendingFocusedTool = false
+                        singleFilePicker.launch(arrayOf("video/*"))
+                    }
+                    PickerSource.MULTI_GALLERY -> {
+                        pendingToolMode = OutputMode.COMPRESS_VIDEO
+                        pendingProTab = null
+                        pendingFocusedTool = false
+                        multiGalleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    }
+                    PickerSource.MULTI_FILE -> {
+                        pendingToolMode = OutputMode.COMPRESS_VIDEO
+                        pendingProTab = null
+                        pendingFocusedTool = false
+                        multiFilesPicker.launch(arrayOf("video/*"))
+                    }
+                    PickerSource.TOOL_GALLERY -> {
+                        pendingToolMode = lastToolMode
+                        pendingProTab = lastProTab
+                        pendingFocusedTool = lastFocusedTool
+                        if (lastToolMode == OutputMode.MERGE_VIDEOS) {
+                            multiGalleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        } else {
+                            singleVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        }
+                    }
+                    PickerSource.TOOL_FILE -> {
+                        pendingToolMode = lastToolMode
+                        pendingProTab = lastProTab
+                        pendingFocusedTool = lastFocusedTool
+                        if (lastToolMode == OutputMode.MERGE_VIDEOS) {
+                            multiFilesPicker.launch(arrayOf("video/*"))
+                        } else {
+                            singleFilePicker.launch(arrayOf("video/*"))
+                        }
+                    }
+                    PickerSource.NONE -> viewModel.navigateTo(AppRoute.HOME)
                 }
             }
 
@@ -291,16 +356,20 @@ class MainActivity : ComponentActivity() {
             val notifPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) {
+                val chosenName = pendingCustomOutputName
+                pendingCustomOutputName = null
                 window.decorView.post {
-                    viewModel.startCompression()
+                    viewModel.startCompression(chosenName)
                 }
             }
 
             val storagePermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) {
+                val chosenName = pendingCustomOutputName
+                pendingCustomOutputName = null
                 window.decorView.post {
-                    viewModel.startCompression()
+                    viewModel.startCompression(chosenName)
                 }
             }
 
@@ -316,10 +385,20 @@ class MainActivity : ComponentActivity() {
             ) { res ->
                 if (res.resultCode == Activity.RESULT_OK) {
                     pendingDeleteRecordId?.let { id ->
-                        viewModel.onOriginalDeleteConfirmed(id)
+                        if (pendingDeleteIsOutput) {
+                            viewModel.onOutputDeleteConfirmed(id)
+                            Toast.makeText(
+                                this@MainActivity,
+                                stringsFor(prefs.language).v3.outputDeletedToast,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            viewModel.onOriginalDeleteConfirmed(id)
+                        }
                     }
                 }
                 pendingDeleteRecordId = null
+                pendingDeleteIsOutput = false
             }
 
             LaunchedEffect(progress.state, progress.latestResult?.id) {
@@ -331,7 +410,7 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = route != AppRoute.HOME && route != AppRoute.PROCESSING) {
                 when (route) {
-                    AppRoute.STUDIO,
+                    AppRoute.STUDIO -> relaunchLastPickerOrGoHome()
                     AppRoute.SETTINGS,
                     AppRoute.AUDIO_STUDIO,
                     AppRoute.IMAGE_STUDIO,
@@ -381,28 +460,50 @@ class MainActivity : ComponentActivity() {
                                         recentRecords = prefs.recentRecords,
                                         activeProgress = progress,
                                         bugErrorCount = bugErrorCount,
+                                        activeTabIndex = homeTabIndex,
+                                        onSelectTab = { viewModel.setHomeTabIndex(it) },
                                         onOpenSettings = { viewModel.navigateTo(AppRoute.SETTINGS) },
                                         onPickSingleVideo = {
+                                            lastPickerSource = PickerSource.SINGLE_GALLERY
+                                            lastToolMode = OutputMode.COMPRESS_VIDEO
+                                            lastProTab = null
+                                            lastFocusedTool = false
                                             pendingToolMode = OutputMode.COMPRESS_VIDEO
                                             singleVideoPicker.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                             )
                                         },
                                         onPickSingleFile = {
+                                            lastPickerSource = PickerSource.SINGLE_FILE
+                                            lastToolMode = OutputMode.COMPRESS_VIDEO
+                                            lastProTab = null
+                                            lastFocusedTool = false
                                             pendingToolMode = OutputMode.COMPRESS_VIDEO
                                             singleFilePicker.launch(arrayOf("video/*"))
                                         },
                                         onPickBatchGallery = {
+                                            lastPickerSource = PickerSource.MULTI_GALLERY
+                                            lastToolMode = OutputMode.COMPRESS_VIDEO
+                                            lastProTab = null
+                                            lastFocusedTool = false
                                             pendingToolMode = OutputMode.COMPRESS_VIDEO
                                             multiGalleryPicker.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                             )
                                         },
                                         onPickBatchFiles = {
+                                            lastPickerSource = PickerSource.MULTI_FILE
+                                            lastToolMode = OutputMode.COMPRESS_VIDEO
+                                            lastProTab = null
+                                            lastFocusedTool = false
                                             pendingToolMode = OutputMode.COMPRESS_VIDEO
                                             multiFilesPicker.launch(arrayOf("video/*"))
                                         },
                                         onLaunchToolFromGallery = { toolMode, proTab ->
+                                            lastPickerSource = PickerSource.TOOL_GALLERY
+                                            lastToolMode = toolMode
+                                            lastProTab = proTab
+                                            lastFocusedTool = true
                                             pendingToolMode = toolMode
                                             pendingProTab = proTab
                                             pendingFocusedTool = true
@@ -417,6 +518,10 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         onLaunchToolFromFiles = { toolMode, proTab ->
+                                            lastPickerSource = PickerSource.TOOL_FILE
+                                            lastToolMode = toolMode
+                                            lastProTab = proTab
+                                            lastFocusedTool = true
                                             pendingToolMode = toolMode
                                             pendingProTab = proTab
                                             pendingFocusedTool = true
@@ -464,7 +569,7 @@ class MainActivity : ComponentActivity() {
                                         perVideoConfigs = perVideoConfigs,
                                         savedPresets = prefs.savedPresets,
                                         previewState = previewState,
-                                        onBack = { viewModel.navigateTo(AppRoute.HOME) },
+                                        onBack = { relaunchLastPickerOrGoHome() },
                                         onSetBatchIndividualMode = { viewModel.setBatchIndividualMode(it) },
                                         onSelectBatchVideoIndex = { viewModel.selectBatchVideoIndex(it) },
                                         onUpdateConfig = { viewModel.updateConfig(it) },
@@ -489,7 +594,7 @@ class MainActivity : ComponentActivity() {
                                             viewModel.openMediaInfo(uri, "video/*")
                                         },
                                         focusedToolMode = isFocusedToolMode,
-                                        onStartCompression = {
+                                        onStartCompression = { customName ->
                                             when {
                                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                                     !askedNotifPermOnce &&
@@ -498,6 +603,7 @@ class MainActivity : ComponentActivity() {
                                                         Manifest.permission.POST_NOTIFICATIONS
                                                     ) != PackageManager.PERMISSION_GRANTED -> {
                                                     askedNotifPermOnce = true
+                                                    pendingCustomOutputName = customName
                                                     notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                                 }
                                                 Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
@@ -507,9 +613,10 @@ class MainActivity : ComponentActivity() {
                                                         Manifest.permission.WRITE_EXTERNAL_STORAGE
                                                     ) != PackageManager.PERMISSION_GRANTED -> {
                                                     askedLegacyStorageOnce = true
+                                                    pendingCustomOutputName = customName
                                                     storagePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                                                 }
-                                                else -> viewModel.startCompression()
+                                                else -> viewModel.startCompression(customName)
                                             }
                                         }
                                     )
@@ -537,10 +644,18 @@ class MainActivity : ComponentActivity() {
                                             onShare = {
                                                 startActivity(viewModel.buildShareIntent(rec))
                                             },
-                                            onDeleteOriginal = {
-                                                when (val res = viewModel.deleteOriginal(rec)) {
+                                            onDeleteOutput = {
+                                                when (val res = viewModel.deleteOutput(rec)) {
+                                                    is MediaStoreOutputManager.DeleteResult.Deleted -> {
+                                                        Toast.makeText(
+                                                            this@MainActivity,
+                                                            stringsFor(prefs.language).v3.outputDeletedToast,
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
                                                     is MediaStoreOutputManager.DeleteResult.NeedsConsent -> {
                                                         pendingDeleteRecordId = rec.id
+                                                        pendingDeleteIsOutput = true
                                                         deleteConsentLauncher.launch(
                                                             IntentSenderRequest.Builder(res.intentSender).build()
                                                         )
@@ -695,4 +810,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private enum class PickerSource {
+    NONE,
+    SINGLE_GALLERY,
+    SINGLE_FILE,
+    MULTI_GALLERY,
+    MULTI_FILE,
+    TOOL_GALLERY,
+    TOOL_FILE
 }

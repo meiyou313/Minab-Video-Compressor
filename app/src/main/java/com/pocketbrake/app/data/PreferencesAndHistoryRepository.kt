@@ -233,6 +233,21 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         }
     }
 
+    suspend fun removeCompressionRecord(recordId: String) {
+        context.pocketBrakeDataStore.edit { prefs ->
+            val current = decodeRecords(prefs[Keys.HISTORY_JSON])
+            val removed = current.firstOrNull { it.id == recordId }
+            val updated = current.filterNot { it.id == recordId }
+            prefs[Keys.HISTORY_JSON] = encodeRecords(updated)
+            if (removed != null) {
+                val prevSaved = prefs[Keys.TOTAL_SAVED] ?: 0L
+                val prevCount = prefs[Keys.TOTAL_COUNT] ?: current.size
+                prefs[Keys.TOTAL_SAVED] = (prevSaved - removed.savedBytes).coerceAtLeast(0L)
+                prefs[Keys.TOTAL_COUNT] = (prevCount - 1).coerceAtLeast(0)
+            }
+        }
+    }
+
     private fun encodeConfigObj(c: CompressionConfig): JSONObject {
         return JSONObject().apply {
             put("preset", c.preset.name)

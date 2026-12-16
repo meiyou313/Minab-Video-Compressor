@@ -181,11 +181,12 @@ object HandBrakeCommandBuilder {
         if (mode == OutputMode.FREEFORM_CROP) {
             return CompressionConfig(
                 resolution = TargetResolution.ORIGINAL,
-                rf = 18,
+                rf = 21,
                 speed = EncoderSpeed.VERYFAST,
                 engine = CompressionEngine.HARDWARE_MEDIACODEC,
                 audioMode = AudioMode.COPY,
                 outputMode = OutputMode.FREEFORM_CROP,
+                cropForceReencode = false,
                 autoCrop = false,
                 trimStartMs = 0L,
                 trimEndMs = null,
@@ -209,6 +210,7 @@ object HandBrakeCommandBuilder {
         if (mode == OutputMode.LOSSLESS_TRIM) {
             return CompressionConfig(
                 outputMode = OutputMode.LOSSLESS_TRIM,
+                trimForceReencode = false,
                 resolution = TargetResolution.ORIGINAL,
                 rf = 18,
                 speed = EncoderSpeed.VERYFAST,
@@ -226,6 +228,7 @@ object HandBrakeCommandBuilder {
                 speed = EncoderSpeed.VERYFAST,
                 audioMode = AudioMode.COPY,
                 mergeForceReencode = false,
+                mergeMutedClipIndices = emptySet(),
                 trimStartMs = 0L,
                 trimEndMs = null,
                 allowUpscale = false
@@ -408,6 +411,7 @@ object HandBrakeCommandBuilder {
         if (config.mergeLayout != MergeLayout.SEQUENTIAL) return false
         if (config.mergeCrossfadeSec > 0.05f) return false
         if (config.mergeForceReencode) return false
+        if (config.mergeMutedClipIndices.isNotEmpty()) return false
         val first = videos.first()
         val baseCodec = normalizeCodecFamily(first.videoCodec)
         val baseHasAudio = first.audioTrackCount > 0
@@ -430,8 +434,30 @@ object HandBrakeCommandBuilder {
         }
     }
 
+    fun computeProportionalCropVideoKbps(video: VideoInfo, config: CompressionConfig): Int {
+        val rawTotalBps = if (video.bitrateBps > 0L) {
+            video.bitrateBps
+        } else {
+            ((video.sizeBytes * 8f) / video.durationSec.coerceAtLeast(1f)).toLong()
+        }
+        val audioBps = (video.audioBitrateKbps.coerceAtLeast(0) * 1000L)
+        val srcVideoBps = (rawTotalBps - audioBps)
+            .coerceAtLeast((rawTotalBps * 0.80f).toLong())
+            .coerceAtLeast(250_000L)
+        val area = if (config.freeformCrop.isActive) {
+            (config.freeformCrop.widthFraction * config.freeformCrop.heightFraction).coerceIn(0.15f, 1f)
+        } else {
+            1f
+        }
+        val scaledBps = (srcVideoBps * area.toDouble().pow(0.85)).toLong()
+            .coerceAtMost((srcVideoBps * 0.98).toLong())
+            .coerceIn(250_000L, 18_000_000L)
+        return (scaledBps / 1000L).toInt()
+    }
+
     fun canUseHardwareCrop(config: CompressionConfig, video: VideoInfo? = null): Boolean {
         if (config.outputMode != OutputMode.FREEFORM_CROP) return false
+        if (config.cropForceReencode) return false
         if (config.engine != CompressionEngine.HARDWARE_MEDIACODEC) return false
         if (config.container != OutputContainer.MP4) return false
         if (!config.freeformCrop.isActive) return false
@@ -527,18 +553,19 @@ object HandBrakeCommandBuilder {
 
         when (config.outputMode) {
             OutputMode.LOSSLESS_TRIM -> {
-                val cutFactor = if (config.cutMiddle) 0.96f else 1.0f
-                val outMb = (effOrigMb * cutFactor).coerceAtLeast(0.2f)
-                return CompressionEstimate(
-                    effectiveSourceMb = effOrigMb,
-                    effectiveDurationSec = effSec,
-                    estimatedOutputMb = outMb,
-                    savingsPercent = if (video.sizeMb > 0f) ((1f - outMb / video.sizeMb) * 100f).roundToInt().coerceIn(0, 99) else 0,
-                    estimatedSpeedFps = if (config.cutMiddle) 90 else 900,
-                    estimatedTimeSec = if (config.cutMiddle) (effSec * 0.25f).roundToInt().coerceAtLeast(2) else 2,
-                    targetVideoBitrateKbps = (video.bitrateBps / 1000L).toInt().coerceAtLeast(500),
-                    estimatedVmaf = if (config.cutMiddle) 98.5f else 100f
-                )
+                if (!config.trimForceReencode) {
+                    val outMb = effOrigMb.coerceAtLeast(0.2f)
+                    return CompressionEstimate(
+                        effectiveSourceMb = effOrigMb,
+                        effectiveDurationSec = effSec,
+                        estimatedOutputMb = outMb,
+                        savingsPercent = if (video.sizeMb > 0f) ((1f - outMb / video.sizeMb) * 100f).roundToInt().coerceIn(0, 99) else 0,
+                        estimatedSpeedFps = 900,
+                        estimatedTimeSec = if (config.cutMiddle) 3 else 2,
+                        targetVideoBitrateKbps = (video.bitrateBps / 1000L).toInt().coerceAtLeast(500),
+                        estimatedVmaf = 100f
+                    )
+                }
             }
             OutputMode.LOSSLESS_REMUX -> {
                 return CompressionEstimate(
@@ -604,10 +631,11 @@ object HandBrakeCommandBuilder {
                 )
             }
             OutputMode.FREEFORM_CROP -> {
-                val fc = config.freeformCrop
-                val area = if (fc.isActive) (fc.widthFraction * fc.heightFraction).coerceIn(0.15f, 1f) else 1f
-                if (config.rf <= 18 && config.resolution == TargetResolution.ORIGINAL && !config.allowUpscale) {
-                    val outMb = (effOrigMb * area * 0.96f).coerceAtLeast(0.2f)
+                if (!config.cropForceReencode) {
+                    val targetVideoKbps = computeProportionalCropVideoKbps(video, config)
+                    val audioKbps = if (config.audioMode == AudioMode.MUTE) 0 else video.audioBitrateKbps.coerceIn(64, 256)
+                    val outMb = (((targetVideoKbps + audioKbps) * effSec) / 8192f)
+                        .coerceIn(0.15f, (effOrigMb * 0.98f).coerceAtLeast(0.15f))
                     val sav = ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(0, 95)
                     return CompressionEstimate(
                         effectiveSourceMb = effOrigMb,
@@ -616,7 +644,7 @@ object HandBrakeCommandBuilder {
                         savingsPercent = sav,
                         estimatedSpeedFps = if (canUseHardwareCrop(config, video)) 160 else 42,
                         estimatedTimeSec = (effSec / if (canUseHardwareCrop(config, video)) 5f else 1.4f).roundToInt().coerceAtLeast(2),
-                        targetVideoBitrateKbps = ((video.bitrateBps / 1000L).toFloat() * area).roundToInt().coerceAtLeast(400),
+                        targetVideoBitrateKbps = targetVideoKbps,
                         estimatedVmaf = 98f
                     )
                 }
@@ -1067,7 +1095,7 @@ object HandBrakeCommandBuilder {
                 }
 
                 OutputMode.LOSSLESS_TRIM -> {
-                    if (!hasCutMiddle) {
+                    if (!config.trimForceReencode && !hasCutMiddle) {
                         args.add("-map")
                         args.add("0:v:0")
                         if (config.audioMode != AudioMode.MUTE) {
@@ -1085,8 +1113,7 @@ object HandBrakeCommandBuilder {
                         args.add(outputPath)
                         return args
                     }
-                    // When cutMiddle is enabled with one or more cut segments, fall through
-                    // to the filter_complex multi-segment concat path below (RF 18, veryfast).
+                    // When cutMiddle or trimForceReencode is enabled, fall through to encoding.
                 }
 
                 OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> {
@@ -1412,8 +1439,18 @@ object HandBrakeCommandBuilder {
         val isWebm = config.container == OutputContainer.WEBM
         val use10Bit = config.tenBitColor && (config.codec == VideoCodec.H265 || config.codec == VideoCodec.AV1)
 
-        val effectiveRf = if (config.outputMode == OutputMode.LOSSLESS_TRIM && hasCutMiddle) 18 else config.rf
-        val effectiveSpeed = if (config.outputMode == OutputMode.LOSSLESS_TRIM && hasCutMiddle) EncoderSpeed.VERYFAST else config.speed
+        val isLosslessTrimReencodeFallback = config.outputMode == OutputMode.LOSSLESS_TRIM && hasCutMiddle && !config.trimForceReencode
+        val isProportionalCropFallback = config.outputMode == OutputMode.FREEFORM_CROP && !config.cropForceReencode
+        val effectiveRf = when {
+            isLosslessTrimReencodeFallback -> 18
+            isProportionalCropFallback -> 21
+            else -> config.rf
+        }
+        val effectiveSpeed = when {
+            isLosslessTrimReencodeFallback || isProportionalCropFallback -> EncoderSpeed.VERYFAST
+            else -> config.speed
+        }
+        val cropMaxrateKbps = if (isProportionalCropFallback) computeProportionalCropVideoKbps(video, config) else null
 
         if (isWebm && config.codec != VideoCodec.AV1) {
             // WebM natively uses VP9 or AV1
@@ -1447,6 +1484,12 @@ object HandBrakeCommandBuilder {
                     } else {
                         args.add("-crf")
                         args.add(effectiveRf.toString())
+                        if (cropMaxrateKbps != null) {
+                            args.add("-maxrate")
+                            args.add("${cropMaxrateKbps}k")
+                            args.add("-bufsize")
+                            args.add("${cropMaxrateKbps * 2}k")
+                        }
                     }
                     args.add("-preset")
                     args.add(effectiveSpeed.ffmpegPreset)
@@ -1468,10 +1511,16 @@ object HandBrakeCommandBuilder {
                         args.add("${est.targetVideoBitrateKbps}k")
                     } else {
                         args.add("-crf")
-                        args.add(config.rf.toString())
+                        args.add(effectiveRf.toString())
+                        if (cropMaxrateKbps != null) {
+                            args.add("-maxrate")
+                            args.add("${cropMaxrateKbps}k")
+                            args.add("-bufsize")
+                            args.add("${cropMaxrateKbps * 2}k")
+                        }
                     }
                     args.add("-preset")
-                    args.add(config.speed.ffmpegPreset)
+                    args.add(effectiveSpeed.ffmpegPreset)
                     if (config.tune == EncoderTune.ANIMATION || config.tune == EncoderTune.GRAIN || config.tune == EncoderTune.FAST_DECODE) {
                         config.tune.ffmpegValue?.let { tuneVal ->
                             args.add("-tune")

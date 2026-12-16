@@ -71,6 +71,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -129,6 +130,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.pocketbrake.app.engine.AudioStudioEngine
@@ -141,6 +143,7 @@ import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CutRange
+import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
@@ -155,6 +158,8 @@ import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
 import com.pocketbrake.app.ui.components.EditorialSkeletonBlock
 import com.pocketbrake.app.ui.components.FilmstripTrimTimeline
+import com.pocketbrake.app.ui.components.LiveAudioPreviewEffects
+import com.pocketbrake.app.ui.components.OutputFileNameDialog
 import com.pocketbrake.app.ui.components.SegmentOption
 import com.pocketbrake.app.ui.components.TactileChip
 import com.pocketbrake.app.ui.components.TickedValueSlider
@@ -203,7 +208,7 @@ fun StudioScreen(
     onPickWatermarkImage: () -> Unit,
     onRun5sTest: () -> Unit,
     onDismiss5sTest: () -> Unit,
-    onStartCompression: () -> Unit,
+    onStartCompression: (String?) -> Unit,
     initialOpenProTab: Int? = null,
     onConsumeInitialProTab: () -> Unit = {},
     onPickCustomAudio: () -> Unit = {},
@@ -226,6 +231,8 @@ fun StudioScreen(
         )
     }
     var showOptionalCompression by remember { mutableStateOf(false) }
+    var showCropFineTune by remember { mutableStateOf(false) }
+    var showOutputNameDialog by remember { mutableStateOf(false) }
     var showProSheet by remember { mutableStateOf(false) }
     var proSheetInitialTab by remember { mutableStateOf(0) }
     var showPresetsMenu by remember { mutableStateOf(false) }
@@ -608,191 +615,277 @@ fun StudioScreen(
                         }
                     }
 
-                    Column(
+                    val controlsScroll = rememberScrollState()
+                    val collapseFrac = (controlsScroll.value / 260f).coerceIn(0f, 1f)
+                    val isCropMode = config.outputMode == OutputMode.FREEFORM_CROP
+                    val isMergeMode = config.outputMode == OutputMode.MERGE_VIDEOS && videos.size > 1
+                    val pinnedPreviewHeight = when {
+                        isMergeMode -> (196f - 62f * collapseFrac).dp
+                        isCropMode -> (228f - 80f * collapseFrac).dp
+                        else -> (184f - 62f * collapseFrac).dp
+                    }
+
+                    // 1. Pinned Collapsing Live Preview Stage (stays visible while scrolling!)
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = MinabSpace.Lg, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = MinabSpace.Lg)
+                            .padding(top = 4.dp, bottom = 6.dp)
                     ) {
-                        // 1. Live Preview Stage (Merge Layout Preview / Interactive Freeform Crop / Synced Trim Player)
-                        if (config.outputMode == OutputMode.MERGE_VIDEOS && videos.size > 1) {
+                        if (isMergeMode) {
                             MergeLayoutPreviewBox(
                                 videos = videos,
                                 layout = config.mergeLayout,
-                                previewLabel = strings.v3.mergePreviewLabel
+                                previewLabel = strings.v3.mergePreviewLabel,
+                                height = pinnedPreviewHeight,
+                                mutedIndices = config.mergeMutedClipIndices,
+                                onToggleClipMute = { idx ->
+                                    val nextMuted = if (idx in config.mergeMutedClipIndices) {
+                                        config.mergeMutedClipIndices - idx
+                                    } else {
+                                        config.mergeMutedClipIndices + idx
+                                    }
+                                    onUpdateConfig(config.copy(mergeMutedClipIndices = nextMuted))
+                                }
                             )
                         } else {
-                        val isCropMode = config.outputMode == OutputMode.FREEFORM_CROP
-                        val previewHeight = if (isCropMode) 236.dp else 186.dp
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(previewHeight)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xFF0A0B0D))
-                        ) {
-                            if (isInlinePlaying && primaryVideo.uri != null && !isCropMode) {
-                                val context = LocalContext.current
-                                val latestCfg by rememberUpdatedState(config)
-                                val inlineExo = remember(primaryVideo.uri) {
-                                    ExoPlayer.Builder(context).build().apply {
-                                        setMediaItem(MediaItem.fromUri(primaryVideo.uri))
-                                        repeatMode = ExoPlayer.REPEAT_MODE_ONE
-                                        prepare()
-                                        if (latestCfg.trimStartMs > 0L && !latestCfg.cutMiddle) {
-                                            seekTo(latestCfg.trimStartMs)
-                                        }
-                                        playWhenReady = true
-                                    }
-                                }
-                                LaunchedEffect(inlineExo, lastTrimSeekMs) {
-                                    if (lastTrimSeekMs >= 0L) {
-                                        inlineExo.seekTo(lastTrimSeekMs)
-                                    }
-                                }
-                                LaunchedEffect(inlineExo) {
-                                    while (true) {
-                                        val cfg = latestCfg
-                                        val totalDur = primaryVideo.durationMs.coerceAtLeast(1000L)
-                                        val pos = inlineExo.currentPosition
-                                        if (cfg.cutMiddle) {
-                                            val cuts = HandBrakeCommandBuilder.normalizeCutRanges(
-                                                totalDur, cfg.cutRanges, cfg.trimStartMs, cfg.trimEndMs
-                                            )
-                                            val insideCut = cuts.firstOrNull { pos >= it.startMs && pos < it.endMs }
-                                            if (insideCut != null) {
-                                                inlineExo.seekTo(insideCut.endMs.coerceAtMost(totalDur - 50L))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(pinnedPreviewHeight)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFF0A0B0D))
+                            ) {
+                                if (primaryVideo.uri != null && !isCropMode) {
+                                    val context = LocalContext.current
+                                    val latestCfg by rememberUpdatedState(config)
+                                    val inlineExo = remember(primaryVideo.uri) {
+                                        ExoPlayer.Builder(context).build().apply {
+                                            setMediaItem(MediaItem.fromUri(primaryVideo.uri))
+                                            repeatMode = ExoPlayer.REPEAT_MODE_ONE
+                                            prepare()
+                                            if (latestCfg.trimStartMs > 0L && !latestCfg.cutMiddle) {
+                                                seekTo(latestCfg.trimStartMs)
                                             }
-                                        } else {
-                                            val s = cfg.trimStartMs.coerceIn(0L, totalDur - 500L)
-                                            val e = (cfg.trimEndMs ?: totalDur).coerceIn(s + 500L, totalDur)
-                                            if (pos < s - 120L || pos >= e) {
-                                                inlineExo.seekTo(s)
+                                            playWhenReady = false
+                                        }
+                                    }
+                                    val liveAudioFx = remember(inlineExo) { LiveAudioPreviewEffects() }
+                                    LaunchedEffect(
+                                        inlineExo,
+                                        config.speedMultiplier,
+                                        config.extractAudioBoostDb,
+                                        config.audioNormalize,
+                                        config.audioDenoise,
+                                        config.outputMode
+                                    ) {
+                                        val isExtract = config.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
+                                            config.outputMode == OutputMode.EXTRACT_AUDIO_M4A
+                                        liveAudioFx.apply(
+                                            player = inlineExo,
+                                            speedMultiplier = config.speedMultiplier,
+                                            boostDb = if (isExtract) config.extractAudioBoostDb else 0f,
+                                            normalize = config.audioNormalize,
+                                            denoise = config.audioDenoise
+                                        )
+                                    }
+                                    LaunchedEffect(inlineExo, lastTrimSeekMs) {
+                                        if (lastTrimSeekMs >= 0L) {
+                                            inlineExo.seekTo(lastTrimSeekMs)
+                                        }
+                                    }
+                                    LaunchedEffect(inlineExo) {
+                                        while (true) {
+                                            if (inlineExo.isPlaying) {
+                                                val cfg = latestCfg
+                                                val totalDur = primaryVideo.durationMs.coerceAtLeast(1000L)
+                                                val pos = inlineExo.currentPosition
+                                                if (cfg.cutMiddle) {
+                                                    val cuts = HandBrakeCommandBuilder.normalizeCutRanges(
+                                                        totalDur, cfg.cutRanges, cfg.trimStartMs, cfg.trimEndMs
+                                                    )
+                                                    val insideCut = cuts.firstOrNull { pos >= it.startMs && pos < it.endMs }
+                                                    if (insideCut != null) {
+                                                        inlineExo.seekTo(insideCut.endMs.coerceAtMost(totalDur - 50L))
+                                                    }
+                                                } else {
+                                                    val s = cfg.trimStartMs.coerceIn(0L, totalDur - 500L)
+                                                    val e = (cfg.trimEndMs ?: totalDur).coerceIn(s + 500L, totalDur)
+                                                    if (pos < s - 120L || pos >= e) {
+                                                        inlineExo.seekTo(s)
+                                                    }
+                                                }
+                                            }
+                                            delay(120L)
+                                        }
+                                    }
+                                    DisposableEffect(inlineExo) {
+                                        val listener = object : Player.Listener {
+                                            override fun onIsPlayingChanged(playing: Boolean) {
+                                                isInlinePlaying = playing
                                             }
                                         }
-                                        delay(120L)
-                                    }
-                                }
-                                DisposableEffect(inlineExo) { onDispose { inlineExo.release() } }
-                                AndroidView(
-                                    factory = { ctx ->
-                                        PlayerView(ctx).apply {
-                                            player = inlineExo
-                                            useController = true
-                                            layoutParams = FrameLayout.LayoutParams(
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                                ViewGroup.LayoutParams.MATCH_PARENT
-                                            )
+                                        inlineExo.addListener(listener)
+                                        onDispose {
+                                            inlineExo.removeListener(listener)
+                                            liveAudioFx.release()
+                                            inlineExo.release()
                                         }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                if (primaryVideo.thumbnail != null) {
-                                    Image(
-                                        bitmap = primaryVideo.thumbnail.asImageBitmap(),
-                                        contentDescription = null,
-                                        contentScale = if (isCropMode) ContentScale.Fit else ContentScale.Crop,
+                                    }
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            PlayerView(ctx).apply {
+                                                player = inlineExo
+                                                useController = false
+                                                layoutParams = FrameLayout.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                            }
+                                        },
+                                        update = { pv ->
+                                            pv.useController = isInlinePlaying
+                                        },
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                } else {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.Movie, contentDescription = null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(38.dp))
-                                    }
-                                }
-
-                                if (primaryVideo.uri != null && !isCropMode) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.White.copy(alpha = 0.94f),
-                                        shadowElevation = 4.dp,
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                if (!config.cutMiddle && config.trimStartMs > 0L) {
-                                                    lastTrimSeekMs = config.trimStartMs
+                                    if (!isInlinePlaying) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.94f),
+                                            shadowElevation = 4.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(46.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    if (!config.cutMiddle && config.trimStartMs > 0L && inlineExo.currentPosition < config.trimStartMs) {
+                                                        inlineExo.seekTo(config.trimStartMs)
+                                                    }
+                                                    inlineExo.playWhenReady = true
+                                                    isInlinePlaying = true
                                                 }
-                                                isInlinePlaying = true
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF101216), modifier = Modifier.size(25.dp))
                                             }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF101216), modifier = Modifier.size(26.dp))
+                                        }
+                                    }
+                                } else {
+                                    if (primaryVideo.thumbnail != null) {
+                                        Image(
+                                            bitmap = primaryVideo.thumbnail.asImageBitmap(),
+                                            contentDescription = null,
+                                            contentScale = if (isCropMode) ContentScale.Fit else ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.Movie, contentDescription = null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(38.dp))
                                         }
                                     }
                                 }
-                            }
 
-                            // Item #8: Interactive Direct-Drag Freeform Crop Overlay fitted to exact video aspect ratio
-                            if (isCropMode) {
-                                InteractiveCropOverlay(
-                                    videoWidth = primaryVideo.width,
-                                    videoHeight = primaryVideo.height,
-                                    crop = config.freeformCrop,
-                                    onCropChange = { newCrop ->
-                                        onUpdateConfig(config.copy(freeformCrop = newCrop, aspectCrop = AspectCropPreset.NONE))
-                                    },
-                                    accentColor = colors.success
-                                )
-                            }
-
-                            Box(modifier = Modifier.align(Alignment.TopStart).padding(10.dp)) {
-                                StudioMonoBadge(ltrIsolate(formatClockMs(primaryVideo.durationMs)))
-                            }
-
-                            // Item #4: Structured 3-line labeled micro metadata badge at top-right
-                            Surface(
-                                shape = RoundedCornerShape(MinabRadius.Control),
-                                color = Color.Black.copy(alpha = 0.68f),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(10.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                                ) {
-                                    Text(
-                                        text = ltrIsolate("Res: ${primaryVideo.resolutionBadge}"),
-                                        style = MinabMono.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = ltrIsolate("Audio: ${primaryVideo.audioBitrateKbps}k"),
-                                        style = MinabMono.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                        color = Color.White.copy(alpha = 0.90f)
-                                    )
-                                    Text(
-                                        text = ltrIsolate("Size: ${formatMb(primaryVideo.sizeMb)}"),
-                                        style = MinabMono.bodySmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                        color = Color.White.copy(alpha = 0.90f)
+                                // Interactive Direct-Drag Freeform Crop Overlay fitted to exact video aspect ratio
+                                if (isCropMode) {
+                                    InteractiveCropOverlay(
+                                        videoWidth = primaryVideo.width,
+                                        videoHeight = primaryVideo.height,
+                                        crop = config.freeformCrop,
+                                        onCropChange = { newCrop ->
+                                            onUpdateConfig(config.copy(freeformCrop = newCrop, aspectCrop = AspectCropPreset.NONE))
+                                        },
+                                        accentColor = colors.success
                                     )
                                 }
-                            }
 
-                            val trimActive = showTrim || config.trimStartMs > 0L || config.trimEndMs != null
-                            Surface(
-                                shape = CircleShape,
-                                color = if (trimActive) colors.accent else Color.Black.copy(alpha = 0.65f),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(10.dp)
-                                    .clip(CircleShape)
-                                    .clickable { showTrim = !showTrim }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Box(modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
+                                    StudioMonoBadge(ltrIsolate(formatClockMs(primaryVideo.durationMs)))
+                                }
+
+                                // Structured 3-line labeled micro metadata badge at top-right
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Control),
+                                    color = Color.Black.copy(alpha = 0.68f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                    Text(strings.trimLabel, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = ltrIsolate("Res: ${primaryVideo.resolutionBadge}"),
+                                            style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, lineHeight = 11.5.sp),
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = ltrIsolate("Audio: ${primaryVideo.audioBitrateKbps}k"),
+                                            style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, lineHeight = 11.5.sp),
+                                            color = Color.White.copy(alpha = 0.90f)
+                                        )
+                                        Text(
+                                            text = ltrIsolate("Size: ${formatMb(primaryVideo.sizeMb)}"),
+                                            style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, lineHeight = 11.5.sp),
+                                            color = Color.White.copy(alpha = 0.90f)
+                                        )
+                                    }
+                                }
+
+                                // Live active audio FX pills at bottom-left
+                                val fxBadges = buildList {
+                                    if (abs(config.speedMultiplier - 1f) >= 0.02f) add(String.format(Locale.US, "%.2f×", config.speedMultiplier))
+                                    if ((config.outputMode == OutputMode.EXTRACT_AUDIO_MP3 || config.outputMode == OutputMode.EXTRACT_AUDIO_M4A) && abs(config.extractAudioBoostDb) >= 0.5f) {
+                                        add(String.format(Locale.US, "%+.0fdB", config.extractAudioBoostDb))
+                                    }
+                                    if (config.audioNormalize) add("Norm")
+                                    if (config.audioDenoise) add("Denoise")
+                                }
+                                if (fxBadges.isNotEmpty() && !isCropMode) {
+                                    Surface(
+                                        shape = RoundedCornerShape(MinabRadius.Micro),
+                                        color = colors.accent.copy(alpha = 0.88f),
+                                        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                                    ) {
+                                        Text(
+                                            text = ltrIsolate(fxBadges.joinToString(" · ")),
+                                            style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+
+                                val trimActive = showTrim || config.trimStartMs > 0L || config.trimEndMs != null
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (trimActive) colors.accent else Color.Black.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showTrim = !showTrim }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                        Text(strings.trimLabel, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                                    }
                                 }
                             }
                         }
-                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(controlsScroll)
+                            .padding(horizontal = MinabSpace.Lg, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
 
                         AnimatedVisibility(
                             visible = showTrim && config.outputMode != OutputMode.MERGE_VIDEOS,
@@ -823,6 +916,28 @@ fun StudioScreen(
                                         height = 34.dp,
                                         compact = true
                                     )
+                                }
+                                if (config.cutMiddle && (config.outputMode == OutputMode.COMPRESS_VIDEO || config.outputMode == OutputMode.LOSSLESS_TRIM)) {
+                                    Text(
+                                        text = strings.v3.deleteMiddleHint,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = colors.danger.copy(alpha = 0.9f)
+                                    )
+                                }
+                                if (config.outputMode == OutputMode.LOSSLESS_TRIM && !showOptionalCompression) {
+                                    Surface(
+                                        shape = RoundedCornerShape(MinabRadius.Micro),
+                                        color = colors.success.copy(alpha = 0.13f),
+                                        border = BorderStroke(1.dp, colors.success.copy(alpha = 0.42f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = strings.v3.losslessCutBadge,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.success,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
                                 FilmstripTrimTimeline(
                                     frames = primaryVideo.filmstripFrames,
@@ -1056,6 +1171,25 @@ fun StudioScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Row {
+                                                val isClipMuted = idx in config.mergeMutedClipIndices
+                                                IconButton(
+                                                    onClick = {
+                                                        val nextMuted = if (isClipMuted) {
+                                                            config.mergeMutedClipIndices - idx
+                                                        } else {
+                                                            config.mergeMutedClipIndices + idx
+                                                        }
+                                                        onUpdateConfig(config.copy(mergeMutedClipIndices = nextMuted))
+                                                    },
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isClipMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                                        contentDescription = if (isClipMuted) strings.v3.mergeAudioMutedLabel else strings.v3.mergeAudioOnLabel,
+                                                        tint = if (isClipMuted) colors.danger else colors.success,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
                                                 IconButton(
                                                     onClick = { onMoveBatchVideo(idx, idx - 1) },
                                                     enabled = idx > 0,
@@ -1305,26 +1439,62 @@ fun StudioScreen(
                                             )
                                         }
                                     }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Left", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
-                                        Text(ltrIsolate("${(fc.left * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showCropFineTune = !showCropFineTune }
+                                            .padding(vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = strings.v3.cropFineTuneLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.inkSecondary
+                                        )
+                                        Icon(
+                                            imageVector = if (showCropFineTune) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
-                                    Slider(value = fc.left, valueRange = 0f..(fc.right - 0.15f).coerceAtLeast(0.05f), onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(left = it), aspectCrop = AspectCropPreset.NONE)) })
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Right", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
-                                        Text(ltrIsolate("${(fc.right * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
+                                    AnimatedVisibility(visible = showCropFineTune) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                CompactEdgeSlider(
+                                                    label = "L",
+                                                    value = fc.left,
+                                                    valueRange = 0f..(fc.right - 0.15f).coerceAtLeast(0.05f),
+                                                    onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(left = it), aspectCrop = AspectCropPreset.NONE)) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                CompactEdgeSlider(
+                                                    label = "R",
+                                                    value = fc.right,
+                                                    valueRange = (fc.left + 0.15f).coerceAtMost(0.95f)..1f,
+                                                    onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(right = it), aspectCrop = AspectCropPreset.NONE)) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                CompactEdgeSlider(
+                                                    label = "T",
+                                                    value = fc.top,
+                                                    valueRange = 0f..(fc.bottom - 0.15f).coerceAtLeast(0.05f),
+                                                    onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(top = it), aspectCrop = AspectCropPreset.NONE)) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                CompactEdgeSlider(
+                                                    label = "B",
+                                                    value = fc.bottom,
+                                                    valueRange = (fc.top + 0.15f).coerceAtMost(0.95f)..1f,
+                                                    onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(bottom = it), aspectCrop = AspectCropPreset.NONE)) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
                                     }
-                                    Slider(value = fc.right, valueRange = (fc.left + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(right = it), aspectCrop = AspectCropPreset.NONE)) })
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Top", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
-                                        Text(ltrIsolate("${(fc.top * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
-                                    }
-                                    Slider(value = fc.top, valueRange = 0f..(fc.bottom - 0.15f).coerceAtLeast(0.05f), onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(top = it), aspectCrop = AspectCropPreset.NONE)) })
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Bottom", style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
-                                        Text(ltrIsolate("${(fc.bottom * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
-                                    }
-                                    Slider(value = fc.bottom, valueRange = (fc.top + 0.15f).coerceAtMost(0.95f)..1f, onValueChange = { onUpdateConfig(config.copy(freeformCrop = fc.copy(bottom = it), aspectCrop = AspectCropPreset.NONE)) })
                                 }
                             }
                         }
@@ -1343,9 +1513,10 @@ fun StudioScreen(
                             )
                         }
 
-                        // Optional compression switch in focused mode for Crop & Merge
+                        // Optional compression switch in focused mode for Trim, Crop & Merge
                         val supportsOptionalCompress = focusedToolMode && (
-                            config.outputMode == OutputMode.FREEFORM_CROP ||
+                            config.outputMode == OutputMode.LOSSLESS_TRIM ||
+                                config.outputMode == OutputMode.FREEFORM_CROP ||
                                 config.outputMode == OutputMode.MERGE_VIDEOS
                             )
                         if (supportsOptionalCompress) {
@@ -1359,15 +1530,38 @@ fun StudioScreen(
                                     checked = showOptionalCompression,
                                     onCheckedChange = { enabled ->
                                         showOptionalCompression = enabled
-                                        if (config.outputMode == OutputMode.MERGE_VIDEOS) {
-                                            onUpdateConfig(config.copy(mergeForceReencode = enabled))
-                                        } else if (config.outputMode == OutputMode.FREEFORM_CROP) {
-                                            onUpdateConfig(
+                                        when (config.outputMode) {
+                                            OutputMode.MERGE_VIDEOS -> onUpdateConfig(config.copy(mergeForceReencode = enabled))
+                                            OutputMode.FREEFORM_CROP -> onUpdateConfig(
                                                 config.copy(
+                                                    cropForceReencode = enabled,
                                                     engine = if (enabled) CompressionEngine.SOFTWARE_FFMPEG else CompressionEngine.HARDWARE_MEDIACODEC,
-                                                    rf = if (enabled) 26 else 18
+                                                    rf = if (enabled) 26 else 21
                                                 )
                                             )
+                                            OutputMode.LOSSLESS_TRIM -> {
+                                                if (enabled) {
+                                                    onUpdateConfig(
+                                                        config.copy(
+                                                            trimForceReencode = true,
+                                                            resolution = HandBrakeCommandBuilder.recommendedResolution(primaryVideo),
+                                                            rf = HandBrakeCommandBuilder.recommendedRf(primaryVideo),
+                                                            speed = EncoderSpeed.MEDIUM
+                                                        )
+                                                    )
+                                                } else {
+                                                    onUpdateConfig(
+                                                        config.copy(
+                                                            trimForceReencode = false,
+                                                            resolution = TargetResolution.ORIGINAL,
+                                                            audioMode = AudioMode.COPY,
+                                                            rf = 18,
+                                                            speed = EncoderSpeed.VERYFAST
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            else -> Unit
                                         }
                                     }
                                 )
@@ -1977,7 +2171,7 @@ fun StudioScreen(
                                 accentOverride = if (isHw) colors.hardwareAccent else colors.accent,
                                 onClick = {
                                     isInlinePlaying = false
-                                    onStartCompression()
+                                    showOutputNameDialog = true
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 height = 52.dp
@@ -2032,7 +2226,7 @@ fun StudioScreen(
                             onCompressNow = {
                                 isInlinePlaying = false
                                 showProSheet = false
-                                onStartCompression()
+                                showOutputNameDialog = true
                             }
                         )
                     }
@@ -2165,12 +2359,71 @@ fun StudioScreen(
                 confirmButton = {
                     TextButton(onClick = {
                         onDismiss5sTest()
-                        onStartCompression()
+                        onStartCompression(null)
                     }) { Text(strings.test5sUseAndStart, color = colors.accent, fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = { TextButton(onClick = onDismiss5sTest) { Text(strings.close) } }
             )
         }
+    }
+
+    if (showOutputNameDialog && primaryVideo != null) {
+        val defaultBase = if (config.outputMode == OutputMode.MERGE_VIDEOS && videos.size > 1) {
+            "${primaryVideo.displayName.substringBeforeLast(".")}_merged"
+        } else {
+            "${primaryVideo.displayName.substringBeforeLast(".")}_Minab"
+        }
+        OutputFileNameDialog(
+            initialBaseName = defaultBase,
+            extension = HandBrakeCommandBuilder.outputExtension(config),
+            title = strings.v3.outputNameDialogTitle,
+            hint = strings.v3.outputNameHint,
+            confirmLabel = strings.v3.outputNameConfirmBtn,
+            cancelLabel = strings.cancelBtn,
+            onDismiss = { showOutputNameDialog = false },
+            onConfirm = { customName ->
+                showOutputNameDialog = false
+                onStartCompression(customName)
+            }
+        )
+    }
+}
+
+@Composable
+private fun CompactEdgeSlider(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMinabColors.current
+    Row(
+        modifier = modifier.height(26.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            style = MinabMono.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+            color = colors.inkSecondary
+        )
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            valueRange = valueRange,
+            onValueChange = onValueChange,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.success,
+                activeTrackColor = colors.success,
+                inactiveTrackColor = colors.borderStrong
+            ),
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = ltrIsolate("${(value * 100).roundToInt()}%"),
+            style = MinabMono.bodySmall.copy(fontSize = 9.5.sp),
+            color = colors.accent
+        )
     }
 }
 
@@ -2510,7 +2763,10 @@ private fun InteractiveCropOverlay(
 private fun MergeLayoutPreviewBox(
     videos: List<VideoInfo>,
     layout: MergeLayout,
-    previewLabel: String
+    previewLabel: String,
+    height: androidx.compose.ui.unit.Dp = 198.dp,
+    mutedIndices: Set<Int> = emptySet(),
+    onToggleClipMute: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val colors = LocalMinabColors.current
@@ -2519,7 +2775,7 @@ private fun MergeLayoutPreviewBox(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(198.dp)
+            .height(height)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xFF0A0B0D))
     ) {
@@ -2553,7 +2809,6 @@ private fun MergeLayoutPreviewBox(
                         ExoPlayer.Builder(context).build().apply {
                             setMediaItem(MediaItem.fromUri(firstUri))
                             repeatMode = ExoPlayer.REPEAT_MODE_ONE
-                            volume = 0.7f
                             prepare()
                             playWhenReady = true
                         }
@@ -2562,10 +2817,13 @@ private fun MergeLayoutPreviewBox(
                         ExoPlayer.Builder(context).build().apply {
                             setMediaItem(MediaItem.fromUri(secondUri))
                             repeatMode = ExoPlayer.REPEAT_MODE_ONE
-                            volume = 0.7f
                             prepare()
                             playWhenReady = true
                         }
+                    }
+                    LaunchedEffect(p1, p2, mutedIndices) {
+                        p1.volume = if (0 in mutedIndices) 0f else 0.75f
+                        p2.volume = if (1 in mutedIndices) 0f else 0.75f
                     }
                     DisposableEffect(p1, p2) {
                         onDispose {
@@ -2575,15 +2833,43 @@ private fun MergeLayoutPreviewBox(
                     }
                     if (layout == MergeLayout.SIDE_BY_SIDE) {
                         Row(modifier = Modifier.fillMaxSize()) {
-                            AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p1; useController = false } }, modifier = Modifier.weight(1f).fillMaxHeight())
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p1; useController = false } }, modifier = Modifier.fillMaxSize())
+                                MergeSpeakerOverlay(
+                                    muted = 0 in mutedIndices,
+                                    onClick = { onToggleClipMute(0) },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                )
+                            }
                             Box(modifier = Modifier.width(1.5.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.5f)))
-                            AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p2; useController = false } }, modifier = Modifier.weight(1f).fillMaxHeight())
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p2; useController = false } }, modifier = Modifier.fillMaxSize())
+                                MergeSpeakerOverlay(
+                                    muted = 1 in mutedIndices,
+                                    onClick = { onToggleClipMute(1) },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                )
+                            }
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p1; useController = false } }, modifier = Modifier.weight(1f).fillMaxWidth())
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p1; useController = false } }, modifier = Modifier.fillMaxSize())
+                                MergeSpeakerOverlay(
+                                    muted = 0 in mutedIndices,
+                                    onClick = { onToggleClipMute(0) },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                )
+                            }
                             Box(modifier = Modifier.height(1.5.dp).fillMaxWidth().background(Color.White.copy(alpha = 0.5f)))
-                            AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p2; useController = false } }, modifier = Modifier.weight(1f).fillMaxWidth())
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                AndroidView(factory = { ctx -> PlayerView(ctx).apply { player = p2; useController = false } }, modifier = Modifier.fillMaxSize())
+                                MergeSpeakerOverlay(
+                                    muted = 1 in mutedIndices,
+                                    onClick = { onToggleClipMute(1) },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -2602,6 +2888,11 @@ private fun MergeLayoutPreviewBox(
                                 Surface(shape = RoundedCornerShape(4.dp), color = Color.Black.copy(alpha = 0.65f), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)) {
                                     Text("#${idx + 1}", style = MinabMono.bodySmall.copy(fontSize = 10.sp), color = Color.White, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
                                 }
+                                MergeSpeakerOverlay(
+                                    muted = idx in mutedIndices,
+                                    onClick = { onToggleClipMute(idx) },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                )
                             }
                         }
                     }
@@ -2617,6 +2908,11 @@ private fun MergeLayoutPreviewBox(
                                 Surface(shape = RoundedCornerShape(4.dp), color = Color.Black.copy(alpha = 0.65f), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)) {
                                     Text("#${idx + 1}", style = MinabMono.bodySmall.copy(fontSize = 10.sp), color = Color.White, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
                                 }
+                                MergeSpeakerOverlay(
+                                    muted = idx in mutedIndices,
+                                    onClick = { onToggleClipMute(idx) },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                )
                             }
                         }
                     }
@@ -2641,6 +2937,11 @@ private fun MergeLayoutPreviewBox(
                                 Surface(shape = RoundedCornerShape(4.dp), color = Color.Black.copy(alpha = 0.7f), modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)) {
                                     Text("#${idx + 1}", style = MinabMono.bodySmall.copy(fontSize = 9.5.sp), color = Color.White, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
                                 }
+                                MergeSpeakerOverlay(
+                                    muted = idx in mutedIndices,
+                                    onClick = { onToggleClipMute(idx) },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                                )
                             }
                         }
                     }
@@ -2689,6 +2990,33 @@ private fun MergeLayoutPreviewBox(
             ) {
                 Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.padding(4.dp).size(15.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun MergeSpeakerOverlay(
+    muted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMinabColors.current
+    Surface(
+        shape = CircleShape,
+        color = if (muted) colors.danger.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+        modifier = modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(15.dp)
+            )
         }
     }
 }

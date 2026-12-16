@@ -167,6 +167,109 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             val baseProgressOffset = if (runStabilize && vidstabTransformPath != "DESHAKE_FALLBACK") 0.35f else 0f
             val mainProgressScale = 1f - baseProgressOffset
 
+            val isLosslessDeleteMiddle = !preview5s &&
+                config.outputMode == OutputMode.LOSSLESS_TRIM &&
+                !config.trimForceReencode &&
+                config.cutMiddle
+            if (isLosslessDeleteMiddle) {
+                val normCuts = HandBrakeCommandBuilder.normalizeCutRanges(
+                    video.durationMs, config.cutRanges, config.trimStartMs, config.trimEndMs
+                )
+                if (normCuts.isNotEmpty()) {
+                    val keptSegs = HandBrakeCommandBuilder.computeKeptSegments(video.durationMs, normCuts)
+                    val ext = HandBrakeCommandBuilder.outputExtension(config)
+                    val ts = System.currentTimeMillis()
+                    val segFiles = mutableListOf<File>()
+                    var cutConcatFile: File? = null
+                    val losslessOk = try {
+                        keptSegs.forEachIndexed { i, (sMs, eMs) ->
+                            currentCoroutineContext().ensureActive()
+                            val segFile = File(context.cacheDir, "minab_seg_${ts}_$i.$ext")
+                            segFiles.add(segFile)
+                            val segIn = openInputPath(resolved)
+                            val sSec = String.format(Locale.US, "%.3f", sMs / 1000f)
+                            val eSec = String.format(Locale.US, "%.3f", eMs / 1000f)
+                            val segArgs = mutableListOf("-y", "-ss", sSec, "-to", eSec, "-i", segIn, "-map", "0:v:0")
+                            if (config.audioMode != AudioMode.MUTE) {
+                                segArgs.add("-map")
+                                segArgs.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+                            } else {
+                                segArgs.add("-an")
+                            }
+                            segArgs.add("-c")
+                            segArgs.add("copy")
+                            segArgs.add("-avoid_negative_ts")
+                            segArgs.add("make_zero")
+                            if (config.stripMetadata) {
+                                segArgs.add("-map_metadata")
+                                segArgs.add("-1")
+                            }
+                            segArgs.add(segFile.absolutePath)
+                            val segBase = i.toFloat() / (keptSegs.size + 1).toFloat()
+                            val segSpan = 1f / (keptSegs.size + 1).toFloat()
+                            executeFfmpegSession(
+                                args = segArgs,
+                                video = video,
+                                inputMode = "${inputMode}(lossless_seg_$i)",
+                                preview5s = false,
+                                containerLabel = config.container.label,
+                                targetDurationMs = (eMs - sMs).coerceAtLeast(500L).toFloat(),
+                                outputFileForSize = segFile,
+                                requireNonEmptyOutput = true,
+                                onProgress = { upd ->
+                                    onUpdate(upd.copy(progress = (segBase + upd.progress * segSpan).coerceIn(0f, 0.90f)))
+                                }
+                            )
+                        }
+                        if (segFiles.size == 1) {
+                            segFiles.first().copyTo(outputFile, overwrite = true)
+                        } else {
+                            val listFile = File(context.cacheDir, "minab_cut_concat_$ts.txt")
+                            cutConcatFile = listFile
+                            listFile.writeText(
+                                segFiles.joinToString("\n") { f ->
+                                    val p = f.absolutePath.replace("'", "'\\''")
+                                    "file '$p'"
+                                }
+                            )
+                            val concatArgs = mutableListOf("-y", "-f", "concat", "-safe", "0", "-i", listFile.absolutePath, "-c", "copy")
+                            if (config.fastStart && (config.container == OutputContainer.MP4 || config.container == OutputContainer.MOV)) {
+                                concatArgs.add("-movflags")
+                                concatArgs.add("+faststart")
+                            }
+                            concatArgs.add(outputFile.absolutePath)
+                            executeFfmpegSession(
+                                args = concatArgs,
+                                video = video,
+                                inputMode = "${inputMode}(lossless_cut_concat)",
+                                preview5s = false,
+                                containerLabel = config.container.label,
+                                targetDurationMs = targetDurationMs,
+                                outputFileForSize = outputFile,
+                                requireNonEmptyOutput = true,
+                                onProgress = { upd ->
+                                    onUpdate(upd.copy(progress = (0.85f + upd.progress * 0.14f).coerceIn(0.85f, 0.99f)))
+                                }
+                            )
+                        }
+                        outputFile.exists() && outputFile.length() > 0L
+                    } catch (t: Throwable) {
+                        if (t is CancellationException || t is CompressionCancelledException) throw t
+                        runCatching { outputFile.delete() }
+                        AppBugLogger.logWarn(
+                            "LOSSLESS_CUT_FALLBACK",
+                            "Lossless Delete Middle failed for ${video.displayName}; falling back to re-encode",
+                            "${t.javaClass.simpleName}: ${t.message}"
+                        )
+                        false
+                    } finally {
+                        segFiles.forEach { runCatching { it.delete() } }
+                        runCatching { cutConcatFile?.delete() }
+                    }
+                    if (losslessOk) return@withContext outputFile
+                }
+            }
+
             val runTwoPass = !preview5s &&
                 config.outputMode == OutputMode.COMPRESS_VIDEO &&
                 config.twoPass &&
@@ -371,6 +474,12 @@ class SoftwareFfmpegCompressor(private val context: Context) {
 
             val n = videos.size
             val wantAudio = config.audioMode != AudioMode.MUTE
+            val activeAudioIndices = if (!wantAudio) {
+                emptyList()
+            } else {
+                (0 until n).filter { it !in config.mergeMutedClipIndices && videos[it].audioTrackCount > 0 }
+            }
+            val hasOutputAudio = wantAudio && (config.mergeLayout == MergeLayout.SEQUENTIAL || activeAudioIndices.isNotEmpty())
             val xfadeD = config.mergeCrossfadeSec.coerceIn(0f, 1.5f)
             val canXfade = config.mergeLayout == MergeLayout.SEQUENTIAL &&
                 xfadeD > 0.05f &&
@@ -382,49 +491,51 @@ class SoftwareFfmpegCompressor(private val context: Context) {
                         val cellW = ((outW / n) / 2) * 2
                         for (i in 0 until n) {
                             append("[$i:v:0]scale=$cellW:$outH:force_original_aspect_ratio=increase,crop=$cellW:$outH,setsar=1,fps=30,format=yuv420p[v$i];")
-                            if (wantAudio) {
-                                if (videos[i].audioTrackCount > 0) {
-                                    append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
-                                } else {
-                                    val durF = (videos[i].durationMs.coerceAtLeast(1000L) / 1000f)
-                                    append("anullsrc=r=48000:cl=stereo:d=${String.format(Locale.US, "%.2f", durF)}[a$i];")
-                                }
-                            }
                         }
                         for (i in 0 until n) append("[v$i]")
                         append("hstack=inputs=$n[vout]")
-                        if (wantAudio) {
-                            append(";")
-                            for (i in 0 until n) append("[a$i]")
-                            append("amix=inputs=$n:duration=longest:dropout_transition=2[aout]")
+                        when {
+                            activeAudioIndices.size == 1 -> {
+                                val ai = activeAudioIndices.first()
+                                append(";[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo[aout]")
+                            }
+                            activeAudioIndices.size >= 2 -> {
+                                append(";")
+                                activeAudioIndices.forEach { ai ->
+                                    append("[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$ai];")
+                                }
+                                activeAudioIndices.forEach { ai -> append("[a$ai]") }
+                                append("amix=inputs=${activeAudioIndices.size}:duration=longest:dropout_transition=2[aout]")
+                            }
                         }
                     }
                     MergeLayout.TOP_BOTTOM -> {
                         val cellH = ((outH / n) / 2) * 2
                         for (i in 0 until n) {
                             append("[$i:v:0]scale=$outW:$cellH:force_original_aspect_ratio=increase,crop=$outW:$cellH,setsar=1,fps=30,format=yuv420p[v$i];")
-                            if (wantAudio) {
-                                if (videos[i].audioTrackCount > 0) {
-                                    append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
-                                } else {
-                                    val durF = (videos[i].durationMs.coerceAtLeast(1000L) / 1000f)
-                                    append("anullsrc=r=48000:cl=stereo:d=${String.format(Locale.US, "%.2f", durF)}[a$i];")
-                                }
-                            }
                         }
                         for (i in 0 until n) append("[v$i]")
                         append("vstack=inputs=$n[vout]")
-                        if (wantAudio) {
-                            append(";")
-                            for (i in 0 until n) append("[a$i]")
-                            append("amix=inputs=$n:duration=longest:dropout_transition=2[aout]")
+                        when {
+                            activeAudioIndices.size == 1 -> {
+                                val ai = activeAudioIndices.first()
+                                append(";[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo[aout]")
+                            }
+                            activeAudioIndices.size >= 2 -> {
+                                append(";")
+                                activeAudioIndices.forEach { ai ->
+                                    append("[$ai:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$ai];")
+                                }
+                                activeAudioIndices.forEach { ai -> append("[a$ai]") }
+                                append("amix=inputs=${activeAudioIndices.size}:duration=longest:dropout_transition=2[aout]")
+                            }
                         }
                     }
                     MergeLayout.SEQUENTIAL -> {
                         for (i in 0 until n) {
                             append("[$i:v:0]scale=$outW:$outH:force_original_aspect_ratio=decrease,pad=$outW:$outH:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v$i];")
                             if (wantAudio) {
-                                if (videos[i].audioTrackCount > 0) {
+                                if (i !in config.mergeMutedClipIndices && videos[i].audioTrackCount > 0) {
                                     append("[$i:a:0]aformat=sample_rates=48000:channel_layouts=stereo[a$i];")
                                 } else {
                                     val durF = (videos[i].durationMs.coerceAtLeast(1000L) / 1000f)
@@ -466,7 +577,7 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             args.add(filterGraph)
             args.add("-map")
             args.add("[vout]")
-            if (config.audioMode != AudioMode.MUTE) {
+            if (hasOutputAudio) {
                 args.add("-map")
                 args.add("[aout]")
                 args.add("-c:a")

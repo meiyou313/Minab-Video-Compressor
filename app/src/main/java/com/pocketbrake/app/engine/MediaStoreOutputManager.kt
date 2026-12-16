@@ -44,7 +44,8 @@ class MediaStoreOutputManager(private val context: Context) {
         originalDisplayName: String,
         ext: String,
         mimeType: String,
-        outputMode: OutputMode
+        outputMode: OutputMode,
+        customFileName: String? = null
     ): Uri {
         val targetDir = when (outputMode) {
             OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> MediaTargetDir.MUSIC
@@ -57,7 +58,8 @@ class MediaStoreOutputManager(private val context: Context) {
             displayNameBase = originalDisplayName,
             ext = ext,
             mimeType = mimeType,
-            targetDir = targetDir
+            targetDir = targetDir,
+            customFileName = customFileName
         )
     }
 
@@ -67,14 +69,20 @@ class MediaStoreOutputManager(private val context: Context) {
         ext: String,
         mimeType: String,
         targetDir: MediaTargetDir,
-        suffix: String = ""
+        suffix: String = "",
+        customFileName: String? = null
     ): Uri = withContext(Dispatchers.IO) {
-        val baseName = displayNameBase.substringBeforeLast(".")
-            .replace(Regex("""[^\w\u0600-\u06FF\- ]"""), "_")
-            .take(42)
-            .ifBlank { "minab" }
-        val cleanSuffix = if (suffix.isNotBlank()) "_$suffix" else ""
-        val outName = "${baseName}_Minab${cleanSuffix}_${System.currentTimeMillis() % 100000}.$ext"
+        val outName = if (!customFileName.isNullOrBlank()) {
+            val clean = sanitizeOutputBaseName(customFileName, ext)
+            "$clean.$ext"
+        } else {
+            val baseName = displayNameBase.substringBeforeLast(".")
+                .replace(Regex("""[^\w\u0600-\u06FF\- ]"""), "_")
+                .take(42)
+                .ifBlank { "minab" }
+            val cleanSuffix = if (suffix.isNotBlank()) "_$suffix" else ""
+            "${baseName}_Minab${cleanSuffix}_${System.currentTimeMillis() % 100000}.$ext"
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val baseDir = when (targetDir) {
@@ -228,5 +236,46 @@ class MediaStoreOutputManager(private val context: Context) {
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun extractRecoverableConsent(e: Exception): IntentSender? {
         return (e as? RecoverableSecurityException)?.userAction?.actionIntent?.intentSender
+    }
+
+    fun deleteOutputFile(outputUri: Uri): DeleteResult {
+        if (outputUri.scheme == "file") {
+            val f = outputUri.path?.let(::File) ?: return DeleteResult.Failed
+            return if (!f.exists() || f.delete()) DeleteResult.Deleted else DeleteResult.Failed
+        }
+        return try {
+            val rows = context.contentResolver.delete(outputUri, null, null)
+            if (rows > 0) DeleteResult.Deleted else DeleteResult.Failed
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val consent = extractRecoverableConsent(e)
+                if (consent != null) return DeleteResult.NeedsConsent(consent)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    val pending = MediaStore.createTrashRequest(
+                        context.contentResolver,
+                        listOf(outputUri),
+                        true
+                    )
+                    DeleteResult.NeedsConsent(pending.intentSender)
+                }.getOrDefault(DeleteResult.Failed)
+            } else {
+                DeleteResult.Failed
+            }
+        }
+    }
+
+    companion object {
+        fun sanitizeOutputBaseName(raw: String, ext: String): String {
+            var clean = raw.trim()
+                .replace(Regex("""[/\\:*?"<>|\r\n]"""), "_")
+                .trim(' ', '.')
+            val suffix = ".$ext"
+            if (ext.isNotBlank() && clean.endsWith(suffix, ignoreCase = true)) {
+                clean = clean.dropLast(suffix.length).trim(' ', '.')
+            }
+            return clean.take(72).ifBlank { "minab_output" }
+        }
     }
 }

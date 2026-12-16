@@ -130,6 +130,8 @@ fun HomeScreen(
     recentRecords: List<CompressionRecord>,
     activeProgress: CompressionProgress,
     bugErrorCount: Int,
+    activeTabIndex: Int = 0,
+    onSelectTab: (Int) -> Unit = {},
     onOpenSettings: () -> Unit,
     onPickSingleVideo: () -> Unit,
     onPickSingleFile: () -> Unit,
@@ -153,7 +155,6 @@ fun HomeScreen(
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
     val reducedMotion = rememberReducedMotion()
-    var activeTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var toolsFilterIndex by rememberSaveable { mutableIntStateOf(0) }
     var pendingSourceSheet by remember { mutableStateOf<SourceSheetRequest?>(null) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
@@ -972,7 +973,7 @@ fun HomeScreen(
                 HomeNavTabItemCustom(
                     label = strings.navHome,
                     selected = activeTabIndex == 0,
-                    onClick = { activeTabIndex = 0 },
+                    onClick = { onSelectTab(0) },
                     iconContent = { tint, active ->
                         OpticalHomeIcon(tint = tint, filled = active, cutoutColor = colors.surface)
                     },
@@ -981,7 +982,7 @@ fun HomeScreen(
                 HomeNavTabItemCustom(
                     label = strings.navTools,
                     selected = activeTabIndex == 1,
-                    onClick = { activeTabIndex = 1 },
+                    onClick = { onSelectTab(1) },
                     iconContent = { tint, active ->
                         OpticalToolsIcon(tint = tint, filled = active, cutoutColor = colors.surface)
                     },
@@ -991,7 +992,7 @@ fun HomeScreen(
                     label = strings.navOutputFiles,
                     selected = activeTabIndex == 2,
                     badgeCount = recentRecords.size,
-                    onClick = { activeTabIndex = 2 },
+                    onClick = { onSelectTab(2) },
                     iconContent = { tint, active ->
                         OpticalOutputsIcon(tint = tint, filled = active, cutoutColor = colors.surface)
                     },

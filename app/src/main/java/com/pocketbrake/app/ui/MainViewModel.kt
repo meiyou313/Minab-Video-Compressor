@@ -127,6 +127,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _mediaInfoInitialUri = MutableStateFlow<Uri?>(null)
     val mediaInfoInitialUri: StateFlow<Uri?> = _mediaInfoInitialUri.asStateFlow()
 
+    private val _homeTabIndex = MutableStateFlow(0)
+    val homeTabIndex: StateFlow<Int> = _homeTabIndex.asStateFlow()
+
+    fun setHomeTabIndex(index: Int) {
+        _homeTabIndex.value = index.coerceIn(0, 2)
+    }
+
     private val _studioInitialProTab = MutableStateFlow<Int?>(null)
     val studioInitialProTab: StateFlow<Int?> = _studioInitialProTab.asStateFlow()
 
@@ -267,6 +274,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _perVideoConfigs.value = newMap
         }
+
+        val oldMuted = _config.value.mergeMutedClipIndices
+        if (oldMuted.isNotEmpty()) {
+            val remapped = (0 until current.size).mapNotNull { newIdx ->
+                val oldIdx = when {
+                    newIdx == toIndex -> fromIndex
+                    fromIndex < toIndex && newIdx in fromIndex until toIndex -> newIdx + 1
+                    fromIndex > toIndex && newIdx in (toIndex + 1)..fromIndex -> newIdx - 1
+                    else -> newIdx
+                }
+                if (oldIdx in oldMuted) newIdx else null
+            }.toSet()
+            _config.value = _config.value.copy(mergeMutedClipIndices = remapped)
+        }
     }
 
     fun dismissUpdateBanner() {
@@ -384,7 +405,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _previewState.value = Preview5sState.Hidden
     }
 
-    fun startCompression() {
+    fun startCompression(customOutputName: String? = null) {
         val list = _selectedVideos.value
         if (list.isEmpty()) return
         AppBugLogger.logInfo(
@@ -402,7 +423,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             emptyMap()
         }
-        CompressionCoordinator.startQueue(ctx, list, _config.value, perMap)
+        CompressionCoordinator.startQueue(ctx, list, _config.value, perMap, customOutputName)
         CompressionForegroundService.start(ctx)
     }
 
@@ -467,6 +488,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onOriginalDeleteConfirmed(record.id)
         }
         return res
+    }
+
+    fun deleteOutput(record: CompressionRecord): MediaStoreOutputManager.DeleteResult {
+        val outUri = runCatching { Uri.parse(record.outputUriString) }.getOrNull()
+            ?: return MediaStoreOutputManager.DeleteResult.Failed
+        val res = outputManager.deleteOutputFile(outUri)
+        if (res is MediaStoreOutputManager.DeleteResult.Deleted) {
+            onOutputDeleteConfirmed(record.id)
+        }
+        return res
+    }
+
+    fun onOutputDeleteConfirmed(recordId: String) {
+        viewModelScope.launch {
+            prefsRepo.removeCompressionRecord(recordId)
+            comparisonJob?.cancel()
+            _comparisonFrames.value = null to null
+            CompressionCoordinator.resetToIdle()
+            _activeResult.value = null
+            _route.value = if (_selectedVideos.value.isNotEmpty()) AppRoute.STUDIO else AppRoute.HOME
+        }
     }
 
     fun onOriginalDeleteConfirmed(recordId: String) {
