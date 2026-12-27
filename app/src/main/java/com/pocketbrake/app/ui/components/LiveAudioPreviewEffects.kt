@@ -24,20 +24,23 @@ class LiveAudioPreviewEffects {
         speedMultiplier: Float,
         boostDb: Float,
         normalize: Boolean,
-        denoise: Boolean
+        denoise: Boolean,
+        fadeGainMultiplier: Float = 1f
     ) {
         runCatching {
             player.setPlaybackSpeed(speedMultiplier.coerceIn(0.5f, 3.5f))
         }
 
+        val safeFade = fadeGainMultiplier.coerceIn(0f, 1f)
         val sessionId = runCatching { player.audioSessionId }.getOrDefault(C.AUDIO_SESSION_ID_UNSET)
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) {
             runCatching {
-                player.volume = if (boostDb < 0f && !normalize) {
+                val baseVol = if (boostDb < 0f && !normalize) {
                     10f.pow(boostDb / 20f).coerceIn(0.15f, 1f)
                 } else {
                     1f
                 }
+                player.volume = (baseVol * safeFade).coerceIn(0f, 1f)
             }
             return
         }
@@ -47,13 +50,14 @@ class LiveAudioPreviewEffects {
             attachedSessionId = sessionId
         }
 
-        // Gain / Normalize
+        // Gain / Normalize + real-time Fade In/Out envelope
         runCatching {
             if (boostDb < 0f && !normalize) {
-                player.volume = 10f.pow(boostDb / 20f).coerceIn(0.15f, 1f)
+                val baseVol = 10f.pow(boostDb / 20f).coerceIn(0.15f, 1f)
+                player.volume = (baseVol * safeFade).coerceIn(0f, 1f)
                 loudnessEnhancer?.enabled = false
             } else {
-                player.volume = 1f
+                player.volume = safeFade
                 val targetMb = ((boostDb.coerceIn(0f, 18f) * 100f).roundToInt() +
                     if (normalize) 450 else 0).coerceIn(0, 2000)
                 if (targetMb > 0) {
@@ -93,6 +97,23 @@ class LiveAudioPreviewEffects {
             } else {
                 equalizer?.enabled = false
             }
+        }
+    }
+
+    fun setVolumeScale(
+        player: ExoPlayer,
+        boostDb: Float,
+        normalize: Boolean,
+        fadeGainMultiplier: Float
+    ) {
+        val safeFade = fadeGainMultiplier.coerceIn(0f, 1f)
+        runCatching {
+            val baseVol = if (boostDb < 0f && !normalize) {
+                10f.pow(boostDb / 20f).coerceIn(0.15f, 1f)
+            } else {
+                1f
+            }
+            player.volume = (baseVol * safeFade).coerceIn(0f, 1f)
         }
     }
 

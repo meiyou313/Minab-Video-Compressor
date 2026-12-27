@@ -244,7 +244,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             val currentList = decodeRecords(prefs[Keys.HISTORY_JSON]).toMutableList()
             currentList.removeAll { it.id == record.id }
             currentList.add(0, record)
-            val trimmed = currentList.take(15)
+            val trimmed = currentList.take(100)
             prefs[Keys.HISTORY_JSON] = encodeRecords(trimmed)
             prefs[Keys.TOTAL_SAVED] = (prefs[Keys.TOTAL_SAVED] ?: 0L) + record.savedBytes
             prefs[Keys.TOTAL_COUNT] = (prefs[Keys.TOTAL_COUNT] ?: (trimmed.size - 1)).coerceAtLeast(0) + 1

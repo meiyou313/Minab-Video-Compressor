@@ -84,6 +84,19 @@ enum class AudioVisualStyle {
     LIVE_WAVEFORM
 }
 
+enum class AudioVideoQuality(
+    val label: String,
+    val maxShortSide: Int,
+    val fps: Int,
+    val crf: Int,
+    val maxVideoKbps: Int,
+    val audioMaxKbps: Int
+) {
+    SMALL("Small", 480, 15, 30, 380, 96),
+    BALANCED("Balanced", 720, 15, 27, 650, 128),
+    HIGH("High", 720, 24, 24, 1150, 160)
+}
+
 data class AudioClipInfo(
     val uri: Uri,
     val displayName: String,

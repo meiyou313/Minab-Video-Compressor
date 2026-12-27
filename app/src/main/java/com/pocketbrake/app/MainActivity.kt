@@ -110,6 +110,9 @@ class MainActivity : ComponentActivity() {
             val studioInitialProTab by viewModel.studioInitialProTab.collectAsStateWithLifecycle()
             val isFocusedToolMode by viewModel.isFocusedToolMode.collectAsStateWithLifecycle()
             val homeTabIndex by viewModel.homeTabIndex.collectAsStateWithLifecycle()
+            val toolsFilterIndex by viewModel.toolsFilterIndex.collectAsStateWithLifecycle()
+            val toolsScrollIndex by viewModel.toolsScrollIndex.collectAsStateWithLifecycle()
+            val toolsScrollOffset by viewModel.toolsScrollOffset.collectAsStateWithLifecycle()
 
             var pendingDeleteRecordId by remember { mutableStateOf<String?>(null) }
             var pendingDeleteIsOutput by remember { mutableStateOf(false) }
@@ -462,6 +465,11 @@ class MainActivity : ComponentActivity() {
                                         bugErrorCount = bugErrorCount,
                                         activeTabIndex = homeTabIndex,
                                         onSelectTab = { viewModel.setHomeTabIndex(it) },
+                                        toolsFilterIndex = toolsFilterIndex,
+                                        onSelectToolsFilter = { viewModel.setToolsFilterIndex(it) },
+                                        toolsScrollIndex = toolsScrollIndex,
+                                        toolsScrollOffset = toolsScrollOffset,
+                                        onSaveToolsScroll = { idx, off -> viewModel.saveToolsScrollPosition(idx, off) },
                                         onOpenSettings = { viewModel.navigateTo(AppRoute.SETTINGS) },
                                         onPickSingleVideo = {
                                             lastPickerSource = PickerSource.SINGLE_GALLERY

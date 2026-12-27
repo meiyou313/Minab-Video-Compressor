@@ -111,7 +111,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.3.4"
+            VERSION_TAG="v0.3.5"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -138,9 +138,9 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Kept original resolution by default with smart RF 28–29 compression and fixed resolution changing on bitrate/target-size edits
-            - Matched Original and native resolution pipelines/estimates identically and upgraded output size estimation to a bitrate-per-pixel model
-            - Fixed Freeform Crop size bloat on compressed/HEVC videos with codec matching and hardware bitrate compensation
-            - Added per-clip Merge volume sliders, Minab brand logo inside the progress ring, and independent sequential naming (minab 001+)
-            - Fixed MediaInfo back navigation, bottom-sheet scroll jitter, and added Reset confirmations and clearer card spacing
-            - Added Output Files category island tabs, rounded update card with inline Changelog, sleek progress bar, and HTTP resume downloads
+            - Auto-opened audio source picker, pinned live progress bar above Start/Cancel, and locked controls during encoding
+            - Fixed preview seekbar syncing, Trim start/end obedience, live Fade In/Out preview, and accurate Audio+Image ETA
+            - Fixed Audio output estimates (trim, speed, WAV/FLAC PCM), Auto-Split Max MB math, and Audio+Image MP4 size/speed with quality presets
+            - Upgraded Music Library with folder/format/Minab badges, Sort chips (Newest/Name/Size/Length), and Hide Outputs toggle
+            - Fixed Output Files history cap and shared split naming; added Open button, applied specs summary, and clean format chips
+            - Preserved Tools scroll position and category filter, and added anti-clipping limiter, Equal Parts input, and Audio+Image preview

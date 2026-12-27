@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,6 +83,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -141,6 +144,11 @@ fun HomeScreen(
     bugErrorCount: Int,
     activeTabIndex: Int = 0,
     onSelectTab: (Int) -> Unit = {},
+    toolsFilterIndex: Int = 0,
+    onSelectToolsFilter: (Int) -> Unit = {},
+    toolsScrollIndex: Int = 0,
+    toolsScrollOffset: Int = 0,
+    onSaveToolsScroll: (Int, Int) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit,
     onPickSingleVideo: () -> Unit,
     onPickSingleFile: () -> Unit,
@@ -164,11 +172,24 @@ fun HomeScreen(
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
     val reducedMotion = rememberReducedMotion()
-    var toolsFilterIndex by rememberSaveable { mutableIntStateOf(0) }
     var outputFilterIndex by rememberSaveable { mutableIntStateOf(0) }
     var changelogExpanded by remember { mutableStateOf(false) }
     var pendingSourceSheet by remember { mutableStateOf<SourceSheetRequest?>(null) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
+    val toolsListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = toolsScrollIndex,
+        initialFirstVisibleItemScrollOffset = toolsScrollOffset
+    )
+    LaunchedEffect(toolsListState.isScrollInProgress) {
+        if (!toolsListState.isScrollInProgress) {
+            onSaveToolsScroll(toolsListState.firstVisibleItemIndex, toolsListState.firstVisibleItemScrollOffset)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onSaveToolsScroll(toolsListState.firstVisibleItemIndex, toolsListState.firstVisibleItemScrollOffset)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -638,7 +659,10 @@ fun HomeScreen(
                                             .weight(1f)
                                             .height(30.dp)
                                             .clip(CircleShape)
-                                            .clickable { toolsFilterIndex = idx }
+                                            .clickable {
+                                                onSelectToolsFilter(idx)
+                                                onSaveToolsScroll(0, 0)
+                                            }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
@@ -658,6 +682,7 @@ fun HomeScreen(
                         }
 
                         LazyColumn(
+                            state = toolsListState,
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(
                                 horizontal = MinabSpace.Lg,

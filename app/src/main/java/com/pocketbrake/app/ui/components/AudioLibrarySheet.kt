@@ -3,6 +3,7 @@ package com.pocketbrake.app.ui.components
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -10,12 +11,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,10 +64,11 @@ import androidx.compose.ui.window.Dialog
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
-import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.MinabSpace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
 
 data class DeviceAudioTrack(
     val uri: Uri,
@@ -71,19 +76,40 @@ data class DeviceAudioTrack(
     val artist: String,
     val durationMs: Long,
     val sizeBytes: Long,
-    val albumId: Long
+    val albumId: Long,
+    val displayName: String = "",
+    val folderName: String = "",
+    val dateAddedSec: Long = 0L,
+    val ext: String = "",
+    val isMinabOutput: Boolean = false
 )
+
+enum class AudioLibrarySort {
+    NEWEST,
+    NAME,
+    SIZE,
+    DURATION
+}
 
 suspend fun queryDeviceAudioTracks(context: Context): List<DeviceAudioTrack> = withContext(Dispatchers.IO) {
     val result = mutableListOf<DeviceAudioTrack>()
-    val projection = arrayOf(
-        MediaStore.Audio.Media._ID,
-        MediaStore.Audio.Media.TITLE,
-        MediaStore.Audio.Media.ARTIST,
-        MediaStore.Audio.Media.DURATION,
-        MediaStore.Audio.Media.SIZE,
-        MediaStore.Audio.Media.ALBUM_ID
-    )
+    val projection = buildList {
+        add(MediaStore.Audio.Media._ID)
+        add(MediaStore.Audio.Media.TITLE)
+        add(MediaStore.Audio.Media.ARTIST)
+        add(MediaStore.Audio.Media.DURATION)
+        add(MediaStore.Audio.Media.SIZE)
+        add(MediaStore.Audio.Media.ALBUM_ID)
+        add(MediaStore.Audio.Media.DISPLAY_NAME)
+        add(MediaStore.Audio.Media.DATE_ADDED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            add(MediaStore.Audio.Media.RELATIVE_PATH)
+        } else {
+            @Suppress("DEPRECATION")
+            add(MediaStore.Audio.Media.DATA)
+        }
+    }.toTypedArray()
+
     val selection = "${MediaStore.Audio.Media.DURATION} >= 1000"
     val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
     runCatching {
@@ -101,7 +127,16 @@ suspend fun queryDeviceAudioTracks(context: Context): List<DeviceAudioTrack> = w
             val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
             val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
             val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
-            while (cursor.moveToNext() && result.size < 300) {
+            val dispCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+            val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+            val pathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+            }
+
+            while (cursor.moveToNext() && result.size < 400) {
                 val id = cursor.getLong(idCol)
                 val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                 val title = if (titleCol >= 0) cursor.getString(titleCol).orEmpty().ifBlank { "Audio #$id" } else "Audio #$id"
@@ -109,11 +144,43 @@ suspend fun queryDeviceAudioTracks(context: Context): List<DeviceAudioTrack> = w
                 val dur = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
                 val sz = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
                 val alb = if (albumCol >= 0) cursor.getLong(albumCol) else 0L
-                result.add(DeviceAudioTrack(uri, title, artist, dur, sz, alb))
+                val disp = if (dispCol >= 0) cursor.getString(dispCol).orEmpty() else ""
+                val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol).coerceAtLeast(0L) else 0L
+                val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
+                val folder = extractAudioFolderName(rawPath)
+                val ext = disp.substringAfterLast('.', "").uppercase(Locale.US).take(5)
+                val isMinabOut = folder.equals("MinabVideoCompressor", ignoreCase = true) ||
+                    rawPath.contains("MinabVideoCompressor", ignoreCase = true) ||
+                    disp.contains(" minab ", ignoreCase = true)
+                result.add(
+                    DeviceAudioTrack(
+                        uri = uri,
+                        title = title,
+                        artist = artist,
+                        durationMs = dur,
+                        sizeBytes = sz,
+                        albumId = alb,
+                        displayName = disp,
+                        folderName = folder,
+                        dateAddedSec = dateAdded,
+                        ext = ext,
+                        isMinabOutput = isMinabOut
+                    )
+                )
             }
         }
     }
     result
+}
+
+private fun extractAudioFolderName(rawPath: String): String {
+    if (rawPath.isBlank()) return ""
+    val normalized = rawPath.replace('\\', '/').trimEnd('/')
+    if (normalized.contains(".")) {
+        val parent = File(normalized).parentFile?.name.orEmpty()
+        return parent
+    }
+    return normalized.substringAfterLast('/').trim()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -183,7 +250,7 @@ fun AudioSourceChoiceSheet(
                             color = colors.ink
                         )
                         Text(
-                            text = if (allowMultiple) strings.v3.pickAudioMultiBtn else strings.v3.pickAudioBtn,
+                            text = strings.v3.musicLibrarySub,
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.inkSecondary
                         )
@@ -252,6 +319,8 @@ fun DeviceMusicLibraryDialog(
     var tracks by remember { mutableStateOf<List<DeviceAudioTrack>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var query by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(AudioLibrarySort.NEWEST) }
+    var hideOutputs by remember { mutableStateOf(false) }
     val selectedUris = remember { mutableStateListOf<Uri>() }
 
     LaunchedEffect(Unit) {
@@ -259,10 +328,23 @@ fun DeviceMusicLibraryDialog(
         loading = false
     }
 
-    val filtered = remember(tracks, query) {
+    val filtered = remember(tracks, query, sortMode, hideOutputs) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) tracks
-        else tracks.filter { it.title.lowercase().contains(q) || it.artist.lowercase().contains(q) }
+        val base = tracks.filter { track ->
+            (!hideOutputs || !track.isMinabOutput) && (
+                q.isEmpty() ||
+                    track.title.lowercase().contains(q) ||
+                    track.artist.lowercase().contains(q) ||
+                    track.displayName.lowercase().contains(q) ||
+                    track.folderName.lowercase().contains(q)
+                )
+        }
+        when (sortMode) {
+            AudioLibrarySort.NEWEST -> base.sortedByDescending { it.dateAddedSec }
+            AudioLibrarySort.NAME -> base.sortedBy { it.title.lowercase() }
+            AudioLibrarySort.SIZE -> base.sortedByDescending { it.sizeBytes }
+            AudioLibrarySort.DURATION -> base.sortedByDescending { it.durationMs }
+        }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -272,7 +354,7 @@ fun DeviceMusicLibraryDialog(
             border = BorderStroke(1.dp, colors.border),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 560.dp)
+                .heightIn(max = 600.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -298,13 +380,83 @@ fun DeviceMusicLibraryDialog(
                     onValueChange = { query = it },
                     placeholder = { Text(strings.v3.searchMusicHint, style = MaterialTheme.typography.bodySmall) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
                 )
 
-                HorizontalDivider(color = colors.border, modifier = Modifier.padding(top = 6.dp))
+                // Sort chips & Hide Minab Outputs toggle (B10 + video request)
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    val sortChips = listOf(
+                        AudioLibrarySort.NEWEST to strings.v3.sortNewest,
+                        AudioLibrarySort.NAME to strings.v3.sortName,
+                        AudioLibrarySort.SIZE to strings.v3.sortSize,
+                        AudioLibrarySort.DURATION to strings.v3.sortDuration
+                    )
+                    items(sortChips) { (mode, lbl) ->
+                        val active = sortMode == mode
+                        Surface(
+                            shape = CircleShape,
+                            color = if (active) colors.accent else colors.surfaceSubtle,
+                            border = BorderStroke(1.dp, if (active) colors.accent else colors.border),
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(CircleShape)
+                                .clickable { sortMode = mode }
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text(
+                                    text = lbl,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (active) Color.White else colors.inkSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (hideOutputs) colors.accentSoft else colors.surfaceSubtle,
+                            border = BorderStroke(1.dp, if (hideOutputs) colors.accent else colors.border),
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(CircleShape)
+                                .clickable { hideOutputs = !hideOutputs }
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text(
+                                    text = strings.v3.hideOutputsChip,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = if (hideOutputs) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (hideOutputs) colors.accent else colors.inkSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = colors.border)
 
                 when {
                     loading -> {
@@ -362,26 +514,56 @@ fun DeviceMusicLibraryDialog(
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = track.title,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                            color = colors.ink,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val meta = buildList {
-                                            if (track.artist.isNotBlank()) add(track.artist)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = track.title,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                                                color = colors.ink,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (track.isMinabOutput) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = colors.accentSoft,
+                                                    border = BorderStroke(0.5.dp, colors.accent.copy(alpha = 0.45f))
+                                                ) {
+                                                    Text(
+                                                        text = strings.v3.minabOutputBadge,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                                                        color = colors.accent,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val metaPrimary = buildList {
                                             add(formatClockMs(track.durationMs))
                                             if (track.sizeBytes > 0L) add(formatBytesReadable(track.sizeBytes))
+                                            if (track.ext.isNotBlank()) add(track.ext)
+                                            if (track.folderName.isNotBlank()) add(track.folderName)
                                         }.joinToString(" · ")
                                         Text(
-                                            text = meta,
-                                            style = MinabMono.bodySmall.copy(fontSize = 10.sp),
+                                            text = ltrIsolate(metaPrimary),
+                                            style = MinabMono.bodySmall.copy(fontSize = 9.5.sp),
                                             color = colors.inkSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (track.artist.isNotBlank()) {
+                                            Text(
+                                                text = track.artist,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                                color = colors.inkMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                     if (allowMultiple) {
                                         Checkbox(

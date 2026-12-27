@@ -153,7 +153,8 @@ fun ResultScreen(
         record.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
         record.outputMode == OutputMode.EXTRACT_AUDIO_M4A ||
         lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a") ||
-        lowerName.endsWith(".opus") || lowerName.endsWith(".wav") || lowerName.endsWith(".ogg")
+        lowerName.endsWith(".opus") || lowerName.endsWith(".wav") ||
+        lowerName.endsWith(".ogg") || lowerName.endsWith(".flac")
     val hasDualSourceCompare = !isAudioOnly &&
         !record.disableSplitCompare &&
         record.outputMode != OutputMode.LOSSLESS_TRIM &&

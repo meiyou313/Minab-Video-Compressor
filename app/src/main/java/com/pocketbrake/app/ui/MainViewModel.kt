@@ -135,6 +135,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _homeTabIndex.value = index.coerceIn(0, 2)
     }
 
+    private val _toolsFilterIndex = MutableStateFlow(0)
+    val toolsFilterIndex: StateFlow<Int> = _toolsFilterIndex.asStateFlow()
+
+    private val _toolsScrollIndex = MutableStateFlow(0)
+    val toolsScrollIndex: StateFlow<Int> = _toolsScrollIndex.asStateFlow()
+
+    private val _toolsScrollOffset = MutableStateFlow(0)
+    val toolsScrollOffset: StateFlow<Int> = _toolsScrollOffset.asStateFlow()
+
+    fun setToolsFilterIndex(index: Int) {
+        _toolsFilterIndex.value = index.coerceIn(0, 3)
+    }
+
+    fun saveToolsScrollPosition(index: Int, offset: Int) {
+        _toolsScrollIndex.value = index.coerceAtLeast(0)
+        _toolsScrollOffset.value = offset.coerceAtLeast(0)
+    }
+
     private val _studioInitialProTab = MutableStateFlow<Int?>(null)
     val studioInitialProTab: StateFlow<Int?> = _studioInitialProTab.asStateFlow()
 

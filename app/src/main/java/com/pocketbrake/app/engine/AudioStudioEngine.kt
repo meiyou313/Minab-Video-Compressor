@@ -1,7 +1,11 @@
 package com.pocketbrake.app.engine
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -10,21 +14,32 @@ import com.arthenica.ffmpegkit.FFmpegKitConfig
 import com.arthenica.ffmpegkit.FFmpegSession
 import com.arthenica.ffmpegkit.FFprobeKit
 import com.arthenica.ffmpegkit.ReturnCode
+import com.pocketbrake.app.data.PreferencesAndHistoryRepository
 import com.pocketbrake.app.model.AspectCropPreset
 import com.pocketbrake.app.model.AudioClipInfo
 import com.pocketbrake.app.model.AudioOutputFormat
 import com.pocketbrake.app.model.AudioSplitMode
 import com.pocketbrake.app.model.AudioSplitSegment
+import com.pocketbrake.app.model.AudioVideoQuality
 import com.pocketbrake.app.model.AudioVisualStyle
+import com.pocketbrake.app.model.CompressionEngine
+import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.OutputContainer
+import com.pocketbrake.app.model.OutputMediaKind
+import com.pocketbrake.app.model.OutputMode
+import com.pocketbrake.app.model.VideoCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 data class AudioProgressUpdate(
@@ -36,10 +51,12 @@ data class AudioProgressUpdate(
 
 data class AudioJobResult(
     val savedUris: List<Uri>,
+    val savedNames: List<String> = emptyList(),
     val totalOriginalBytes: Long,
     val totalOutputBytes: Long,
     val mimeType: String,
-    val savedFolderLabel: String
+    val savedFolderLabel: String,
+    val appliedSpecSummary: String = ""
 )
 
 class AudioStudioEngine(private val context: Context) {
@@ -118,7 +135,9 @@ class AudioStudioEngine(private val context: Context) {
         onProgress: (AudioProgressUpdate) -> Unit
     ): AudioJobResult = withContext(Dispatchers.IO) {
         val outputManager = MediaStoreOutputManager(context)
+        val prefsRepo = PreferencesAndHistoryRepository(context)
         val saved = mutableListOf<Uri>()
+        val savedNames = mutableListOf<String>()
         var totalIn = 0L
         var totalOut = 0L
         val jobStartMs = System.currentTimeMillis()
@@ -134,6 +153,9 @@ class AudioStudioEngine(private val context: Context) {
                 af.addAll(HandBrakeCommandBuilder.buildAtempoChain(speedMultiplier))
                 if (abs(volumeBoostDb) > 0.4f) {
                     af.add(String.format(Locale.US, "volume=%.1fdB", volumeBoostDb.coerceIn(-12f, 18f)))
+                    if (volumeBoostDb > 4f && !normalize) {
+                        af.add("alimiter=limit=0.97:attack=5:release=50")
+                    }
                 }
                 if (normalize) af.add("dynaudnorm=f=150:g=15")
                 if (af.isNotEmpty()) {
@@ -157,40 +179,85 @@ class AudioStudioEngine(private val context: Context) {
                 args.add(tempOut.absolutePath)
 
                 val estDurMs = (clip.durationMs / speedMultiplier.coerceIn(0.5f, 4f)).toLong().coerceAtLeast(1000L)
+                val clipStartMs = System.currentTimeMillis()
                 runFfmpegAsync(
                     args = args,
                     targetDurationMs = estDurMs,
                     jobStartMs = jobStartMs,
+                    stageStartMs = clipStartMs,
                     baseOffset = idx.toFloat() / count,
                     scale = 1f / count,
+                    remainingStages = count - idx - 1,
                     label = clip.displayName,
                     onProgress = onProgress,
                     errPrefix = "Audio convert failed on ${clip.displayName}"
                 )
+                val outBytes = tempOut.length()
                 totalIn += clip.sizeBytes
-                totalOut += tempOut.length()
+                totalOut += outBytes
+                val seq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.AUDIO)
+                val outBaseName = MediaStoreOutputManager.formatSequentialName(clip.displayName, seq)
                 val uri = outputManager.saveCustomFile(
                     tempFile = tempOut,
                     displayNameBase = clip.displayName,
                     ext = format.ext,
                     mimeType = format.mimeType,
-                    targetDir = MediaStoreOutputManager.MediaTargetDir.MUSIC
+                    targetDir = MediaStoreOutputManager.MediaTargetDir.MUSIC,
+                    customFileName = outBaseName
                 )
                 saved.add(uri)
+                val finalName = "$outBaseName.${format.ext}"
+                savedNames.add(finalName)
+                runCatching {
+                    prefsRepo.addCompressionRecord(
+                        CompressionRecord(
+                            id = UUID.randomUUID().toString(),
+                            fileName = finalName,
+                            sourceUriString = clip.uri.toString(),
+                            outputUriString = uri.toString(),
+                            originalBytes = clip.sizeBytes,
+                            compressedBytes = outBytes,
+                            engine = CompressionEngine.SOFTWARE_FFMPEG,
+                            codec = VideoCodec.H264,
+                            resolutionLabel = if (format.lossless) format.label else "${bitrateKbps} kbps",
+                            elapsedMs = (System.currentTimeMillis() - clipStartMs).coerceAtLeast(1L),
+                            timestampMs = System.currentTimeMillis(),
+                            outputContainer = OutputContainer.MP4,
+                            speedMultiplier = speedMultiplier,
+                            outputMimeType = format.mimeType,
+                            outputMode = OutputMode.EXTRACT_AUDIO_MP3,
+                            disableSplitCompare = true
+                        )
+                    )
+                }
             } finally {
                 runCatching { staged.delete() }
                 runCatching { tempOut.delete() }
             }
         }
 
+        val effSr = sampleRateHz ?: clips.firstOrNull()?.sampleRateHz ?: 44100
+        val effCh = if (mono) "Mono" else if ((clips.firstOrNull()?.channels ?: 2) == 1) "Mono" else "Stereo"
+        val spec = buildAudioSpecSummary(
+            format = format,
+            bitrateKbps = bitrateKbps,
+            sampleRateHz = effSr,
+            channelLabel = effCh,
+            speedMultiplier = speedMultiplier,
+            boostDb = volumeBoostDb,
+            normalize = normalize,
+            denoise = denoise
+        )
         val totalElapsed = ((System.currentTimeMillis() - jobStartMs) / 1000L).toInt()
         onProgress(AudioProgressUpdate(1f, "Done", totalElapsed, 0))
         AudioJobResult(
             savedUris = saved,
+            savedNames = savedNames,
             totalOriginalBytes = totalIn,
             totalOutputBytes = totalOut,
             mimeType = format.mimeType,
-            savedFolderLabel = "Music/MinabVideoCompressor"
+            savedFolderLabel = "Music/MinabVideoCompressor",
+            appliedSpecSummary = spec
         )
     }
 
@@ -208,12 +275,13 @@ class AudioStudioEngine(private val context: Context) {
         onProgress: (AudioProgressUpdate) -> Unit
     ): AudioJobResult = withContext(Dispatchers.IO) {
         val outputManager = MediaStoreOutputManager(context)
+        val prefsRepo = PreferencesAndHistoryRepository(context)
         val stagedFiles = mutableListOf<File>()
         val tempOut = File(context.cacheDir, "minab_aud_edit_${System.currentTimeMillis()}.${format.ext}")
         val jobStartMs = System.currentTimeMillis()
 
         try {
-            onProgress(AudioProgressUpdate(0.05f, clips.first().displayName, 0, 0))
+            onProgress(AudioProgressUpdate(0.02f, clips.first().displayName, 0, 0))
             clips.forEach { clip ->
                 stagedFiles.add(stageUriToCache(clip.uri, clip.displayName, "m4a"))
             }
@@ -223,6 +291,9 @@ class AudioStudioEngine(private val context: Context) {
             af.addAll(HandBrakeCommandBuilder.buildAtempoChain(speedMultiplier))
             if (abs(volumeBoostDb) > 0.4f) {
                 af.add(String.format(Locale.US, "volume=%.1fdB", volumeBoostDb.coerceIn(-12f, 18f)))
+                if (volumeBoostDb > 4f && !normalize) {
+                    af.add("alimiter=limit=0.97:attack=5:release=50")
+                }
             }
             if (normalize) af.add("dynaudnorm=f=150:g=15")
 
@@ -235,7 +306,7 @@ class AudioStudioEngine(private val context: Context) {
             }
 
             if (fadeInOutSec > 0.1f) {
-                val d = fadeInOutSec.coerceIn(0.2f, 4f)
+                val d = fadeInOutSec.coerceIn(0.2f, 4f).coerceAtMost((estTotalDurSec / 2f).coerceAtLeast(0.2f))
                 val outSt = (estTotalDurSec - d).coerceAtLeast(0.1f)
                 af.add(String.format(Locale.US, "afade=t=in:st=0:d=%.2f", d))
                 af.add(String.format(Locale.US, "afade=t=out:st=%.2f:d=%.2f", outSt, d))
@@ -290,33 +361,85 @@ class AudioStudioEngine(private val context: Context) {
             }
             args.add(tempOut.absolutePath)
 
+            val encodeStartMs = System.currentTimeMillis()
             runFfmpegAsync(
                 args = args,
                 targetDurationMs = (estTotalDurSec * 1000f).toLong().coerceAtLeast(1000L),
                 jobStartMs = jobStartMs,
-                baseOffset = 0.05f,
-                scale = 0.93f,
+                stageStartMs = encodeStartMs,
+                baseOffset = 0.02f,
+                scale = 0.96f,
+                remainingStages = 0,
                 label = clips.first().displayName,
                 onProgress = onProgress,
                 errPrefix = "Audio edit/merge failed"
             )
 
+            val outBytes = tempOut.length()
+            val totalOrig = clips.sumOf { it.sizeBytes }
+            val seq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.AUDIO)
+            val baseSrc = if (clips.size > 1) "${clips.first().displayName}_merged" else clips.first().displayName
+            val outBaseName = MediaStoreOutputManager.formatSequentialName(baseSrc, seq)
             val outUri = outputManager.saveCustomFile(
                 tempFile = tempOut,
-                displayNameBase = if (clips.size > 1) "${clips.first().displayName}_merged" else clips.first().displayName,
+                displayNameBase = baseSrc,
                 ext = format.ext,
                 mimeType = format.mimeType,
-                targetDir = MediaStoreOutputManager.MediaTargetDir.MUSIC
+                targetDir = MediaStoreOutputManager.MediaTargetDir.MUSIC,
+                customFileName = outBaseName
             )
-            val totalElapsed = ((System.currentTimeMillis() - jobStartMs) / 1000L).toInt()
-            onProgress(AudioProgressUpdate(1f, "Done", totalElapsed, 0))
+            val finalName = "$outBaseName.${format.ext}"
+            val totalElapsed = System.currentTimeMillis() - jobStartMs
+            runCatching {
+                prefsRepo.addCompressionRecord(
+                    CompressionRecord(
+                        id = UUID.randomUUID().toString(),
+                        fileName = finalName,
+                        sourceUriString = clips.first().uri.toString(),
+                        outputUriString = outUri.toString(),
+                        originalBytes = totalOrig,
+                        compressedBytes = outBytes,
+                        engine = CompressionEngine.SOFTWARE_FFMPEG,
+                        codec = VideoCodec.H264,
+                        resolutionLabel = if (format.lossless) format.label else "${bitrateKbps} kbps",
+                        elapsedMs = totalElapsed.coerceAtLeast(1L),
+                        timestampMs = System.currentTimeMillis(),
+                        outputContainer = OutputContainer.MP4,
+                        speedMultiplier = speedMultiplier,
+                        outputMimeType = format.mimeType,
+                        outputMode = OutputMode.EXTRACT_AUDIO_MP3,
+                        disableSplitCompare = true
+                    )
+                )
+            }
+            val trimNote = if (clips.size == 1 && (trimStartSec > 0.2f || (trimEndSec != null && trimEndSec < clips.first().durationMs / 1000f - 0.5f))) {
+                val endS = trimEndSec ?: (clips.first().durationMs / 1000f)
+                String.format(Locale.US, "Trim %.0fs–%.0fs", trimStartSec, endS)
+            } else null
+            val effSr = if (clips.size > 1) 48000 else clips.first().sampleRateHz
+            val effCh = if (clips.size > 1 || clips.first().channels != 1) "Stereo" else "Mono"
+            val spec = buildAudioSpecSummary(
+                format = format,
+                bitrateKbps = bitrateKbps,
+                sampleRateHz = effSr,
+                channelLabel = effCh,
+                speedMultiplier = speedMultiplier,
+                boostDb = volumeBoostDb,
+                normalize = normalize,
+                denoise = denoise,
+                extraNote = trimNote,
+                fadeSec = fadeInOutSec
+            )
+            onProgress(AudioProgressUpdate(1f, "Done", (totalElapsed / 1000L).toInt(), 0))
 
             AudioJobResult(
                 savedUris = listOf(outUri),
-                totalOriginalBytes = clips.sumOf { it.sizeBytes },
-                totalOutputBytes = tempOut.length(),
+                savedNames = listOf(finalName),
+                totalOriginalBytes = totalOrig,
+                totalOutputBytes = outBytes,
                 mimeType = format.mimeType,
-                savedFolderLabel = "Music/MinabVideoCompressor"
+                savedFolderLabel = "Music/MinabVideoCompressor",
+                appliedSpecSummary = spec
             )
         } finally {
             stagedFiles.forEach { runCatching { it.delete() } }
@@ -336,17 +459,32 @@ class AudioStudioEngine(private val context: Context) {
         onProgress: (AudioProgressUpdate) -> Unit
     ): AudioJobResult = withContext(Dispatchers.IO) {
         val outputManager = MediaStoreOutputManager(context)
+        val prefsRepo = PreferencesAndHistoryRepository(context)
         val effBitrate = if (keepOriginalCodec) clip.bitrateKbps.coerceAtLeast(16) else bitrateKbps.coerceIn(16, 320)
+        val estTotalBytesForSplit = if (keepOriginalCodec) {
+            clip.sizeBytes
+        } else {
+            estimateAudioOutputBytes(
+                durationMs = clip.durationMs,
+                bitrateKbps = bitrateKbps,
+                format = outputFormat,
+                sourceBytes = clip.sizeBytes,
+                sampleRateHz = clip.sampleRateHz,
+                channels = clip.channels
+            )
+        }
         val segments = computeAudioSplitSegments(
             totalDurationSec = (clip.durationMs / 1000f).coerceAtLeast(2f),
             mode = mode,
             partsCount = partsCount,
             chunkDurationSec = chunkDurationSec,
             maxSizeMb = maxSizeMb,
-            effectiveBitrateKbps = effBitrate
+            effectiveBitrateKbps = effBitrate,
+            sourceBytes = estTotalBytesForSplit
         )
         val staged = stageUriToCache(clip.uri, clip.displayName, "m4a")
         val saved = mutableListOf<Uri>()
+        val savedNames = mutableListOf<String>()
         var totalOut = 0L
         val jobStartMs = System.currentTimeMillis()
 
@@ -365,10 +503,15 @@ class AudioStudioEngine(private val context: Context) {
             outputFormat.mimeType
         }
 
+        // Allocate ONE shared sequence base for all parts of this split job (B07)
+        val jobSeq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.AUDIO)
+        val sharedBase = MediaStoreOutputManager.formatSequentialName(clip.displayName, jobSeq)
+
         try {
             val totalSegs = segments.size.coerceAtLeast(1)
             segments.forEachIndexed { idx, seg ->
                 val tempOut = File(context.cacheDir, "minab_split_${System.currentTimeMillis()}_${seg.index}.$targetExt")
+                val partStartMs = System.currentTimeMillis()
                 try {
                     val args = mutableListOf(
                         "-y",
@@ -393,34 +536,65 @@ class AudioStudioEngine(private val context: Context) {
                         args = args,
                         targetDurationMs = (seg.durationSec * 1000f).toLong().coerceAtLeast(1000L),
                         jobStartMs = jobStartMs,
+                        stageStartMs = partStartMs,
                         baseOffset = idx.toFloat() / totalSegs,
                         scale = 1f / totalSegs,
+                        remainingStages = totalSegs - idx - 1,
                         label = "Part ${seg.index}/$totalSegs",
                         onProgress = onProgress,
                         errPrefix = "Audio split failed on part ${seg.index}"
                     )
-                    totalOut += tempOut.length()
+                    val partBytes = tempOut.length()
+                    totalOut += partBytes
+                    val partLabel = if (totalSegs >= 10) String.format(Locale.US, "%02d", seg.index) else "${seg.index}"
+                    val partBaseName = "${sharedBase}_part$partLabel"
                     val uri = outputManager.saveCustomFile(
                         tempFile = tempOut,
                         displayNameBase = clip.displayName,
                         ext = targetExt,
                         mimeType = targetMime,
                         targetDir = MediaStoreOutputManager.MediaTargetDir.MUSIC,
-                        suffix = "part${seg.index}"
+                        customFileName = partBaseName
                     )
+                    val finalPartName = "$partBaseName.$targetExt"
                     saved.add(uri)
+                    savedNames.add(finalPartName)
+                    runCatching {
+                        prefsRepo.addCompressionRecord(
+                            CompressionRecord(
+                                id = UUID.randomUUID().toString(),
+                                fileName = finalPartName,
+                                sourceUriString = clip.uri.toString(),
+                                outputUriString = uri.toString(),
+                                originalBytes = clip.sizeBytes / totalSegs,
+                                compressedBytes = partBytes,
+                                engine = CompressionEngine.SOFTWARE_FFMPEG,
+                                codec = VideoCodec.H264,
+                                resolutionLabel = "Part ${seg.index}/$totalSegs",
+                                elapsedMs = (System.currentTimeMillis() - partStartMs).coerceAtLeast(1L),
+                                timestampMs = System.currentTimeMillis(),
+                                outputContainer = OutputContainer.MP4,
+                                outputMimeType = targetMime,
+                                outputMode = OutputMode.EXTRACT_AUDIO_MP3,
+                                disableSplitCompare = true
+                            )
+                        )
+                    }
                 } finally {
                     runCatching { tempOut.delete() }
                 }
             }
             val totalElapsed = ((System.currentTimeMillis() - jobStartMs) / 1000L).toInt()
+            val codecLabel = if (keepOriginalCodec) "${targetExt.uppercase(Locale.US)} (copy)" else "${outputFormat.label} · ${bitrateKbps} kbps"
             onProgress(AudioProgressUpdate(1f, "${segments.size} parts", totalElapsed, 0))
             AudioJobResult(
                 savedUris = saved,
+                savedNames = savedNames,
                 totalOriginalBytes = clip.sizeBytes,
                 totalOutputBytes = totalOut,
                 mimeType = targetMime,
-                savedFolderLabel = "Music/MinabVideoCompressor"
+                savedFolderLabel = "Music/MinabVideoCompressor",
+                appliedSpecSummary = "${segments.size} parts · $codecLabel · $sharedBase"
             )
         } finally {
             runCatching { staged.delete() }
@@ -432,120 +606,236 @@ class AudioStudioEngine(private val context: Context) {
         imageUri: Uri,
         aspectPreset: AspectCropPreset,
         visualStyle: AudioVisualStyle,
+        quality: AudioVideoQuality = AudioVideoQuality.BALANCED,
         onProgress: (AudioProgressUpdate) -> Unit
     ): AudioJobResult = withContext(Dispatchers.IO) {
         val outputManager = MediaStoreOutputManager(context)
+        val prefsRepo = PreferencesAndHistoryRepository(context)
         val stagedAudio = stageUriToCache(audioClip.uri, audioClip.displayName, "m4a")
         val stagedImage = stageUriToCache(imageUri, "cover.jpg", "jpg")
+        val composedCover = File(context.cacheDir, "minab_a2v_cov_${System.currentTimeMillis()}.jpg")
         val tempOut = File(context.cacheDir, "minab_a2v_${System.currentTimeMillis()}.mp4")
         val jobStartMs = System.currentTimeMillis()
 
+        val shortSide = quality.maxShortSide
         val (outW, outH) = when (aspectPreset) {
-            AspectCropPreset.R9_16 -> 720 to 1280
-            AspectCropPreset.R1_1 -> 1080 to 1080
-            AspectCropPreset.R4_5 -> 864 to 1080
-            else -> 1280 to 720
+            AspectCropPreset.R9_16 -> if (shortSide <= 480) 480 to 856 else 720 to 1280
+            AspectCropPreset.R1_1 -> shortSide to shortSide
+            AspectCropPreset.R4_5 -> if (shortSide <= 480) 480 to 600 else 720 to 900
+            else -> if (shortSide <= 480) 856 to 480 else 1280 to 720
+        }
+
+        val canCopyAudio = (audioClip.codec.equals("aac", true) || audioClip.codec.equals("mp3", true)) &&
+            audioClip.bitrateKbps in 16..(quality.audioMaxKbps + 16)
+        val targetAudioKbps = min(audioClip.bitrateKbps.coerceAtLeast(64), quality.audioMaxKbps)
+        val audioArgs = if (canCopyAudio) {
+            listOf("-c:a", "copy")
+        } else {
+            listOf("-c:a", "aac", "-b:a", "${targetAudioKbps}k")
         }
 
         try {
-            onProgress(AudioProgressUpdate(0.05f, audioClip.displayName, 0, 0))
+            onProgress(AudioProgressUpdate(0.02f, audioClip.displayName, 0, 0))
+            // Pre-composite blurred backdrop + fitted foreground ONCE on CPU (avoids thousands of slow FFmpeg boxblur frames)
+            val coverSource = if (visualStyle != AudioVisualStyle.KEN_BURNS_ZOOM &&
+                composeAudioCoverBackdrop(stagedImage, composedCover, outW, outH)
+            ) {
+                composedCover
+            } else {
+                stagedImage
+            }
+
             val args = mutableListOf("-y")
             when (visualStyle) {
                 AudioVisualStyle.STATIC_COVER -> {
+                    val vCap = min(quality.maxVideoKbps, 220)
                     args.addAll(
                         listOf(
                             "-loop", "1", "-framerate", "2",
-                            "-i", stagedImage.absolutePath,
+                            "-i", coverSource.absolutePath,
                             "-i", stagedAudio.absolutePath,
-                            "-vf", "scale=$outW:$outH:force_original_aspect_ratio=decrease,pad=$outW:$outH:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
-                            "-c:v", "libx264", "-tune", "stillimage", "-crf", "24", "-preset", "fast",
-                            "-c:a", "aac", "-b:a", "160k",
-                            "-shortest", "-movflags", "+faststart",
-                            tempOut.absolutePath
+                            "-vf", "format=yuv420p",
+                            "-c:v", "libx264", "-tune", "stillimage",
+                            "-crf", quality.crf.toString(), "-preset", "veryfast",
+                            "-maxrate", "${vCap}k", "-bufsize", "${vCap * 2}k"
                         )
                     )
+                    args.addAll(audioArgs)
+                    args.addAll(listOf("-shortest", "-movflags", "+faststart", tempOut.absolutePath))
                 }
                 AudioVisualStyle.KEN_BURNS_ZOOM -> {
-                    val zw = outW * 2
-                    val zh = outH * 2
+                    val zw = ((outW * 1.25f).roundToInt() / 2) * 2
+                    val zh = ((outH * 1.25f).roundToInt() / 2) * 2
+                    val vCap = quality.maxVideoKbps
                     args.addAll(
                         listOf(
-                            "-loop", "1",
+                            "-loop", "1", "-framerate", quality.fps.toString(),
                             "-i", stagedImage.absolutePath,
                             "-i", stagedAudio.absolutePath,
-                            "-vf", "scale=$zw:$zh:force_original_aspect_ratio=increase,crop=$zw:$zh,zoompan=z='min(zoom+0.0005,1.18)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${outW}x${outH}:fps=24,format=yuv420p",
-                            "-c:v", "libx264", "-preset", "fast", "-crf", "24",
-                            "-c:a", "aac", "-b:a", "160k",
-                            "-shortest", "-movflags", "+faststart",
-                            tempOut.absolutePath
+                            "-vf", "scale=$zw:$zh:force_original_aspect_ratio=increase,crop=$zw:$zh,zoompan=z='min(zoom+0.0005,1.18)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${outW}x${outH}:fps=${quality.fps},format=yuv420p",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", quality.crf.toString(),
+                            "-maxrate", "${vCap}k", "-bufsize", "${vCap * 2}k"
                         )
                     )
+                    args.addAll(audioArgs)
+                    args.addAll(listOf("-shortest", "-movflags", "+faststart", tempOut.absolutePath))
                 }
                 AudioVisualStyle.LIVE_WAVEFORM -> {
-                    val waveH = 140
-                    val waveY = outH - 165
-                    val fc = "[0:v]scale=$outW:$outH:force_original_aspect_ratio=increase,crop=$outW:$outH,boxblur=10:2[bg];" +
-                        "[0:v]scale=$outW:$outH:force_original_aspect_ratio=decrease[fg];" +
-                        "[bg][fg]overlay=(W-w)/2:(H-h)/2[cov];" +
-                        "[1:a]showwaves=s=${outW}x${waveH}:mode=cline:colors=white@0.88:rate=24[wave];" +
-                        "[cov][wave]overlay=0:$waveY,format=yuv420p[vout]"
+                    val waveH = (outH * 0.12f).roundToInt().coerceIn(80, 140).let { (it / 2) * 2 }
+                    val waveY = (outH - waveH - (outH * 0.04f).roundToInt()).coerceAtLeast(0)
+                    val vCap = quality.maxVideoKbps
+                    val fc = "[1:a]showwaves=s=${outW}x${waveH}:mode=cline:colors=white@0.88:rate=${quality.fps}[wave];" +
+                        "[0:v][wave]overlay=0:$waveY,format=yuv420p[vout]"
                     args.addAll(
                         listOf(
-                            "-loop", "1",
-                            "-i", stagedImage.absolutePath,
+                            "-loop", "1", "-framerate", quality.fps.toString(),
+                            "-i", coverSource.absolutePath,
                             "-i", stagedAudio.absolutePath,
                             "-filter_complex", fc,
                             "-map", "[vout]", "-map", "1:a",
-                            "-c:v", "libx264", "-preset", "fast", "-crf", "24",
-                            "-c:a", "aac", "-b:a", "160k",
-                            "-shortest", "-movflags", "+faststart",
-                            tempOut.absolutePath
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", quality.crf.toString(),
+                            "-maxrate", "${vCap}k", "-bufsize", "${vCap * 2}k"
                         )
                     )
+                    args.addAll(audioArgs)
+                    args.addAll(listOf("-shortest", "-movflags", "+faststart", tempOut.absolutePath))
                 }
             }
 
+            val encodeStartMs = System.currentTimeMillis()
             runFfmpegAsync(
                 args = args,
                 targetDurationMs = audioClip.durationMs.coerceAtLeast(1000L),
                 jobStartMs = jobStartMs,
-                baseOffset = 0.05f,
-                scale = 0.93f,
+                stageStartMs = encodeStartMs,
+                baseOffset = 0.02f,
+                scale = 0.96f,
+                remainingStages = 0,
                 label = audioClip.displayName,
                 onProgress = onProgress,
                 errPrefix = "Audio + Image video creation failed"
             )
 
+            val outBytes = tempOut.length()
+            val seq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.VIDEO)
+            val outBaseName = MediaStoreOutputManager.formatSequentialName(audioClip.displayName, seq)
             val outUri = outputManager.saveCustomFile(
                 tempFile = tempOut,
                 displayNameBase = audioClip.displayName,
                 ext = "mp4",
                 mimeType = "video/mp4",
-                targetDir = MediaStoreOutputManager.MediaTargetDir.MOVIES
+                targetDir = MediaStoreOutputManager.MediaTargetDir.MOVIES,
+                customFileName = outBaseName
             )
-            val totalElapsed = ((System.currentTimeMillis() - jobStartMs) / 1000L).toInt()
-            onProgress(AudioProgressUpdate(1f, "Done", totalElapsed, 0))
+            val finalName = "$outBaseName.mp4"
+            val totalElapsed = System.currentTimeMillis() - jobStartMs
+            runCatching {
+                prefsRepo.addCompressionRecord(
+                    CompressionRecord(
+                        id = UUID.randomUUID().toString(),
+                        fileName = finalName,
+                        sourceUriString = audioClip.uri.toString(),
+                        outputUriString = outUri.toString(),
+                        originalBytes = audioClip.sizeBytes,
+                        compressedBytes = outBytes,
+                        engine = CompressionEngine.SOFTWARE_FFMPEG,
+                        codec = VideoCodec.H264,
+                        resolutionLabel = "${outW}×${outH}",
+                        elapsedMs = totalElapsed.coerceAtLeast(1L),
+                        timestampMs = System.currentTimeMillis(),
+                        outputContainer = OutputContainer.MP4,
+                        outputMimeType = "video/mp4",
+                        outputMode = OutputMode.COMPRESS_VIDEO,
+                        disableSplitCompare = true
+                    )
+                )
+            }
+            val styleLabel = when (visualStyle) {
+                AudioVisualStyle.STATIC_COVER -> "Static"
+                AudioVisualStyle.KEN_BURNS_ZOOM -> "Zoom"
+                AudioVisualStyle.LIVE_WAVEFORM -> "Waveform"
+            }
+            val audioLabel = if (canCopyAudio) "Audio Copy" else "AAC ${targetAudioKbps}k"
+            val spec = "MP4 · ${outW}×${outH} · ${quality.label} · ${if (visualStyle == AudioVisualStyle.STATIC_COVER) 2 else quality.fps} fps · $styleLabel · $audioLabel"
+            onProgress(AudioProgressUpdate(1f, "Done", (totalElapsed / 1000L).toInt(), 0))
 
             AudioJobResult(
                 savedUris = listOf(outUri),
+                savedNames = listOf(finalName),
                 totalOriginalBytes = audioClip.sizeBytes,
-                totalOutputBytes = tempOut.length(),
+                totalOutputBytes = outBytes,
                 mimeType = "video/mp4",
-                savedFolderLabel = "Movies/MinabVideoCompressor"
+                savedFolderLabel = "Movies/MinabVideoCompressor",
+                appliedSpecSummary = spec
             )
         } finally {
             runCatching { stagedAudio.delete() }
             runCatching { stagedImage.delete() }
+            runCatching { composedCover.delete() }
             runCatching { tempOut.delete() }
         }
+    }
+
+    private fun composeAudioCoverBackdrop(srcFile: File, outFile: File, outW: Int, outH: Int): Boolean {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(srcFile.absolutePath, bounds)
+            var sample = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            while (maxSide / sample > 1600) sample *= 2
+            val decoded = BitmapFactory.decodeFile(
+                srcFile.absolutePath,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return false
+            val target = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(target)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            try {
+                // Ultra-fast smooth blurred backdrop via downscale -> upscale
+                val tinyW = (outW / 24).coerceAtLeast(12)
+                val tinyH = (outH / 24).coerceAtLeast(12)
+                val bgRatio = maxOf(outW.toFloat() / decoded.width, outH.toFloat() / decoded.height)
+                val bgW = (decoded.width * bgRatio).roundToInt()
+                val bgH = (decoded.height * bgRatio).roundToInt()
+                val bgX = (outW - bgW) / 2
+                val bgY = (outH - bgH) / 2
+                val croppedBg = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                Canvas(croppedBg).drawBitmap(decoded, null, Rect(bgX, bgY, bgX + bgW, bgY + bgH), paint)
+                val tiny = Bitmap.createScaledBitmap(croppedBg, tinyW, tinyH, true)
+                val blurred = Bitmap.createScaledBitmap(tiny, outW, outH, true)
+                canvas.drawBitmap(blurred, 0f, 0f, paint)
+                canvas.drawColor(0x38000000)
+                croppedBg.recycle()
+                tiny.recycle()
+                blurred.recycle()
+
+                // Aspect-fitted sharp cover foreground centered cleanly
+                val fgRatio = min(outW.toFloat() / decoded.width, outH.toFloat() / decoded.height)
+                val fgW = (decoded.width * fgRatio).roundToInt()
+                val fgH = (decoded.height * fgRatio).roundToInt()
+                val fgX = (outW - fgW) / 2
+                val fgY = (outH - fgH) / 2
+                canvas.drawBitmap(decoded, null, Rect(fgX, fgY, fgX + fgW, fgY + fgH), paint)
+
+                outFile.outputStream().use { fos ->
+                    target.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+                true
+            } finally {
+                decoded.recycle()
+                target.recycle()
+            }
+        }.getOrDefault(false)
     }
 
     private suspend fun runFfmpegAsync(
         args: List<String>,
         targetDurationMs: Long,
         jobStartMs: Long,
+        stageStartMs: Long = jobStartMs,
         baseOffset: Float,
         scale: Float,
+        remainingStages: Int = 0,
         label: String,
         onProgress: (AudioProgressUpdate) -> Unit,
         errPrefix: String
@@ -576,11 +866,15 @@ class AudioStudioEngine(private val context: Context) {
                     lastEmitMs = now
                     val localFrac = (stats.time / safeTarget.toDouble()).coerceIn(0.0, 0.99).toFloat()
                     val overall = (baseOffset + localFrac * scale).coerceIn(0.01f, 0.99f)
-                    val elapsedSec = ((now - jobStartMs) / 1000f).coerceAtLeast(0.5f)
-                    val eta = if (overall > 0.03f) {
-                        ((elapsedSec / overall) * (1f - overall)).roundToInt().coerceAtLeast(1)
+                    val totalElapsedSec = ((now - jobStartMs) / 1000f).coerceAtLeast(0.5f)
+                    val stageElapsedSec = ((now - stageStartMs) / 1000f).coerceAtLeast(0.5f)
+                    // Estimate ETA strictly from measured encoding rate (never divide by artificial baseOffset!)
+                    val eta = if (localFrac >= 0.025f && stageElapsedSec >= 2.5f) {
+                        val estStageTotal = stageElapsedSec / localFrac
+                        val remainingCurrent = (estStageTotal - stageElapsedSec).coerceAtLeast(0f)
+                        (remainingCurrent + remainingStages * estStageTotal).roundToInt().coerceAtLeast(1)
                     } else 0
-                    onProgress(AudioProgressUpdate(overall, label, elapsedSec.roundToInt(), eta))
+                    onProgress(AudioProgressUpdate(overall, label, totalElapsedSec.roundToInt(), eta))
                 }
             }
         )
@@ -646,11 +940,84 @@ class AudioStudioEngine(private val context: Context) {
             bitrateKbps: Int,
             lossless: Boolean,
             sourceBytes: Long
+        ): Long = estimateAudioOutputBytes(
+            durationMs = durationMs,
+            bitrateKbps = bitrateKbps,
+            format = if (lossless) AudioOutputFormat.FLAC else AudioOutputFormat.MP3,
+            sourceBytes = sourceBytes,
+            sampleRateHz = 44100,
+            channels = 2
+        )
+
+        fun estimateAudioOutputBytes(
+            durationMs: Long,
+            bitrateKbps: Int,
+            format: AudioOutputFormat,
+            sourceBytes: Long,
+            sampleRateHz: Int = 44100,
+            channels: Int = 2
         ): Long {
-            if (lossless) return sourceBytes
-            val sec = (durationMs / 1000f).coerceAtLeast(1f)
-            return ((bitrateKbps.coerceAtLeast(16) * 1000f / 8f) * sec).toLong().coerceAtLeast(1024L)
+            val sec = (durationMs / 1000.0).coerceAtLeast(1.0)
+            return when (format) {
+                AudioOutputFormat.WAV -> {
+                    val sr = sampleRateHz.coerceIn(8000, 96000).toLong()
+                    val ch = channels.coerceIn(1, 2).toLong()
+                    (sr * ch * 2L * sec).toLong().coerceAtLeast(1024L) + 44L
+                }
+                AudioOutputFormat.FLAC -> {
+                    val sr = sampleRateHz.coerceIn(8000, 96000).toLong()
+                    val ch = channels.coerceIn(1, 2).toLong()
+                    val pcmBytes = sr * ch * 2.0 * sec
+                    (pcmBytes * 0.58).toLong().coerceAtLeast(1024L)
+                }
+                else -> {
+                    ((bitrateKbps.coerceIn(16, 320) * 1000.0 / 8.0) * sec * 1.02)
+                        .toLong()
+                        .coerceAtLeast(1024L)
+                }
+            }
         }
+
+        fun estimateAudioVideoOutputBytes(
+            durationMs: Long,
+            audioBitrateKbps: Int,
+            visualStyle: AudioVisualStyle,
+            quality: AudioVideoQuality
+        ): Long {
+            val sec = (durationMs / 1000.0).coerceAtLeast(1.0)
+            val estVideoKbps = when (visualStyle) {
+                AudioVisualStyle.STATIC_COVER -> min(quality.maxVideoKbps, 160) * 0.55
+                AudioVisualStyle.LIVE_WAVEFORM -> quality.maxVideoKbps * 0.65
+                AudioVisualStyle.KEN_BURNS_ZOOM -> quality.maxVideoKbps * 0.75
+            }
+            val effAudioKbps = min(audioBitrateKbps.coerceAtLeast(48), quality.audioMaxKbps)
+            val totalKbps = estVideoKbps + effAudioKbps
+            return ((totalKbps * 1000.0 / 8.0) * sec * 1.03).toLong().coerceAtLeast(16 * 1024L)
+        }
+
+        private fun buildAudioSpecSummary(
+            format: AudioOutputFormat,
+            bitrateKbps: Int,
+            sampleRateHz: Int,
+            channelLabel: String,
+            speedMultiplier: Float,
+            boostDb: Float,
+            normalize: Boolean,
+            denoise: Boolean,
+            extraNote: String? = null,
+            fadeSec: Float = 0f
+        ): String = buildList {
+            add(format.label)
+            if (!format.lossless) add("${bitrateKbps} kbps")
+            add(String.format(Locale.US, "%.1f kHz", sampleRateHz / 1000f))
+            add(channelLabel)
+            if (abs(speedMultiplier - 1f) >= 0.02f) add(String.format(Locale.US, "%.2f×", speedMultiplier))
+            if (abs(boostDb) >= 0.5f) add(String.format(Locale.US, "%+.0f dB", boostDb))
+            if (normalize) add("Normalized")
+            if (denoise) add("Denoised")
+            if (fadeSec > 0.1f) add(String.format(Locale.US, "Fade %.1fs", fadeSec))
+            if (!extraNote.isNullOrBlank()) add(extraNote)
+        }.joinToString(" · ")
 
         fun computeAudioSplitSegments(
             totalDurationSec: Float,
@@ -658,7 +1025,8 @@ class AudioStudioEngine(private val context: Context) {
             partsCount: Int = 3,
             chunkDurationSec: Int = 60,
             maxSizeMb: Float = 5f,
-            effectiveBitrateKbps: Int = 128
+            effectiveBitrateKbps: Int = 128,
+            sourceBytes: Long = 0L
         ): List<AudioSplitSegment> {
             val total = totalDurationSec.coerceAtLeast(1f)
             return when (mode) {
@@ -675,10 +1043,19 @@ class AudioStudioEngine(private val context: Context) {
                     splitByStep(total, chunkDurationSec.coerceAtLeast(5).toFloat())
                 }
                 AudioSplitMode.BY_MAX_MB -> {
-                    val safeBytes = maxSizeMb.coerceAtLeast(0.5f) * 1024f * 1024f * 0.93f
-                    val bytesPerSec = (effectiveBitrateKbps.coerceAtLeast(16) * 1000f) / 8f
-                    val step = (safeBytes / bytesPerSec).coerceAtLeast(5f)
-                    splitByStep(total, step)
+                    val totalEstBytes = if (sourceBytes > 0L) {
+                        sourceBytes.toDouble()
+                    } else {
+                        (effectiveBitrateKbps.coerceAtLeast(16) * 1000.0 / 8.0) * total.toDouble()
+                    }
+                    val targetCapBytes = maxSizeMb.coerceAtLeast(0.5f).toDouble() * 1024.0 * 1024.0
+                    val nParts = ceil(totalEstBytes / targetCapBytes).toInt().coerceIn(1, 50)
+                    val segDur = total / nParts
+                    (0 until nParts).map { i ->
+                        val start = i * segDur
+                        val dur = if (i == nParts - 1) (total - start).coerceAtLeast(0.5f) else segDur
+                        AudioSplitSegment(index = i + 1, startSec = start, durationSec = dur)
+                    }
                 }
             }
         }

@@ -1480,7 +1480,8 @@ fun TickedValueSlider(
     ticks: List<Float>,
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    snapThresholdFraction: Float = 0.03f
+    snapThresholdFraction: Float = 0.045f,
+    enabled: Boolean = true
 ) {
     val colors = LocalMinabColors.current
     val minV = valueRange.start
@@ -1518,6 +1519,7 @@ fun TickedValueSlider(
         Slider(
             value = clamped,
             valueRange = valueRange,
+            enabled = enabled,
             onValueChange = { raw ->
                 val nearest = visibleTicks.minByOrNull { kotlin.math.abs(it - raw) }
                 val snapped = if (nearest != null && kotlin.math.abs(nearest - raw) <= span * snapThresholdFraction) {
