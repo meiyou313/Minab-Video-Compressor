@@ -48,6 +48,7 @@ data class UserPreferencesState(
     val totalCompressedCount: Int = 0,
     val recentRecords: List<CompressionRecord> = emptyList(),
     val keepScreenOn: Boolean = false,
+    val defaultEncoderSpeed: EncoderSpeed = EncoderSpeed.VERYFAST,
     val defaultConfig: CompressionConfig = CompressionConfig(),
     val savedPresets: List<SavedUserPreset> = emptyList(),
     val nextVideoSeq: Int = 1,
@@ -69,6 +70,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val TOTAL_COUNT = intPreferencesKey("total_compressed_count")
         val HISTORY_JSON = stringPreferencesKey("recent_records_json")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val DEFAULT_ENCODER_SPEED = stringPreferencesKey("default_encoder_speed")
         val DEFAULT_CONFIG_JSON = stringPreferencesKey("default_config_json")
         val SAVED_PRESETS_JSON = stringPreferencesKey("saved_presets_json")
         val NEXT_VIDEO_SEQ = intPreferencesKey("next_video_output_seq")
@@ -92,6 +94,8 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val records = decodeRecords(prefs[Keys.HISTORY_JSON])
         val totalCount = prefs[Keys.TOTAL_COUNT] ?: records.size
         val keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
+        val defaultEncoderSpeed = EncoderSpeed.entries.find { it.name == prefs[Keys.DEFAULT_ENCODER_SPEED] }
+            ?: EncoderSpeed.VERYFAST
         val defaultConfig = decodeConfig(prefs[Keys.DEFAULT_CONFIG_JSON])
         val savedPresets = decodePresets(prefs[Keys.SAVED_PRESETS_JSON])
         val nextVideoSeq = (prefs[Keys.NEXT_VIDEO_SEQ] ?: 1).coerceAtLeast(1)
@@ -110,6 +114,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             totalCompressedCount = totalCount,
             recentRecords = records,
             keepScreenOn = keepScreenOn,
+            defaultEncoderSpeed = defaultEncoderSpeed,
             defaultConfig = defaultConfig,
             savedPresets = savedPresets,
             nextVideoSeq = nextVideoSeq,
@@ -167,6 +172,10 @@ class PreferencesAndHistoryRepository(private val context: Context) {
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
         context.pocketBrakeDataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setDefaultEncoderSpeed(speed: EncoderSpeed) {
+        context.pocketBrakeDataStore.edit { it[Keys.DEFAULT_ENCODER_SPEED] = speed.name }
     }
 
     suspend fun setFontStyle(style: AppFontStyle) {

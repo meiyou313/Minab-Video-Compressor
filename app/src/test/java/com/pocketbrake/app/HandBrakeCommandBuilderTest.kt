@@ -21,6 +21,7 @@ import com.pocketbrake.app.model.EncoderTune
 import com.pocketbrake.app.model.FramerateMode
 import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.ImageResizePreset
+import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.MergeLayout
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
@@ -31,6 +32,7 @@ import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.model.VideoRotation
+import com.pocketbrake.app.ui.i18n.AppHelpStrings
 import com.pocketbrake.app.ui.i18n.AppStrings
 import com.pocketbrake.app.ui.i18n.AppUiExtras
 import com.pocketbrake.app.ui.i18n.AppV3Extras
@@ -74,7 +76,7 @@ class HandBrakeCommandBuilderTest {
         assertEquals(VideoCodec.H264, cfg.codec)
         assertEquals(OutputContainer.MP4, cfg.container)
         assertEquals(26, cfg.rf)
-        assertEquals(EncoderSpeed.MEDIUM, cfg.speed)
+        assertEquals(EncoderSpeed.VERYFAST, cfg.speed)
         assertEquals(TargetResolution.P720, cfg.resolution)
     }
 
@@ -526,13 +528,14 @@ class HandBrakeCommandBuilderTest {
 
         assertEquals(TargetResolution.ORIGINAL, d1080.resolution)
         assertEquals(29, d1080.rf)
-        assertEquals(EncoderSpeed.MEDIUM, d1080.speed)
+        assertEquals(EncoderSpeed.VERYFAST, d1080.speed)
 
         assertEquals(TargetResolution.ORIGINAL, d720.resolution)
         assertEquals(28, d720.rf)
-        assertEquals(EncoderSpeed.MEDIUM, d720.speed)
+        assertEquals(EncoderSpeed.VERYFAST, d720.speed)
 
         assertEquals(28, dLow.rf)
+        assertEquals(EncoderSpeed.SLOW, HandBrakeCommandBuilder.smartDefaultsFor(v1080High, defaultSpeed = EncoderSpeed.SLOW).speed)
     }
 
     @Test
@@ -892,5 +895,19 @@ class HandBrakeCommandBuilderTest {
         for (ctor in AppV3Extras::class.java.declaredConstructors) {
             assertTrue("AppV3Extras exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)
         }
+        for (ctor in AppHelpStrings::class.java.declaredConstructors) {
+            assertTrue("AppHelpStrings exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)
+        }
+
+        // v0.3.7 Image Converter tab + localized help strings check
+        assertTrue(ImageStudioTab.entries.contains(ImageStudioTab.CONVERT))
+        val enHelp = stringsFor(AppLanguage.EN).v3.help
+        val faHelp = stringsFor(AppLanguage.FA).v3.help
+        assertTrue(enHelp.tabEncoderTitle.isNotBlank())
+        assertTrue(faHelp.tabEncoderTitle.isNotBlank())
+        assertTrue(enHelp.helpAutoCropDesc.isNotBlank())
+        assertTrue(faHelp.helpAutoCropDesc.isNotBlank())
+        assertTrue(enHelp.leaveStudioConfirmTitle.isNotBlank())
+        assertTrue(faHelp.leaveStudioConfirmTitle.isNotBlank())
     }
 }

@@ -227,12 +227,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val first = probed.first()
+            val prefSpeed = preferences.value.defaultEncoderSpeed
             val smartMap = probed.mapIndexed { idx, info ->
-                idx to HandBrakeCommandBuilder.smartDefaultsFor(info, initialMode)
+                idx to HandBrakeCommandBuilder.smartDefaultsFor(info, initialMode, prefSpeed)
             }.toMap()
             _perVideoConfigs.value = smartMap
             _activeVideoIndex.value = 0
-            _config.value = smartMap[0] ?: HandBrakeCommandBuilder.smartDefaultsFor(first, initialMode)
+            _config.value = smartMap[0] ?: HandBrakeCommandBuilder.smartDefaultsFor(first, initialMode, prefSpeed)
             val firstUri = first.uri
             if (firstUri != null) {
                 filmstripJob = viewModelScope.launch {
@@ -390,11 +391,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val activeIdx = _activeVideoIndex.value.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
         val targetVideo = videos.getOrNull(activeIdx)
         val next = if (targetVideo != null) {
-            HandBrakeCommandBuilder.smartDefaultsFor(targetVideo, _config.value.outputMode)
+            HandBrakeCommandBuilder.smartDefaultsFor(targetVideo, _config.value.outputMode, preferences.value.defaultEncoderSpeed)
                 .copy(trimStartMs = _config.value.trimStartMs, trimEndMs = _config.value.trimEndMs)
         } else {
             CompressionConfig(
                 outputMode = _config.value.outputMode,
+                speed = preferences.value.defaultEncoderSpeed,
                 trimStartMs = _config.value.trimStartMs,
                 trimEndMs = _config.value.trimEndMs
             )
@@ -598,6 +600,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setKeepScreenOn(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setKeepScreenOn(enabled) }
+    }
+
+    fun setDefaultEncoderSpeed(speed: com.pocketbrake.app.model.EncoderSpeed) {
+        viewModelScope.launch { prefsRepo.setDefaultEncoderSpeed(speed) }
     }
 
     fun setHomeAddButtonScale(scale: Float) {

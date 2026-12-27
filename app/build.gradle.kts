@@ -14,8 +14,8 @@ android {
         applicationId = "com.pocketbrake.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.3.6"
+        versionCode = 20
+        versionName = "0.3.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

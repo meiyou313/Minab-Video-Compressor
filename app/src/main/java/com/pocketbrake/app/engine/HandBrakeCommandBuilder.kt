@@ -47,7 +47,7 @@ object HandBrakeCommandBuilder {
                 preset = preset,
                 codec = VideoCodec.H264,
                 rf = 26,
-                speed = EncoderSpeed.MEDIUM,
+                speed = EncoderSpeed.VERYFAST,
                 resolution = TargetResolution.P720,
                 framerate = TargetFramerate.VFR_ORIGINAL,
                 audioMode = AudioMode.AAC_128,
@@ -57,7 +57,7 @@ object HandBrakeCommandBuilder {
                 preset = preset,
                 codec = VideoCodec.H264,
                 rf = 28,
-                speed = EncoderSpeed.MEDIUM,
+                speed = EncoderSpeed.VERYFAST,
                 resolution = TargetResolution.P480,
                 framerate = TargetFramerate.FPS_30,
                 audioMode = AudioMode.AAC_96,
@@ -66,7 +66,7 @@ object HandBrakeCommandBuilder {
             CompressionPreset.TARGET_SIZE -> current.copy(
                 preset = preset,
                 codec = VideoCodec.H264,
-                speed = EncoderSpeed.MEDIUM,
+                speed = EncoderSpeed.VERYFAST,
                 resolution = TargetResolution.P720,
                 audioMode = AudioMode.AAC_128
             )
@@ -74,7 +74,7 @@ object HandBrakeCommandBuilder {
                 preset = preset,
                 codec = VideoCodec.H264,
                 rf = 20,
-                speed = EncoderSpeed.MEDIUM,
+                speed = EncoderSpeed.VERYFAST,
                 resolution = TargetResolution.ORIGINAL,
                 framerate = TargetFramerate.VFR_ORIGINAL,
                 audioMode = AudioMode.AAC_192,
@@ -159,7 +159,8 @@ object HandBrakeCommandBuilder {
      */
     fun smartDefaultsFor(
         video: VideoInfo,
-        mode: OutputMode = OutputMode.COMPRESS_VIDEO
+        mode: OutputMode = OutputMode.COMPRESS_VIDEO,
+        defaultSpeed: EncoderSpeed = EncoderSpeed.VERYFAST
     ): CompressionConfig {
         if (mode == OutputMode.FREEFORM_CROP) {
             return CompressionConfig(
@@ -220,7 +221,7 @@ object HandBrakeCommandBuilder {
         return CompressionConfig(
             resolution = recommendedResolution(video),
             rf = recommendedRf(video),
-            speed = EncoderSpeed.MEDIUM,
+            speed = defaultSpeed,
             audioMode = if (mode == OutputMode.COMPRESS_VIDEO) recommendedAudioMode(video) else AudioMode.COPY,
             outputMode = mode,
             trimStartMs = 0L,

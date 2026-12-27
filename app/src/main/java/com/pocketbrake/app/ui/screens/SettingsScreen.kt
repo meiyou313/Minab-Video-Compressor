@@ -156,6 +156,7 @@ fun SettingsScreen(
     onOpenBugLogs: () -> Unit,
     onOpenAbout: () -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
+    onSetDefaultEncoderSpeed: (com.pocketbrake.app.model.EncoderSpeed) -> Unit = {},
     onClearHistoryParts: (clearVideos: Boolean, resetStats: Boolean) -> Unit
 ) {
     val colors = LocalMinabColors.current
@@ -173,6 +174,7 @@ fun SettingsScreen(
     }
 
     var toastMessage by remember { mutableStateOf<String?>(null) }
+    var showSpeedHelpDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
     var bgUnrestricted by remember { mutableStateOf(isIgnoringBatteryOpt()) }
 
@@ -346,6 +348,61 @@ fun SettingsScreen(
                                 onCheckedChange = onSetKeepScreenOn
                             )
                         }
+                        HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 14.dp, end = 12.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.v3.help.defaultSpeedTitle,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                                        color = colors.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = strings.v3.help.defaultSpeedSub,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showSpeedHelpDialog = true },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Info,
+                                        contentDescription = strings.v3.help.defaultSpeedTitle,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                com.pocketbrake.app.model.EncoderSpeed.entries.forEach { sp ->
+                                    TactileChip(
+                                        text = sp.label,
+                                        selected = prefs.defaultEncoderSpeed == sp,
+                                        onClick = { onSetDefaultEncoderSpeed(sp) },
+                                        modifier = Modifier.weight(1f),
+                                        height = 30.dp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -439,6 +496,20 @@ fun SettingsScreen(
                 showClearDialog = false
                 onClearHistoryParts(clearVideos, resetStats)
                 toastMessage = strings.historyClearedMsg
+            }
+        )
+    }
+
+    if (showSpeedHelpDialog) {
+        AlertDialog(
+            onDismissRequest = { showSpeedHelpDialog = false },
+            containerColor = colors.surface,
+            title = { Text(strings.v3.help.defaultSpeedTitle, color = colors.ink, fontWeight = FontWeight.Bold) },
+            text = { Text(strings.v3.help.speedHelp, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            confirmButton = {
+                TextButton(onClick = { showSpeedHelpDialog = false }) {
+                    Text(strings.close, color = colors.accent, fontWeight = FontWeight.Bold)
+                }
             }
         )
     }

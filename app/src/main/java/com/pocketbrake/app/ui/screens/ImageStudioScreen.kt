@@ -173,12 +173,14 @@ fun ImageStudioScreen(
 
     val screenTitle = when (initialTab) {
         ImageStudioTab.COMPRESS -> strings.v3.toolImageCompressTitle
+        ImageStudioTab.CONVERT -> strings.v3.help.toolImageConvertTitle
         ImageStudioTab.RESIZE_CROP -> strings.v3.toolImageResizeTitle
         ImageStudioTab.WATERMARK -> strings.v3.toolImageWatermarkTitle
         ImageStudioTab.SLIDESHOW -> strings.v3.toolSlideshowTitle
     }
     val emptySubtitle = when (initialTab) {
         ImageStudioTab.COMPRESS -> strings.v3.toolImageCompressSub
+        ImageStudioTab.CONVERT -> strings.v3.help.toolImageConvertSub
         ImageStudioTab.RESIZE_CROP -> strings.v3.toolImageResizeSub
         ImageStudioTab.WATERMARK -> strings.v3.toolImageWatermarkSub
         ImageStudioTab.SLIDESHOW -> strings.v3.toolSlideshowSub
@@ -192,6 +194,7 @@ fun ImageStudioScreen(
     // Complementary optional section toggles (OFF by default)
     var enableResizeInCompress by remember { mutableStateOf(false) }
     var enableCompressInResize by remember { mutableStateOf(false) }
+    var enableCompressInConvert by remember { mutableStateOf(false) }
 
     // Compress options
     var outFormat by remember { mutableStateOf(ImageOutputFormat.JPG) }
@@ -238,6 +241,22 @@ fun ImageStudioScreen(
 
     val multiPhotoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 30)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            batchResult = null
+            slideshowOutput = null
+            afterPreviewBmp = null
+            errorMsg = null
+            scope.launch {
+                val infos = uris.mapNotNull { u -> runCatching { engine.inspectImage(u) }.getOrNull() }
+                images = infos
+                previewBmp = infos.firstOrNull()?.let { runCatching { engine.decodeOrientedBitmap(it.uri, 1080) }.getOrNull() }
+            }
+        }
+    }
+
+    val multiDocImagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
             batchResult = null
@@ -308,10 +327,13 @@ fun ImageStudioScreen(
 
     // Live output estimation (for card strip & Start button)
     val totalInBytes = images.sumOf { it.sizeBytes }
-    val applyCompressNow = initialTab == ImageStudioTab.COMPRESS || enableCompressInResize
+    val applyFormatNow = initialTab == ImageStudioTab.COMPRESS || initialTab == ImageStudioTab.CONVERT || enableCompressInResize
+    val applyCompressNow = initialTab == ImageStudioTab.COMPRESS ||
+        (initialTab == ImageStudioTab.CONVERT && enableCompressInConvert) ||
+        enableCompressInResize
     val applyResizeNow = initialTab == ImageStudioTab.RESIZE_CROP || enableResizeInCompress
     val liveEstBytes: Long = remember(
-        images, initialTab, applyCompressNow, applyResizeNow, outFormat, quality, targetKbEnabled, targetKbText,
+        images, initialTab, applyFormatNow, applyCompressNow, applyResizeNow, outFormat, quality, targetKbEnabled, targetKbText,
         resizePreset, customWText, customHText, aspectCrop, freeformCrop, useFreeform, secPerPhoto, slideAspect, slideMusicUri
     ) {
         if (images.isEmpty()) 0L
@@ -328,7 +350,7 @@ fun ImageStudioScreen(
                     srcBytes = img.sizeBytes,
                     srcW = img.width,
                     srcH = img.height,
-                    format = if (applyCompressNow) outFormat else ImageOutputFormat.JPG,
+                    format = if (applyFormatNow) outFormat else ImageOutputFormat.JPG,
                     quality = if (applyCompressNow) quality else 95,
                     targetKb = if (applyCompressNow && targetKbEnabled) targetKbText.toIntOrNull()?.coerceIn(15, 20000) else null,
                     resizePreset = if (applyResizeNow) resizePreset else ImageResizePreset.ORIGINAL,
@@ -727,6 +749,99 @@ fun ImageStudioScreen(
 
             if (images.isNotEmpty()) {
                 when (initialTab) {
+                    ImageStudioTab.CONVERT -> {
+                        TactileChip(
+                            text = strings.v3.help.pickFromFilesHeic,
+                            selected = false,
+                            onClick = { if (!isBusy) multiDocImagePicker.launch(arrayOf("image/*")) },
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 34.dp
+                        )
+                        Text(strings.formatLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(ImageOutputFormat.JPG, ImageOutputFormat.PNG, ImageOutputFormat.WEBP).forEach { fmt ->
+                                TactileChip(fmt.label, outFormat == fmt, { if (!isBusy) outFormat = fmt }, Modifier.weight(1f))
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(strings.v3.stripExifLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                IconButton(onClick = { showExifInfoDialog = true }, modifier = Modifier.size(26.dp)) {
+                                    Icon(Icons.Rounded.Info, contentDescription = strings.v3.exifInfoTitle, tint = colors.accent, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Switch(checked = stripExif, onCheckedChange = { stripExif = it }, enabled = !isBusy)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Control),
+                            color = colors.surfaceSubtle.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(strings.v3.help.optionalCompressInConvert, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink, modifier = Modifier.weight(1f))
+                                    Switch(checked = enableCompressInConvert, onCheckedChange = { enableCompressInConvert = it }, enabled = !isBusy)
+                                }
+                                AnimatedVisibility(visible = enableCompressInConvert && outFormat != ImageOutputFormat.PNG) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(strings.v3.targetKbToggle, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+                                            Switch(checked = targetKbEnabled, onCheckedChange = { targetKbEnabled = it }, enabled = !isBusy)
+                                        }
+                                        if (targetKbEnabled) {
+                                            OutlinedTextField(
+                                                value = targetKbText,
+                                                onValueChange = { targetKbText = it.filter(Char::isDigit).take(5) },
+                                                enabled = !isBusy,
+                                                label = { Text(strings.v3.targetKbLabel) },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            TickedValueSlider(
+                                                value = (targetKbText.toFloatOrNull() ?: 200f).coerceIn(50f, 2000f),
+                                                valueRange = 50f..2000f,
+                                                ticks = listOf(100f, 200f, 500f, 1000f, 1500f, 2000f),
+                                                enabled = !isBusy,
+                                                onValueChange = { targetKbText = it.roundToInt().toString() }
+                                            )
+                                        } else {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Quality", style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                                Text(ltrIsolate("$quality%"), style = MinabMono.label, color = colors.accent)
+                                            }
+                                            TickedValueSlider(
+                                                value = quality.toFloat(),
+                                                valueRange = 10f..100f,
+                                                ticks = listOf(25f, 50f, 75f, 85f, 95f),
+                                                enabled = !isBusy,
+                                                onValueChange = { quality = it.roundToInt().coerceIn(10, 100) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     ImageStudioTab.COMPRESS -> {
                         CompressControlsBlock(
                             outFormat = outFormat,
@@ -1200,7 +1315,7 @@ fun ImageStudioScreen(
                                 } else {
                                     batchResult = engine.processBatchImages(
                                         images = images,
-                                        format = if (applyCompressNow) outFormat else ImageOutputFormat.JPG,
+                                        format = if (applyFormatNow) outFormat else ImageOutputFormat.JPG,
                                         quality = if (applyCompressNow) quality else 95,
                                         targetKb = if (applyCompressNow && targetKbEnabled) targetKbText.toIntOrNull()?.coerceIn(15, 20000) else null,
                                         resizePreset = if (applyResizeNow) resizePreset else ImageResizePreset.ORIGINAL,
@@ -1215,7 +1330,7 @@ fun ImageStudioScreen(
                                         wmY = wmY,
                                         wmOpacity = wmOpacity,
                                         wmScale = wmScale,
-                                        stripExif = if (applyCompressNow) stripExif else false,
+                                        stripExif = if (applyFormatNow) stripExif else false,
                                         onProgress = { p, lbl -> slideProgress = SlideshowProgress(p, lbl, 0, 0) }
                                     )
                                 }

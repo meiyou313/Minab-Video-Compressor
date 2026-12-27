@@ -695,6 +695,7 @@ class MainActivity : ComponentActivity() {
                                         onOpenBugLogs = { viewModel.openBugLogs() },
                                         onOpenAbout = { viewModel.navigateTo(AppRoute.SETTINGS_ABOUT) },
                                         onSetKeepScreenOn = { viewModel.setKeepScreenOn(it) },
+                                        onSetDefaultEncoderSpeed = { viewModel.setDefaultEncoderSpeed(it) },
                                         onClearHistoryParts = { videos, stats ->
                                             viewModel.clearHistoryParts(videos, stats)
                                         }

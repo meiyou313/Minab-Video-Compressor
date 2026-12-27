@@ -117,6 +117,7 @@ data class AudioSplitSegment(
 
 enum class ImageStudioTab {
     COMPRESS,
+    CONVERT,
     RESIZE_CROP,
     WATERMARK,
     SLIDESHOW

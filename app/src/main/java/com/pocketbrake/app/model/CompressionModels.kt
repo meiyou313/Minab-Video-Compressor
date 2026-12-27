@@ -272,7 +272,7 @@ data class CompressionConfig(
     val codec: VideoCodec = VideoCodec.H264,
     val container: OutputContainer = OutputContainer.MP4,
     val rf: Int = 26,
-    val speed: EncoderSpeed = EncoderSpeed.MEDIUM,
+    val speed: EncoderSpeed = EncoderSpeed.VERYFAST,
     val resolution: TargetResolution = TargetResolution.P720,
     val framerate: TargetFramerate = TargetFramerate.VFR_ORIGINAL,
     val audioMode: AudioMode = AudioMode.AAC_128,

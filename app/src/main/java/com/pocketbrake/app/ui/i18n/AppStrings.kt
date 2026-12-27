@@ -13,6 +13,83 @@ import com.pocketbrake.app.model.TargetFramerate
 import com.pocketbrake.app.model.TargetResolution
 
 @Immutable
+data class AppHelpStrings(
+    val toolImageConvertTitle: String = "Image Converter",
+    val toolImageConvertSub: String = "HEIC, JPG, PNG, WebP · Optional compress",
+    val optionalCompressInConvert: String = "Compress Output (Optional)",
+    val pickFromFilesHeic: String = "From Files (HEIC/RAW)",
+    val defaultSpeedTitle: String = "Default Compression Speed",
+    val defaultSpeedSub: String = "Faster saves time; slower shrinks size slightly more",
+    val resetEditTabBtn: String = "Reset Edit & Filters",
+    val resetAudioTabBtn: String = "Reset Audio & Out",
+    val tabEncoderTitle: String = "Encoder",
+    val leaveStudioTitle: String = "Leave Compression?",
+    val leaveStudioBody: String = "Your current settings for this video will be discarded.",
+    val leaveStudioConfirm: String = "Leave",
+    val leaveStudioStay: String = "Stay",
+    val autoCropHelp: String = "Automatically detects and trims solid black letterbox bars from the top, bottom, or sides of the video.",
+    val stabilizeHelp: String = "Reduces handheld camera shake using motion smoothing. Note: takes longer to encode and slightly crops edges.",
+    val vignetteHelp: String = "Gently darkens the corners of the frame to draw focus toward the center for a subtle cinematic look.",
+    val fadeHelp: String = "Smoothly fades both picture and audio in from black at the start and out to black at the end.",
+    val denoiseHelp: String = "Reduces grainy visual noise in low-light videos, improving compression efficiency.",
+    val sharpenHelp: String = "Enhances fine edge detail. Best used lightly on soft footage.",
+    val deinterlaceHelp: String = "Removes horizontal combing lines found in older TV recordings, camcorders, or broadcast videos.",
+    val hdrToSdrHelp: String = "Converts HDR/HLG colors to standard SDR so videos don't look washed out on older phones and social apps.",
+    val blurAreaHelp: String = "Covers a face, plate, or sensitive area with a movable blur box. Supports keyframe motion from Start to End.",
+    val audioMonoHelp: String = "Merges Left and Right stereo channels into one mono channel—ideal for voice notes, lectures, and podcasts.",
+    val audioNormalizeHelp: String = "Evens out quiet and loud parts automatically so speech stays clear and consistent without clipping.",
+    val audioDenoiseHelp: String = "Reduces background hiss, fan hum, and low rumble to make human voice cleaner.",
+    val keepChaptersHelp: String = "Preserves embedded chapter markers inside the video when supported by the output container.",
+    val stripMetadataHelp: String = "Removes hidden GPS location, camera model, and creation details to protect privacy when sharing.",
+    val fastStartHelp: String = "Moves video index data to the front of MP4/MOV files so they start playing immediately online.",
+    val engineHelp: String = "Software (HandBrake x264/x265) gives better quality-per-MB and supports all filters. Hardware (MediaCodec) is faster and uses less battery.",
+    val twoPassHelp: String = "Analyzes the video first, then encodes to hit your exact Target MB size with much better quality.",
+    val speedHelp: String = "Controls how hard the encoder works: Veryfast finishes quickly (default); Medium/Slow take longer for slightly smaller files.",
+    val tuneHelp: String = "Fine-tunes compression for specific content: Film for live-action, Anim for cartoons, Grain to keep film texture, Fast for smooth playback.",
+    val profileHelp: String = "H.264 compatibility level: High gives best compression on modern phones; Main/Baseline support very old devices.",
+    val cfrHelp: String = "Constant Framerate locks frame timing—best for video editors. Leave OFF (VFR) for smaller files and original timing.",
+    val tenBitHelp: String = "Stores smoother color gradients (less banding in skies/shadows) for H.265/AV1, though very old players may not support it."
+)
+
+private val PersianHelpStrings = AppHelpStrings(
+    toolImageConvertTitle = "تبدیل فرمت عکس",
+    toolImageConvertSub = "HEIC، JPG، PNG و WebP · فشرده‌سازی اختیاری",
+    optionalCompressInConvert = "فشرده‌سازی خروجی (اختیاری)",
+    pickFromFilesHeic = "از فایل‌ها (HEIC/RAW)",
+    defaultSpeedTitle = "سرعت پیش‌فرض فشرده‌سازی",
+    defaultSpeedSub = "سریع‌تر = زمان کمتر · کندتر = حجم کمی کمتر",
+    resetEditTabBtn = "بازنشانی ویرایش و فیلترها",
+    resetAudioTabBtn = "بازنشانی صدا و خروجی",
+    tabEncoderTitle = "انکودر",
+    leaveStudioTitle = "خروج از صفحه فشرده‌سازی؟",
+    leaveStudioBody = "تنظیمات فعلی این ویدیو ذخیره نمی‌شوند. آیا مطمئن هستید؟",
+    leaveStudioConfirm = "خروج",
+    leaveStudioStay = "بمان",
+    autoCropHelp = "نوارهای مشکی بالا، پایین یا اطراف ویدیو را به‌صورت خودکار تشخیص داده و حذف می‌کند.",
+    stabilizeHelp = "لرزش دوربین روی دست را با هموارسازی حرکت کاهش می‌دهد. نکته: زمان پردازش بیشتر می‌شود و لبه‌ها کمی برش می‌خورند.",
+    vignetteHelp = "گوشه‌های تصویر را به‌آرامی تیره‌تر می‌کند تا تمرکز بیننده روی مرکز قاب بیشتر شود (حس سینمایی).",
+    fadeHelp = "در ابتدا و انتهای ویدیو، تصویر و صدا را به‌نرمی از سیاهی/سکوت ظاهر و محو می‌کند.",
+    denoiseHelp = "نویز و دانه‌دانه شدن تصویر در ویدیوهای کم‌نور را کم می‌کند و به کاهش بهتر حجم هم کمک می‌کند.",
+    sharpenHelp = "جزئیات و تیزی لبه‌های تصویر را کمی تقویت می‌کند (مناسب ویدیوهای کمی تار).",
+    deinterlaceHelp = "خطوط شانه‌ای افقی موجود در فیلم‌های قدیمی تلویزیون، هندیکم و ضبط‌های ماهواره‌ای را حذف می‌کند.",
+    hdrToSdrHelp = "رنگ‌های HDR را به استاندارد SDR تبدیل می‌کند تا روی گوشی‌های قدیمی‌تر و شبکه‌های اجتماعی رنگ‌پریده نشود.",
+    blurAreaHelp = "چهره، پلاک یا بخش دلخواه را با یک کادر مات قابل جابه‌جایی می‌پوشاند. از حرکت خطی بین نقطه شروع و پایان هم پشتیبانی می‌کند.",
+    audioMonoHelp = "کانال‌های چپ و راست استریو را به یک کانال مونو ادغام می‌کند — عالی برای ویس، کلاس و پادکست.",
+    audioNormalizeHelp = "بخش‌های آرام و بلند صدا را به‌صورت خودکار متعادل می‌کند تا صدا واضح و یکدست باشد.",
+    audioDenoiseHelp = "خش‌خش پس‌زمینه، صدای فن و وزوز فرکانس پایین را کاهش می‌دهد تا صدای صحبت شفاف‌تر شود.",
+    keepChaptersHelp = "نشانگرهای فصل (Chapters) داخل ویدیو را در فرمت‌های سازگار حفظ می‌کند.",
+    stripMetadataHelp = "اطلاعات مخفی مانند موقعیت GPS، مدل گوشی و جزئیات دوربین را برای حفظ حریم خصوصی حذف می‌کند.",
+    fastStartHelp = "فهرست ویدیو را به ابتدای فایل MP4/MOV منتقل می‌کند تا پخش آنلاین آن بدون معطلی شروع شود.",
+    engineHelp = "نرم‌افزاری (HandBrake) کیفیت بهتر نسبت به حجم دارد و همه فیلترها را پشتیبانی می‌کند. سخت‌افزاری (MediaCodec) سریع‌تر است و باتری کمتری مصرف می‌کند.",
+    twoPassHelp = "ابتدا ویدیو را تحلیل می‌کند و سپس با کیفیت بسیار بهتر دقیقاً به حجم هدف (Target MB) می‌رساند.",
+    speedHelp = "سرعت کار انکودر را تعیین می‌کند: Veryfast خیلی سریع تمام می‌شود (پیش‌فرض)؛ Medium/Slow زمان بیشتر ولی حجم کمی کمتر دارند.",
+    tuneHelp = "بهینه‌سازی انکود بر اساس نوع تصویر: Film برای فیلم واقعی، Anim برای انیمیشن، Grain برای حفظ بافت فیلم و Fast برای پخش روان‌تر.",
+    profileHelp = "سطح سازگاری H.264: گزینه High بهترین فشرده‌سازی را روی گوشی‌های امروزی دارد؛ Main/Baseline برای دستگاه‌های بسیار قدیمی.",
+    cfrHelp = "نرخ فریم را کاملاً ثابت نگه می‌دارد (مناسب برنامه‌های ادیت). خاموش بودن آن (VFR) حجم را کمتر و زمان‌بندی اصلی را حفظ می‌کند.",
+    tenBitHelp = "گرادیان‌های رنگی نرم‌تری (کاهش راه‌راه‌شدن آسمان و سایه‌ها) در H.265/AV1 ذخیره می‌کند، اما برخی پلیرهای قدیمی ممکن است پخش نکنند."
+)
+
+@Immutable
 data class AppV3Extras(
     val newUpdateBanner: String = "New update available:",
     val downloadingUpdateToast: String = "Downloading update...",
@@ -244,7 +321,8 @@ data class AppV3Extras(
     val watermarkSizeLabel: String = "Size",
     val dragCropHint: String = "Drag box or corners directly on photo",
     val imageEstSizeLabel: String = "Est. output",
-    val slideshowEstLabel: String = "Est. video"
+    val slideshowEstLabel: String = "Est. video",
+    val help: AppHelpStrings = AppHelpStrings()
 )
 
 @Immutable
@@ -906,7 +984,7 @@ val PersianStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "فشرده‌ساز آفلاین ویدیو",
-    versionBadge = "v0.3.6",
+    versionBadge = "v0.3.7",
     gplBadge = "GPLv3",
     dropZoneTitle = "ویدیو را انتخاب کنید",
     dropZoneSub = "MP4 · MOV · MKV · WebM — پردازش کاملاً آفلاین",
@@ -1492,7 +1570,8 @@ val PersianStrings = AppStrings(
             watermarkSizeLabel = "اندازه",
             dragCropHint = "کادر یا گوشه‌ها را مستقیم روی عکس بکشید",
             imageEstSizeLabel = "حجم تخمینی",
-            slideshowEstLabel = "حجم تخمینی ویدیو"
+            slideshowEstLabel = "حجم تخمینی ویدیو",
+            help = PersianHelpStrings
         )
     )
 )
@@ -1501,7 +1580,7 @@ val EnglishStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "Offline Video & HandBrake Studio",
-    versionBadge = "v0.3.6",
+    versionBadge = "v0.3.7",
     gplBadge = "GPLv3",
     dropZoneTitle = "Select a video to compress",
     dropZoneSub = "MP4 · MOV · MKV · WebM — 100% offline",

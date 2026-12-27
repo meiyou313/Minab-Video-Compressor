@@ -240,6 +240,7 @@ fun StudioScreen(
     var showOptionalCompression by remember { mutableStateOf(false) }
     var showCropFineTune by remember { mutableStateOf(false) }
     var showOutputNameDialog by remember { mutableStateOf(false) }
+    var showLeaveConfirmDialog by remember { mutableStateOf(false) }
     var showProSheet by remember { mutableStateOf(false) }
     var proSheetInitialTab by remember { mutableStateOf(0) }
     var showPresetsMenu by remember { mutableStateOf(false) }
@@ -252,6 +253,10 @@ fun StudioScreen(
     var pendingUpscaleResolution by remember { mutableStateOf<TargetResolution?>(null) }
     var showQuickSavePresetDialog by remember { mutableStateOf(false) }
     var pendingResetAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    androidx.activity.compose.BackHandler(enabled = primaryVideo != null && !showProSheet && !showOutputNameDialog && !showPresetsMenu) {
+        showLeaveConfirmDialog = true
+    }
 
     LaunchedEffect(initialOpenProTab, primaryVideo?.uri) {
         if (initialOpenProTab != null && primaryVideo != null) {
@@ -282,8 +287,12 @@ fun StudioScreen(
                 modifier = Modifier.weight(1f)
             ) {
                 IconButton(onClick = {
-                    isInlinePlaying = false
-                    onBack()
+                    if (primaryVideo != null) {
+                        showLeaveConfirmDialog = true
+                    } else {
+                        isInlinePlaying = false
+                        onBack()
+                    }
                 }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = colors.ink)
                 }
@@ -2527,7 +2536,39 @@ fun StudioScreen(
             onDismiss = { showOutputNameDialog = false },
             onConfirm = { customName ->
                 showOutputNameDialog = false
-                onStartCompression(customName)
+                // In batch non-merge mode, if user kept the pre-filled default base unchanged,
+                // pass null so each video keeps its OWN source name + independent sequential suffix!
+                val resolvedCustom = if (videos.size > 1 && config.outputMode != OutputMode.MERGE_VIDEOS &&
+                    (customName == null || customName.trim() == defaultBase)
+                ) {
+                    null
+                } else {
+                    customName
+                }
+                onStartCompression(resolvedCustom)
+            }
+        )
+    }
+
+    if (showLeaveConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showLeaveConfirmDialog = false },
+            containerColor = colors.surface,
+            title = { Text(strings.v3.help.leaveStudioTitle, color = colors.ink, fontWeight = FontWeight.Bold) },
+            text = { Text(strings.v3.help.leaveStudioBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLeaveConfirmDialog = false
+                    isInlinePlaying = false
+                    onBack()
+                }) {
+                    Text(strings.v3.help.leaveStudioConfirm, color = colors.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLeaveConfirmDialog = false }) {
+                    Text(strings.v3.help.leaveStudioStay, color = colors.ink)
+                }
             }
         )
     }

@@ -611,13 +611,6 @@ fun HomeScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = strings.batchBoxSub,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -868,6 +861,15 @@ fun HomeScreen(
                                         icon = Icons.Rounded.Image,
                                         tint = colors.success,
                                         onClick = { onOpenImageStudio(ImageStudioTab.COMPRESS) }
+                                    )
+                                }
+                                item {
+                                    StudioUtilityRowCard(
+                                        title = strings.v3.help.toolImageConvertTitle,
+                                        subtitle = strings.v3.help.toolImageConvertSub,
+                                        icon = Icons.Rounded.SwapHoriz,
+                                        tint = colors.accent,
+                                        onClick = { onOpenImageStudio(ImageStudioTab.CONVERT) }
                                     )
                                 }
                                 item {
