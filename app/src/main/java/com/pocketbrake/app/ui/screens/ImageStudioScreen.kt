@@ -500,7 +500,7 @@ fun ImageStudioScreen(
                                 .background(Color(0xFF101216)),
                             contentAlignment = Alignment.Center
                         ) {
-                            BoxWithConstraints(
+                            Box(
                                 modifier = (if (aspect < 1f) Modifier.fillMaxHeight().aspectRatio(aspect) else Modifier.fillMaxWidth().aspectRatio(aspect))
                                     .clipToBounds()
                                     .then(
