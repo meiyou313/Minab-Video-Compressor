@@ -905,9 +905,9 @@ class HandBrakeCommandBuilderTest {
         val faHelp = stringsFor(AppLanguage.FA).v3.help
         assertTrue(enHelp.tabEncoderTitle.isNotBlank())
         assertTrue(faHelp.tabEncoderTitle.isNotBlank())
-        assertTrue(enHelp.helpAutoCropDesc.isNotBlank())
-        assertTrue(faHelp.helpAutoCropDesc.isNotBlank())
-        assertTrue(enHelp.leaveStudioConfirmTitle.isNotBlank())
-        assertTrue(faHelp.leaveStudioConfirmTitle.isNotBlank())
+        assertTrue(enHelp.autoCropHelp.isNotBlank())
+        assertTrue(faHelp.autoCropHelp.isNotBlank())
+        assertTrue(enHelp.leaveStudioTitle.isNotBlank())
+        assertTrue(faHelp.leaveStudioTitle.isNotBlank())
     }
 }
