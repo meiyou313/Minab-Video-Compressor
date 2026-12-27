@@ -111,7 +111,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.3.5"
+            VERSION_TAG="v0.3.6"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -138,9 +138,9 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Auto-opened audio source picker, pinned live progress bar above Start/Cancel, and locked controls during encoding
-            - Fixed preview seekbar syncing, Trim start/end obedience, live Fade In/Out preview, and accurate Audio+Image ETA
-            - Fixed Audio output estimates (trim, speed, WAV/FLAC PCM), Auto-Split Max MB math, and Audio+Image MP4 size/speed with quality presets
-            - Upgraded Music Library with folder/format/Minab badges, Sort chips (Newest/Name/Size/Length), and Hide Outputs toggle
-            - Fixed Output Files history cap and shared split naming; added Open button, applied specs summary, and clean format chips
-            - Preserved Tools scroll position and category filter, and added anti-clipping limiter, Equal Parts input, and Audio+Image preview
+            - Enlarged Home add button (1.45× default) with adjustable size slider in Appearance settings and KB display for files under 1 MB
+            - Launched Gallery directly for Image Studio tools and tailored source pickers directly inside Photo/Audio/Video Info
+            - Added EXIF/GPS info dialog, real JPG EXIF preservation when toggle is off, and reordered formats to JPG | PNG | WebP
+            - Upgraded Crop preview with touch-draggable frame, aspect-ratio mask, compact 2×2 edge sliders, and Reset confirmation
+            - Fixed Watermark dragging, live logo preview alongside text, added Size slider and scrollable font chips, and fixed split-handle centering
+            - Added pinned progress bar with cancel, live Image/Slideshow size estimates, inline Slideshow video player, and Output Files history sync

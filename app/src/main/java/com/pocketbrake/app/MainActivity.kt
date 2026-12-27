@@ -465,6 +465,7 @@ class MainActivity : ComponentActivity() {
                                         bugErrorCount = bugErrorCount,
                                         activeTabIndex = homeTabIndex,
                                         onSelectTab = { viewModel.setHomeTabIndex(it) },
+                                        homeAddButtonScale = prefs.homeAddButtonScale,
                                         toolsFilterIndex = toolsFilterIndex,
                                         onSelectToolsFilter = { viewModel.setToolsFilterIndex(it) },
                                         toolsScrollIndex = toolsScrollIndex,
@@ -708,7 +709,8 @@ class MainActivity : ComponentActivity() {
                                         onSetPalette = { viewModel.setPalette(it) },
                                         onSetAppIcon = { viewModel.setAppIcon(it) },
                                         onSetFontStyle = { viewModel.setFontStyle(it) },
-                                        onSetTextScale = { viewModel.setTextScale(it) }
+                                        onSetTextScale = { viewModel.setTextScale(it) },
+                                        onSetHomeAddButtonScale = { viewModel.setHomeAddButtonScale(it) }
                                     )
                                 }
 

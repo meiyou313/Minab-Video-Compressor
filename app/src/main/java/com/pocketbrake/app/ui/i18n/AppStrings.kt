@@ -232,7 +232,19 @@ data class AppV3Extras(
     val audioVideoQualityLabel: String = "Video Quality",
     val pickFileFirstHint: String = "Pick an audio file to start",
     val audioMergeQueueLabel: String = "Merge Queue",
-    val audioMergeNote: String = "Effects and format apply to the merged output"
+    val audioMergeNote: String = "Effects and format apply to the merged output",
+    // v0.3.6
+    val homeAddBtnSizeTitle: String = "Home Add Button Size",
+    val exifInfoTitle: String = "What is EXIF / GPS Metadata?",
+    val exifInfoBody: String = "Photos can store hidden location (GPS), camera model, lens, and timestamp data.\n\n• ON (recommended): Removes hidden metadata to protect your privacy when sharing.\n• OFF: Preserves original camera EXIF tags when saving as JPG.",
+    val cropLeftLabel: String = "Left",
+    val cropRightLabel: String = "Right",
+    val cropTopLabel: String = "Top",
+    val cropBottomLabel: String = "Bottom",
+    val watermarkSizeLabel: String = "Size",
+    val dragCropHint: String = "Drag box or corners directly on photo",
+    val imageEstSizeLabel: String = "Est. output",
+    val slideshowEstLabel: String = "Est. video"
 )
 
 @Immutable
@@ -894,7 +906,7 @@ val PersianStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "فشرده‌ساز آفلاین ویدیو",
-    versionBadge = "v0.3.5",
+    versionBadge = "v0.3.6",
     gplBadge = "GPLv3",
     dropZoneTitle = "ویدیو را انتخاب کنید",
     dropZoneSub = "MP4 · MOV · MKV · WebM — پردازش کاملاً آفلاین",
@@ -1468,7 +1480,19 @@ val PersianStrings = AppStrings(
             audioVideoQualityLabel = "کیفیت ویدیو",
             pickFileFirstHint = "ابتدا یک فایل صوتی انتخاب کنید",
             audioMergeQueueLabel = "صف ادغام",
-            audioMergeNote = "افکت‌ها و فرمت روی فایل ادغام‌شده نهایی اعمال می‌شوند"
+            audioMergeNote = "افکت‌ها و فرمت روی فایل ادغام‌شده نهایی اعمال می‌شوند",
+            // v0.3.6
+            homeAddBtnSizeTitle = "اندازه دکمه + صفحه اصلی",
+            exifInfoTitle = "متادیتای EXIF / GPS چیست؟",
+            exifInfoBody = "عکس‌ها ممکن است اطلاعات مخفی مانند موقعیت مکانی (GPS)، مدل دوربین و زمان عکس‌برداری را ذخیره کنند.\n\n• روشن (پیشنهادی): تمام متادیتای مخفی برای حفظ حریم خصوصی هنگام اشتراک‌گذاری حذف می‌شود.\n• خاموش: برچسب‌های اصلی دوربین در خروجی JPG حفظ می‌شوند.",
+            cropLeftLabel = "چپ",
+            cropRightLabel = "راست",
+            cropTopLabel = "بالا",
+            cropBottomLabel = "پایین",
+            watermarkSizeLabel = "اندازه",
+            dragCropHint = "کادر یا گوشه‌ها را مستقیم روی عکس بکشید",
+            imageEstSizeLabel = "حجم تخمینی",
+            slideshowEstLabel = "حجم تخمینی ویدیو"
         )
     )
 )
@@ -1477,7 +1501,7 @@ val EnglishStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "Offline Video & HandBrake Studio",
-    versionBadge = "v0.3.5",
+    versionBadge = "v0.3.6",
     gplBadge = "GPLv3",
     dropZoneTitle = "Select a video to compress",
     dropZoneSub = "MP4 · MOV · MKV · WebM — 100% offline",

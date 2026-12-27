@@ -1,12 +1,16 @@
 package com.pocketbrake.app.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,17 +31,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,14 +57,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.pocketbrake.app.engine.MediaInfoEngine
 import com.pocketbrake.app.model.MediaInfoReport
 import com.pocketbrake.app.model.MediaStreamDetail
+import com.pocketbrake.app.ui.components.DeviceMusicLibraryDialog
 import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.formatBytesReadable
 import com.pocketbrake.app.ui.components.formatClockMs
@@ -66,6 +81,7 @@ import com.pocketbrake.app.ui.theme.MinabRadius
 import com.pocketbrake.app.ui.theme.MinabSpace
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaInfoScreen(
     initialUri: Uri?,
@@ -81,6 +97,9 @@ fun MediaInfoScreen(
     var report by remember { mutableStateOf<MediaInfoReport?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var didAutoPrompt by remember { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
+    var showAudioLibrary by remember { mutableStateOf(false) }
 
     fun inspectUri(uri: Uri) {
         isLoading = true
@@ -94,12 +113,33 @@ fun MediaInfoScreen(
     }
 
     LaunchedEffect(initialUri) {
-        if (initialUri != null) inspectUri(initialUri)
+        if (initialUri != null) {
+            inspectUri(initialUri)
+        } else if (!didAutoPrompt) {
+            didAutoPrompt = true
+            showSourceSheet = true
+        }
     }
 
-    val picker = rememberLauncherForActivityResult(
+    val docPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) inspectUri(uri) }
+
+    val visualPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) inspectUri(uri) }
+
+    val audioPermName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showAudioLibrary = true
+        else Toast.makeText(context, strings.v3.permissionAudioNeeded, Toast.LENGTH_SHORT).show()
+    }
 
     Column(
         modifier = Modifier
@@ -147,7 +187,7 @@ fun MediaInfoScreen(
             EditorialSecondaryButton(
                 text = strings.v3.pickAnyFileBtn,
                 icon = Icons.Rounded.FolderOpen,
-                onClick = { picker.launch(arrayOf(mimeFilter)) },
+                onClick = { showSourceSheet = true },
                 modifier = Modifier.fillMaxWidth(),
                 height = 44.dp
             )
@@ -165,7 +205,6 @@ fun MediaInfoScreen(
             }
 
             report?.let { r ->
-                // GPS Privacy Status Pill
                 Surface(
                     shape = RoundedCornerShape(MinabRadius.Control),
                     color = (if (r.hasGpsMetadata) colors.warning else colors.success).copy(alpha = 0.13f),
@@ -191,7 +230,6 @@ fun MediaInfoScreen(
                     }
                 }
 
-                // Container card
                 InfoSectionCard(
                     title = strings.v3.containerSection,
                     rows = buildList {
@@ -203,19 +241,147 @@ fun MediaInfoScreen(
                     }
                 )
 
-                if (r.videoStreams.isNotEmpty()) {
-                    StreamGroupCard(strings.v3.videoStreamSection, r.videoStreams)
-                }
-                if (r.audioStreams.isNotEmpty()) {
-                    StreamGroupCard(strings.v3.audioStreamSection, r.audioStreams)
-                }
-                if (r.subtitleStreams.isNotEmpty()) {
-                    StreamGroupCard(strings.v3.subtitleStreamSection, r.subtitleStreams)
-                }
-                if (r.containerTags.isNotEmpty()) {
-                    InfoSectionCard(strings.v3.metadataSection, r.containerTags)
-                }
+                if (r.videoStreams.isNotEmpty()) StreamGroupCard(strings.v3.videoStreamSection, r.videoStreams)
+                if (r.audioStreams.isNotEmpty()) StreamGroupCard(strings.v3.audioStreamSection, r.audioStreams)
+                if (r.subtitleStreams.isNotEmpty()) StreamGroupCard(strings.v3.subtitleStreamSection, r.subtitleStreams)
+                if (r.containerTags.isNotEmpty()) InfoSectionCard(strings.v3.metadataSection, r.containerTags)
             }
+        }
+    }
+
+    if (showSourceSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val isImage = mimeFilter.startsWith("image/")
+        val isVideo = mimeFilter.startsWith("video/")
+        val isAudio = mimeFilter.startsWith("audio/")
+
+        ModalBottomSheet(
+            onDismissRequest = { showSourceSheet = false },
+            sheetState = sheetState,
+            containerColor = colors.surface,
+            scrimColor = Color.Black.copy(alpha = 0.42f),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MinabSpace.Lg)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.pickSourceTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink
+                )
+
+                if (isImage || isVideo || (!isAudio)) {
+                    SourceOptionCard(
+                        icon = Icons.Rounded.PhotoLibrary,
+                        title = strings.fromGalleryBtn,
+                        subtitle = when {
+                            isImage -> "Photos & screenshots"
+                            isVideo -> "Videos & recordings"
+                            else -> "Photos & videos"
+                        },
+                        highlighted = true,
+                        onClick = {
+                            showSourceSheet = false
+                            val type = when {
+                                isImage -> ActivityResultContracts.PickVisualMedia.ImageOnly
+                                isVideo -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                                else -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                            }
+                            visualPicker.launch(PickVisualMediaRequest(type))
+                        }
+                    )
+                }
+
+                if (isAudio || (!isImage && !isVideo)) {
+                    SourceOptionCard(
+                        icon = Icons.Rounded.LibraryMusic,
+                        title = strings.v3.fromMusicLibraryBtn,
+                        subtitle = strings.v3.musicLibrarySub,
+                        highlighted = isAudio,
+                        onClick = {
+                            showSourceSheet = false
+                            val hasPerm = ContextCompat.checkSelfPermission(context, audioPermName) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) showAudioLibrary = true
+                            else audioPermLauncher.launch(audioPermName)
+                        }
+                    )
+                }
+
+                SourceOptionCard(
+                    icon = Icons.Rounded.FolderOpen,
+                    title = strings.fromFilesBtn,
+                    subtitle = strings.singleFileBoxSub,
+                    highlighted = false,
+                    onClick = {
+                        showSourceSheet = false
+                        docPicker.launch(arrayOf(mimeFilter))
+                    }
+                )
+            }
+        }
+    }
+
+    if (showAudioLibrary) {
+        DeviceMusicLibraryDialog(
+            allowMultiple = false,
+            onDismiss = { showAudioLibrary = false },
+            onSelected = { uris -> uris.firstOrNull()?.let { inspectUri(it) } }
+        )
+    }
+}
+
+@Composable
+private fun SourceOptionCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalMinabColors.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (highlighted) colors.accentSoft else colors.canvas,
+        border = BorderStroke(1.dp, if (highlighted) colors.accent.copy(alpha = 0.35f) else colors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (highlighted) colors.accent.copy(alpha = 0.16f) else colors.surfaceSubtle),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.inkSecondary
+                )
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = if (highlighted) colors.accent else colors.inkMuted)
         }
     }
 }

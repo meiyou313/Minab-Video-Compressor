@@ -600,6 +600,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.setKeepScreenOn(enabled) }
     }
 
+    fun setHomeAddButtonScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setHomeAddButtonScale(scale) }
+    }
+
     fun updateDefaultConfig(config: CompressionConfig) {
         viewModelScope.launch { prefsRepo.setDefaultConfig(config) }
     }

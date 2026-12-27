@@ -144,6 +144,7 @@ fun HomeScreen(
     bugErrorCount: Int,
     activeTabIndex: Int = 0,
     onSelectTab: (Int) -> Unit = {},
+    homeAddButtonScale: Float = 1.45f,
     toolsFilterIndex: Int = 0,
     onSelectToolsFilter: (Int) -> Unit = {},
     toolsScrollIndex: Int = 0,
@@ -533,10 +534,11 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.staggeredEntrance(1, reducedMotion)
                         ) {
+                            val addScale = homeAddButtonScale.coerceIn(1.0f, 2.0f)
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(116.dp)
+                                    .size((116f * addScale).dp)
                                     .clip(CircleShape)
                                     .background(colors.accent.copy(alpha = 0.10f))
                                     .border(1.5.dp, colors.accent.copy(alpha = 0.28f), CircleShape)
@@ -546,14 +548,14 @@ fun HomeScreen(
                                     shape = CircleShape,
                                     color = colors.accent,
                                     shadowElevation = 6.dp,
-                                    modifier = Modifier.size(84.dp)
+                                    modifier = Modifier.size((84f * addScale).dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.Add,
                                             contentDescription = strings.pickVideoBtn,
                                             tint = Color.White,
-                                            modifier = Modifier.size(40.dp)
+                                            modifier = Modifier.size((40f * addScale).dp)
                                         )
                                     }
                                 }

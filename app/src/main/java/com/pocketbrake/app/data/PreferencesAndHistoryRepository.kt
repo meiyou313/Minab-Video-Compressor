@@ -43,6 +43,7 @@ data class UserPreferencesState(
     val appIcon: AppIconStyle = AppIconStyle.GOLDEN_PLAY,
     val fontStyle: AppFontStyle = AppFontStyle.DEFAULT,
     val textScale: Float = 1.0f,
+    val homeAddButtonScale: Float = 1.45f,
     val totalBytesSaved: Long = 0L,
     val totalCompressedCount: Int = 0,
     val recentRecords: List<CompressionRecord> = emptyList(),
@@ -63,6 +64,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val APP_ICON = stringPreferencesKey("app_icon_style")
         val FONT_STYLE = stringPreferencesKey("app_font_style")
         val TEXT_SCALE = floatPreferencesKey("app_text_scale")
+        val HOME_ADD_BTN_SCALE = floatPreferencesKey("home_add_btn_scale")
         val TOTAL_SAVED = longPreferencesKey("total_bytes_saved")
         val TOTAL_COUNT = intPreferencesKey("total_compressed_count")
         val HISTORY_JSON = stringPreferencesKey("recent_records_json")
@@ -85,6 +87,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val fontStyle = AppFontStyle.entries.find { it.id == prefs[Keys.FONT_STYLE] }
             ?: AppFontStyle.DEFAULT
         val textScale = (prefs[Keys.TEXT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.20f)
+        val homeAddButtonScale = (prefs[Keys.HOME_ADD_BTN_SCALE] ?: 1.45f).coerceIn(1.0f, 2.0f)
         val totalSaved = prefs[Keys.TOTAL_SAVED] ?: 0L
         val records = decodeRecords(prefs[Keys.HISTORY_JSON])
         val totalCount = prefs[Keys.TOTAL_COUNT] ?: records.size
@@ -102,6 +105,7 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             appIcon = appIcon,
             fontStyle = fontStyle,
             textScale = textScale,
+            homeAddButtonScale = homeAddButtonScale,
             totalBytesSaved = totalSaved,
             totalCompressedCount = totalCount,
             recentRecords = records,
@@ -171,6 +175,10 @@ class PreferencesAndHistoryRepository(private val context: Context) {
 
     suspend fun setTextScale(scale: Float) {
         context.pocketBrakeDataStore.edit { it[Keys.TEXT_SCALE] = scale.coerceIn(0.85f, 1.20f) }
+    }
+
+    suspend fun setHomeAddButtonScale(scale: Float) {
+        context.pocketBrakeDataStore.edit { it[Keys.HOME_ADD_BTN_SCALE] = scale.coerceIn(1.0f, 2.0f) }
     }
 
     suspend fun consumeNextOutputSeq(kind: OutputMediaKind): Int {

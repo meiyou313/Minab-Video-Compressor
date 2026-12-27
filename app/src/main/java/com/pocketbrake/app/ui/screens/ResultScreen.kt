@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -68,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,8 +77,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -149,13 +153,18 @@ fun ResultScreen(
     val animatedBarFraction = 1f - (1f - targetRatio) * animT.value
 
     val lowerName = record.fileName.lowercase(Locale.US)
-    val isAudioOnly = record.outputMimeType.startsWith("audio/") ||
-        record.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
-        record.outputMode == OutputMode.EXTRACT_AUDIO_M4A ||
-        lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a") ||
-        lowerName.endsWith(".opus") || lowerName.endsWith(".wav") ||
-        lowerName.endsWith(".ogg") || lowerName.endsWith(".flac")
-    val hasDualSourceCompare = !isAudioOnly &&
+    val isImageOnly = record.outputMimeType.startsWith("image/") ||
+        lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") ||
+        lowerName.endsWith(".png") || lowerName.endsWith(".webp")
+    val isAudioOnly = !isImageOnly && (
+        record.outputMimeType.startsWith("audio/") ||
+            record.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
+            record.outputMode == OutputMode.EXTRACT_AUDIO_M4A ||
+            lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a") ||
+            lowerName.endsWith(".opus") || lowerName.endsWith(".wav") ||
+            lowerName.endsWith(".ogg") || lowerName.endsWith(".flac")
+        )
+    val hasDualSourceCompare = !isAudioOnly && !isImageOnly &&
         !record.disableSplitCompare &&
         record.outputMode != OutputMode.LOSSLESS_TRIM &&
         record.outputMode != OutputMode.MERGE_VIDEOS &&
@@ -209,7 +218,38 @@ fun ResultScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
         ) {
-            if (isAudioOnly) {
+            if (isImageOnly) {
+                val context = LocalContext.current
+                val imgBmp by produceState<Bitmap?>(initialValue = null, key1 = record.outputUriString) {
+                    value = runCatching {
+                        com.pocketbrake.app.engine.ImageStudioEngine(context.applicationContext)
+                            .decodeOrientedBitmap(Uri.parse(record.outputUriString), 1440)
+                    }.getOrNull()
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(290.dp)
+                        .background(Color(0xFF0A0B0D)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bmp = imgBmp
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = record.fileName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = ltrIsolate(record.fileName),
+                            style = MinabMono.bodySmall,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
+                    }
+                }
+            } else if (isAudioOnly) {
                 AudioABCompareStage(
                     originalUriString = record.sourceUriString,
                     outputUriString = record.outputUriString,

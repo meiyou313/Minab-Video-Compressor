@@ -1440,11 +1440,13 @@ fun formatPercentDelta(percent: Int): String = ltrIsolate("-${percent.coerceAtLe
 fun formatFpsLabel(fps: Int): String = ltrIsolate("$fps fps")
 
 fun formatBytesReadable(bytes: Long): String {
-    val mb = bytes / (1024f * 1024f)
-    val raw = if (mb >= 1024f) {
-        String.format(Locale.US, "%.2f GB", mb / 1024f)
-    } else {
-        String.format(Locale.US, "%.1f MB", mb)
+    val safe = bytes.coerceAtLeast(0L)
+    val raw = when {
+        safe == 0L -> "0 KB"
+        safe < 1024L -> "< 1 KB"
+        safe < 1024L * 1024L -> "${(safe / 1024f).roundToInt()} KB"
+        safe >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f GB", safe / (1024f * 1024f * 1024f))
+        else -> String.format(Locale.US, "%.1f MB", safe / (1024f * 1024f))
     }
     return ltrIsolate(raw)
 }

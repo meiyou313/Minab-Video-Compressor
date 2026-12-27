@@ -543,7 +543,8 @@ fun AppearanceSettingsScreen(
     onSetPalette: (AppThemePalette) -> Unit,
     onSetAppIcon: (AppIconStyle) -> Unit,
     onSetFontStyle: (AppFontStyle) -> Unit = {},
-    onSetTextScale: (Float) -> Unit = {}
+    onSetTextScale: (Float) -> Unit = {},
+    onSetHomeAddButtonScale: (Float) -> Unit = {}
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -805,6 +806,41 @@ fun AppearanceSettingsScreen(
                     onValueChange = { raw ->
                         val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.85f, 1.20f)
                         onSetTextScale(snapped)
+                    }
+                )
+            }
+
+            // Home Add (+) Button Size Slider (100% .. 200%, default 145%)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.v3.homeAddBtnSizeTitle, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = ltrIsolate("${(prefs.homeAddButtonScale * 100).roundToInt()}%"),
+                            style = MinabMono.label,
+                            color = colors.accent
+                        )
+                        if (kotlin.math.abs(prefs.homeAddButtonScale - 1.45f) > 0.03f) {
+                            Text(
+                                text = strings.v3.textSizeReset,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colors.inkSecondary,
+                                modifier = Modifier.clickable { onSetHomeAddButtonScale(1.45f) }
+                            )
+                        }
+                    }
+                }
+                TickedValueSlider(
+                    value = prefs.homeAddButtonScale.coerceIn(1.0f, 2.0f),
+                    valueRange = 1.0f..2.0f,
+                    ticks = listOf(1.0f, 1.25f, 1.45f, 1.75f, 2.0f),
+                    onValueChange = { raw ->
+                        val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(1.0f, 2.0f)
+                        onSetHomeAddButtonScale(snapped)
                     }
                 )
             }
