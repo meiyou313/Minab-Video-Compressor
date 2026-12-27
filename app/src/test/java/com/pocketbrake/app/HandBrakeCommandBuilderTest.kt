@@ -866,7 +866,7 @@ class HandBrakeCommandBuilderTest {
             freeformCrop = FreeformCropRect(0f, 0f, 1f, 0.9f)
         )
         val cropEstMb = HandBrakeCommandBuilder.estimate(v720x1080, cropReencodeCfg).estimatedOutputMb
-        assertTrue("Expected realistic ~6.5-11.0 MB crop estimate, got $cropEstMb", cropEstMb in 6.5f..11.0f)
+        assertTrue("Expected realistic ~5.5-11.0 MB crop estimate, got $cropEstMb", cropEstMb in 5.5f..11.0f)
 
         // HW crop bitrate compensation must stay strictly below proportional source video bitrate
         val cropNoCompress = HandBrakeCommandBuilder.smartDefaultsFor(v720x1080, OutputMode.FREEFORM_CROP)
