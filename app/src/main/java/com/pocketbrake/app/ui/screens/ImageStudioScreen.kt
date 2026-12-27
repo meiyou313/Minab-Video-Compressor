@@ -473,7 +473,7 @@ fun ImageStudioScreen(
                                                 Text(
                                                     text = wmText,
                                                     style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = (11f * wmScale).sp.coerceIn(8.sp, 22.sp),
+                                                        fontSize = (11f * wmScale).coerceIn(8f, 22f).sp,
                                                         fontWeight = FontWeight.Bold
                                                     ),
                                                     color = Color.White,

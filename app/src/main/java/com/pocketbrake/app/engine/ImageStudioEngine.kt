@@ -534,7 +534,7 @@ class ImageStudioEngine(private val context: Context) {
         runCatching {
             val tags = listOf(
                 ExifInterface.TAG_DATETIME,
-                ExifInterface.TAG_DATETIME_ORIGINAL,
+                "DateTimeOriginal",
                 ExifInterface.TAG_MAKE,
                 ExifInterface.TAG_MODEL,
                 ExifInterface.TAG_GPS_LATITUDE,
@@ -542,12 +542,12 @@ class ImageStudioEngine(private val context: Context) {
                 ExifInterface.TAG_GPS_LONGITUDE,
                 ExifInterface.TAG_GPS_LONGITUDE_REF,
                 ExifInterface.TAG_GPS_ALTITUDE,
-                ExifInterface.TAG_F_NUMBER,
-                ExifInterface.TAG_EXPOSURE_TIME,
-                ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+                "FNumber",
+                "ExposureTime",
+                "ISOSpeedRatings",
                 ExifInterface.TAG_FOCAL_LENGTH,
-                ExifInterface.TAG_ARTIST,
-                ExifInterface.TAG_COPYRIGHT
+                "Artist",
+                "Copyright"
             )
             val values = mutableMapOf<String, String>()
             context.contentResolver.openInputStream(srcUri)?.use { inp ->
