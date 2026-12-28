@@ -1,5 +1,7 @@
 package com.pocketbrake.app.ui.screens
 
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -56,6 +59,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -65,6 +69,7 @@ import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,6 +79,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -112,14 +118,19 @@ import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
 import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.OutputMode
+import com.pocketbrake.app.model.QualityCompareKind
 import com.pocketbrake.app.ui.components.MinabBrandMark
 import com.pocketbrake.app.ui.components.SectionOverline
 import com.pocketbrake.app.ui.components.SleekUpdateProgressBar
 import com.pocketbrake.app.ui.components.formatBytesReadable
+import com.pocketbrake.app.ui.components.formatClockMs
+import com.pocketbrake.app.ui.components.formatEtaDuration
 import com.pocketbrake.app.ui.components.formatPercentDelta
 import com.pocketbrake.app.ui.components.formatSizeArrow
 import com.pocketbrake.app.ui.components.ltrIsolate
 import com.pocketbrake.app.ui.components.rememberVideoThumbnail
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.theme.LocalMinabColors
 import com.pocketbrake.app.ui.theme.MinabMono
@@ -132,6 +143,8 @@ private sealed interface SourceSheetRequest {
     data object Single : SourceSheetRequest
     data object Batch : SourceSheetRequest
     data class Tool(val mode: OutputMode, val title: String, val openProTab: Int? = null) : SourceSheetRequest
+    data class AudioTool(val tab: AudioStudioTab, val title: String) : SourceSheetRequest
+    data class ImageTool(val tab: ImageStudioTab, val title: String) : SourceSheetRequest
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -167,6 +180,11 @@ fun HomeScreen(
     onDismissUpdateBanner: () -> Unit = {},
     onOpenAudioStudio: (AudioStudioTab) -> Unit = {},
     onOpenImageStudio: (ImageStudioTab) -> Unit = {},
+    onLaunchAudioToolFromLibrary: (AudioStudioTab) -> Unit = {},
+    onLaunchAudioToolFromFiles: (AudioStudioTab) -> Unit = {},
+    onLaunchImageToolFromGallery: (ImageStudioTab) -> Unit = {},
+    onLaunchImageToolFromFiles: (ImageStudioTab) -> Unit = {},
+    onOpenQualityCompare: (QualityCompareKind) -> Unit = {},
     onOpenMediaInfo: (String) -> Unit = {},
     onClearHistoryParts: (Boolean, Boolean) -> Unit = { _, _ -> }
 ) {
@@ -176,6 +194,8 @@ fun HomeScreen(
     var outputFilterIndex by rememberSaveable { mutableIntStateOf(0) }
     var changelogExpanded by remember { mutableStateOf(false) }
     var pendingSourceSheet by remember { mutableStateOf<SourceSheetRequest?>(null) }
+    var activeToolInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var inspectingRecord by remember { mutableStateOf<CompressionRecord?>(null) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     val toolsListState = rememberLazyListState(
         initialFirstVisibleItemIndex = toolsScrollIndex,
@@ -685,7 +705,11 @@ fun HomeScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // Video Tools (shown in All=0 and Video=1)
+                            val videoTint = if (colors.isDark) Color(0xFF34D399) else Color(0xFF0D9468)
+                            val audioTint = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+                            val imageTint = if (colors.isDark) Color(0xFFFB7185) else Color(0xFFE11D48)
+
+                            // Video Studio (shown in All=0 and Video=1)
                             if (toolsFilterIndex == 0 || toolsFilterIndex == 1) {
                                 if (toolsFilterIndex == 0) {
                                     item {
@@ -698,9 +722,9 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolRemuxTitle,
-                                        subtitle = strings.v3.toolRemuxSub,
                                         icon = Icons.Rounded.SwapHoriz,
-                                        tint = colors.success,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolRemuxTitle to strings.v3.toolRemuxSub },
                                         onClick = {
                                             pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.LOSSLESS_REMUX, strings.v3.toolRemuxTitle)
                                         }
@@ -709,9 +733,9 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.toolLosslessTrimTitle,
-                                        subtitle = strings.toolLosslessTrimSub,
                                         icon = Icons.Rounded.ContentCut,
-                                        tint = colors.accent,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.toolLosslessTrimTitle to strings.toolLosslessTrimSub },
                                         onClick = {
                                             pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.LOSSLESS_TRIM, strings.toolLosslessTrimTitle)
                                         }
@@ -720,9 +744,9 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.toolMergeTitle,
-                                        subtitle = strings.toolMergeSub,
                                         icon = Icons.AutoMirrored.Rounded.CallMerge,
-                                        tint = colors.accent,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.toolMergeTitle to strings.toolMergeSub },
                                         onClick = {
                                             pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.MERGE_VIDEOS, strings.toolMergeTitle)
                                         }
@@ -731,9 +755,9 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolFreeformCropTitle,
-                                        subtitle = strings.v3.toolFreeformCropSub,
                                         icon = Icons.Rounded.Crop,
-                                        tint = colors.accent,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolFreeformCropTitle to strings.v3.toolFreeformCropSub },
                                         onClick = {
                                             pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.FREEFORM_CROP, strings.v3.toolFreeformCropTitle)
                                         }
@@ -741,10 +765,21 @@ fun HomeScreen(
                                 }
                                 item {
                                     StudioUtilityRowCard(
+                                        title = strings.v3.v38.toolMakeSlideshowTitle,
+                                        icon = Icons.Rounded.Slideshow,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.v38.toolMakeSlideshowTitle to strings.v3.v38.toolMakeSlideshowSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.ImageTool(ImageStudioTab.SLIDESHOW, strings.v3.v38.toolMakeSlideshowTitle)
+                                        }
+                                    )
+                                }
+                                item {
+                                    StudioUtilityRowCard(
                                         title = strings.toolExtractAudioTitle,
-                                        subtitle = strings.toolExtractAudioSub,
                                         icon = Icons.Rounded.AudioFile,
-                                        tint = colors.success,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.toolExtractAudioTitle to strings.toolExtractAudioSub },
                                         onClick = {
                                             pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_AUDIO_MP3, strings.toolExtractAudioTitle)
                                         }
@@ -753,9 +788,9 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolExtractSubTitle,
-                                        subtitle = strings.v3.toolExtractSubSub,
                                         icon = Icons.Rounded.Subtitles,
-                                        tint = colors.accent,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolExtractSubTitle to strings.v3.toolExtractSubSub },
                                         onClick = {
                                             pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_SUBTITLES, strings.v3.toolExtractSubTitle)
                                         }
@@ -764,21 +799,30 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.toolGifTitle,
-                                        subtitle = strings.toolGifSub,
                                         icon = Icons.Rounded.GifBox,
-                                        tint = colors.accent,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.toolGifTitle to strings.toolGifSub },
                                         onClick = {
                                             pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXPORT_GIF, strings.toolGifTitle)
                                         }
+                                    )
+                                }
+                                item {
+                                    StudioUtilityRowCard(
+                                        title = strings.v3.v38.toolVideoCompareTitle,
+                                        icon = Icons.Rounded.CompareArrows,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.v38.toolVideoCompareTitle to strings.v3.v38.toolVideoCompareSub },
+                                        onClick = { onOpenQualityCompare(QualityCompareKind.VIDEO) }
                                     )
                                 }
                                 if (toolsFilterIndex == 1) {
                                     item {
                                         StudioUtilityRowCard(
                                             title = strings.v3.toolMediaInfoVideoTitle,
-                                            subtitle = strings.v3.toolMediaInfoVideoSub,
                                             icon = Icons.Rounded.Info,
                                             tint = colors.inkSecondary,
+                                            onInfoClick = { activeToolInfo = strings.v3.toolMediaInfoVideoTitle to strings.v3.toolMediaInfoVideoSub },
                                             onClick = { onOpenMediaInfo("video/*") }
                                         )
                                     }
@@ -798,46 +842,52 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolAudioCompressTitle,
-                                        subtitle = strings.v3.toolAudioCompressSub,
                                         icon = Icons.Rounded.GraphicEq,
-                                        tint = colors.success,
-                                        onClick = { onOpenAudioStudio(AudioStudioTab.COMPRESS) }
+                                        tint = audioTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolAudioCompressTitle to strings.v3.toolAudioCompressSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.AudioTool(AudioStudioTab.COMPRESS, strings.v3.toolAudioCompressTitle)
+                                        }
                                     )
                                 }
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolAudioEditTitle,
-                                        subtitle = strings.v3.toolAudioEditSub,
                                         icon = Icons.Rounded.MusicNote,
-                                        tint = colors.accent,
-                                        onClick = { onOpenAudioStudio(AudioStudioTab.EDIT_MERGE) }
+                                        tint = audioTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolAudioEditTitle to strings.v3.toolAudioEditSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.AudioTool(AudioStudioTab.EDIT_MERGE, strings.v3.toolAudioEditTitle)
+                                        }
                                     )
                                 }
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolAudioSplitTitle,
-                                        subtitle = strings.v3.toolAudioSplitSub,
                                         icon = Icons.Rounded.CallSplit,
-                                        tint = colors.accent,
-                                        onClick = { onOpenAudioStudio(AudioStudioTab.AUTO_SPLIT) }
+                                        tint = audioTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolAudioSplitTitle to strings.v3.toolAudioSplitSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.AudioTool(AudioStudioTab.AUTO_SPLIT, strings.v3.toolAudioSplitTitle)
+                                        }
                                     )
                                 }
                                 item {
                                     StudioUtilityRowCard(
-                                        title = strings.v3.toolAudioToVideoTitle,
-                                        subtitle = strings.v3.toolAudioToVideoSub,
-                                        icon = Icons.Rounded.Movie,
-                                        tint = colors.accent,
-                                        onClick = { onOpenAudioStudio(AudioStudioTab.AUDIO_TO_VIDEO) }
+                                        title = strings.v3.v38.toolAudioCompareTitle,
+                                        icon = Icons.Rounded.CompareArrows,
+                                        tint = audioTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.v38.toolAudioCompareTitle to strings.v3.v38.toolAudioCompareSub },
+                                        onClick = { onOpenQualityCompare(QualityCompareKind.AUDIO) }
                                     )
                                 }
                                 if (toolsFilterIndex == 2) {
                                     item {
                                         StudioUtilityRowCard(
                                             title = strings.v3.toolMediaInfoAudioTitle,
-                                            subtitle = strings.v3.toolMediaInfoAudioSub,
                                             icon = Icons.Rounded.Info,
                                             tint = colors.inkSecondary,
+                                            onInfoClick = { activeToolInfo = strings.v3.toolMediaInfoAudioTitle to strings.v3.toolMediaInfoAudioSub },
                                             onClick = { onOpenMediaInfo("audio/*") }
                                         )
                                     }
@@ -857,55 +907,63 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolImageCompressTitle,
-                                        subtitle = strings.v3.toolImageCompressSub,
                                         icon = Icons.Rounded.Image,
-                                        tint = colors.success,
-                                        onClick = { onOpenImageStudio(ImageStudioTab.COMPRESS) }
+                                        tint = imageTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolImageCompressTitle to strings.v3.toolImageCompressSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.ImageTool(ImageStudioTab.COMPRESS, strings.v3.toolImageCompressTitle)
+                                        }
                                     )
                                 }
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.help.toolImageConvertTitle,
-                                        subtitle = strings.v3.help.toolImageConvertSub,
                                         icon = Icons.Rounded.SwapHoriz,
-                                        tint = colors.accent,
-                                        onClick = { onOpenImageStudio(ImageStudioTab.CONVERT) }
+                                        tint = imageTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.help.toolImageConvertTitle to strings.v3.help.toolImageConvertSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.ImageTool(ImageStudioTab.CONVERT, strings.v3.help.toolImageConvertTitle)
+                                        }
                                     )
                                 }
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolImageResizeTitle,
-                                        subtitle = strings.v3.toolImageResizeSub,
                                         icon = Icons.Rounded.Crop,
-                                        tint = colors.accent,
-                                        onClick = { onOpenImageStudio(ImageStudioTab.RESIZE_CROP) }
+                                        tint = imageTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolImageResizeTitle to strings.v3.toolImageResizeSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.ImageTool(ImageStudioTab.RESIZE_CROP, strings.v3.toolImageResizeTitle)
+                                        }
                                     )
                                 }
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolImageWatermarkTitle,
-                                        subtitle = strings.v3.toolImageWatermarkSub,
                                         icon = Icons.Rounded.BrandingWatermark,
-                                        tint = colors.accent,
-                                        onClick = { onOpenImageStudio(ImageStudioTab.WATERMARK) }
+                                        tint = imageTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolImageWatermarkTitle to strings.v3.toolImageWatermarkSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.ImageTool(ImageStudioTab.WATERMARK, strings.v3.toolImageWatermarkTitle)
+                                        }
                                     )
                                 }
                                 item {
                                     StudioUtilityRowCard(
-                                        title = strings.v3.toolSlideshowTitle,
-                                        subtitle = strings.v3.toolSlideshowSub,
-                                        icon = Icons.Rounded.Slideshow,
-                                        tint = colors.accent,
-                                        onClick = { onOpenImageStudio(ImageStudioTab.SLIDESHOW) }
+                                        title = strings.v3.v38.toolImageCompareTitle,
+                                        icon = Icons.Rounded.CompareArrows,
+                                        tint = imageTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.v38.toolImageCompareTitle to strings.v3.v38.toolImageCompareSub },
+                                        onClick = { onOpenQualityCompare(QualityCompareKind.IMAGE) }
                                     )
                                 }
                                 if (toolsFilterIndex == 3) {
                                     item {
                                         StudioUtilityRowCard(
                                             title = strings.v3.toolMediaInfoImageTitle,
-                                            subtitle = strings.v3.toolMediaInfoImageSub,
                                             icon = Icons.Rounded.Info,
                                             tint = colors.inkSecondary,
+                                            onInfoClick = { activeToolInfo = strings.v3.toolMediaInfoImageTitle to strings.v3.toolMediaInfoImageSub },
                                             onClick = { onOpenMediaInfo("image/*") }
                                         )
                                     }
@@ -923,9 +981,9 @@ fun HomeScreen(
                                 item {
                                     StudioUtilityRowCard(
                                         title = strings.v3.toolMediaInfoTitle,
-                                        subtitle = strings.v3.toolMediaInfoSub,
                                         icon = Icons.Rounded.Info,
                                         tint = colors.inkSecondary,
+                                        onInfoClick = { activeToolInfo = strings.v3.toolMediaInfoTitle to strings.v3.toolMediaInfoSub },
                                         onClick = { onOpenMediaInfo("*/*") }
                                     )
                                 }
@@ -1101,6 +1159,7 @@ fun HomeScreen(
                             itemsIndexed(filteredRecords, key = { _, rec -> rec.id }) { index, rec ->
                                 RecentCompressionRow(
                                     record = rec,
+                                    onInfoClick = { inspectingRecord = rec },
                                     onClick = { onOpenRecord(rec) }
                                 )
                                 if (index < filteredRecords.lastIndex) {
@@ -1169,7 +1228,29 @@ fun HomeScreen(
         )
     }
 
-    // Unified Compact Thumb-Zone Bottom Sheet for Single, Batch & Tools source picking
+    if (activeToolInfo != null) {
+        val (tTitle, tDesc) = activeToolInfo!!
+        AlertDialog(
+            onDismissRequest = { activeToolInfo = null },
+            containerColor = colors.surface,
+            title = { Text(tTitle, color = colors.ink, fontWeight = FontWeight.Bold) },
+            text = { Text(tDesc, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            confirmButton = {
+                TextButton(onClick = { activeToolInfo = null }) {
+                    Text(strings.close, color = colors.accent, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    inspectingRecord?.let { rec ->
+        OutputRecordInfoDialog(
+            record = rec,
+            onDismiss = { inspectingRecord = null }
+        )
+    }
+
+    // Unified Compact Thumb-Zone Bottom Sheet for Single, Batch & Tools source picking (single-line clean rows)
     val sheetReq = pendingSourceSheet
     if (sheetReq != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1177,13 +1258,13 @@ fun HomeScreen(
             SourceSheetRequest.Single -> strings.pickVideoBtn
             SourceSheetRequest.Batch -> strings.batchBoxTitle
             is SourceSheetRequest.Tool -> sheetReq.title
+            is SourceSheetRequest.AudioTool -> sheetReq.title
+            is SourceSheetRequest.ImageTool -> sheetReq.title
         }
-        val gallerySub = when (sheetReq) {
-            SourceSheetRequest.Single -> strings.tapToSelectVideo
-            SourceSheetRequest.Batch -> strings.selectMultipleVideosHint
-            is SourceSheetRequest.Tool ->
-                if (sheetReq.mode == OutputMode.MERGE_VIDEOS) strings.selectMultipleVideosHint else strings.pickVideoBtn
-        }
+        val isAudioSheet = sheetReq is SourceSheetRequest.AudioTool
+        val primaryLabel = if (isAudioSheet) strings.v3.fromMusicLibraryBtn else strings.fromGalleryBtn
+        val primaryIcon = if (isAudioSheet) Icons.Rounded.LibraryMusic else Icons.Rounded.PhotoLibrary
+
         ModalBottomSheet(
             onDismissRequest = { pendingSourceSheet = null },
             sheetState = sheetState,
@@ -1198,20 +1279,13 @@ fun HomeScreen(
                     .padding(bottom = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = sheetTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = colors.ink
-                    )
-                    Text(
-                        text = strings.pickSourceTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.inkSecondary
-                    )
-                }
+                Text(
+                    text = sheetTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ink
+                )
 
-                // Primary Thumb Option: Gallery with Fastest pill
+                // Primary Option: Gallery / Music Library (single clean line)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = colors.accentSoft,
@@ -1225,6 +1299,8 @@ fun HomeScreen(
                                 SourceSheetRequest.Single -> onPickSingleVideo()
                                 SourceSheetRequest.Batch -> onPickBatchGallery()
                                 is SourceSheetRequest.Tool -> onLaunchToolFromGallery(sheetReq.mode, sheetReq.openProTab)
+                                is SourceSheetRequest.AudioTool -> onLaunchAudioToolFromLibrary(sheetReq.tab)
+                                is SourceSheetRequest.ImageTool -> onLaunchImageToolFromGallery(sheetReq.tab)
                             }
                         }
                 ) {
@@ -1243,26 +1319,20 @@ fun HomeScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PhotoLibrary,
+                                imageVector = primaryIcon,
                                 contentDescription = null,
                                 tint = colors.accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.fromGalleryBtn,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = colors.ink
-                            )
-                            Text(
-                                text = gallerySub,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = primaryLabel,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         Surface(
                             shape = CircleShape,
                             color = colors.surface,
@@ -1278,7 +1348,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Secondary Thumb Option: File Manager
+                // Secondary Option: File Manager (single clean line)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = colors.canvas,
@@ -1292,6 +1362,8 @@ fun HomeScreen(
                                 SourceSheetRequest.Single -> onPickSingleFile()
                                 SourceSheetRequest.Batch -> onPickBatchFiles()
                                 is SourceSheetRequest.Tool -> onLaunchToolFromFiles(sheetReq.mode, sheetReq.openProTab)
+                                is SourceSheetRequest.AudioTool -> onLaunchAudioToolFromFiles(sheetReq.tab)
+                                is SourceSheetRequest.ImageTool -> onLaunchImageToolFromFiles(sheetReq.tab)
                             }
                         }
                 ) {
@@ -1316,20 +1388,14 @@ fun HomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.fromFilesBtn,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = colors.ink
-                            )
-                            Text(
-                                text = strings.singleFileBoxSub,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = strings.fromFilesBtn,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = null,
@@ -1546,9 +1612,9 @@ private fun ToolSourceGridCard(
 @Composable
 private fun StudioUtilityRowCard(
     title: String,
-    subtitle: String,
     icon: ImageVector,
     tint: Color,
+    onInfoClick: () -> Unit,
     onClick: () -> Unit
 ) {
     val colors = LocalMinabColors.current
@@ -1564,7 +1630,7 @@ private fun StudioUtilityRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 11.dp, vertical = 8.dp),
+                .padding(start = 11.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1572,25 +1638,28 @@ private fun StudioUtilityRowCard(
                 modifier = Modifier
                     .size(30.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(tint.copy(alpha = 0.12f)),
+                    .background(tint.copy(alpha = 0.13f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold),
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 13.sp),
-                    color = colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onInfoClick,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = title,
+                    tint = colors.inkMuted,
+                    modifier = Modifier.size(16.dp)
                 )
             }
             Icon(
@@ -1652,6 +1721,7 @@ private fun HomeNavTabItem(
 @Composable
 private fun RecentCompressionRow(
     record: CompressionRecord,
+    onInfoClick: () -> Unit,
     onClick: () -> Unit
 ) {
     val colors = LocalMinabColors.current
@@ -1664,9 +1734,9 @@ private fun RecentCompressionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = MinabSpace.Lg, vertical = 14.dp),
+            .padding(start = MinabSpace.Lg, end = 10.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             modifier = Modifier
@@ -1719,7 +1789,7 @@ private fun RecentCompressionRow(
             )
             Spacer(modifier = Modifier.height(3.dp))
             Text(
-                text = "${formatSizeArrow(record.originalMb, record.compressedMb)} · ${ltrIsolate(record.codec.label)}",
+                text = formatSizeArrow(record.originalMb, record.compressedMb),
                 style = MinabMono.bodySmall,
                 color = colors.inkSecondary,
                 maxLines = 1,
@@ -1742,8 +1812,151 @@ private fun RecentCompressionRow(
                 text = badgeText,
                 style = MinabMono.label,
                 color = badgeColor,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
             )
         }
+        IconButton(
+            onClick = onInfoClick,
+            modifier = Modifier.size(30.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = record.fileName,
+                tint = colors.accent,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutputRecordInfoDialog(
+    record: CompressionRecord,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = LocalMinabColors.current
+    val strings = LocalAppStrings.current
+    val v38 = strings.v3.v38
+
+    // Backfill specs via MediaMetadataRetriever for historical records saved before v0.3.8
+    var probedDurMs by remember(record.id) { mutableStateOf(record.durationMs) }
+    var probedOutKbps by remember(record.id) { mutableStateOf(record.outputBitrateKbps) }
+    var probedSrcRes by remember(record.id) { mutableStateOf(record.sourceResolutionLabel) }
+    var probedSrcKbps by remember(record.id) { mutableStateOf(record.sourceBitrateKbps) }
+
+    LaunchedEffect(record.id) {
+        if (probedDurMs <= 0L || probedOutKbps <= 0 || probedSrcRes.isBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val mmr = MediaMetadataRetriever()
+                    mmr.setDataSource(context, Uri.parse(record.outputUriString))
+                    val dur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    val br = (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull() ?: 0L) / 1000L
+                    mmr.release()
+                    if (dur > 0L && probedDurMs <= 0L) probedDurMs = dur
+                    if (br > 0L && probedOutKbps <= 0) probedOutKbps = br.toInt()
+                    else if (dur > 500L && probedOutKbps <= 0) {
+                        probedOutKbps = ((record.compressedBytes * 8.0) / dur.toDouble()).toInt()
+                    }
+                }
+                if (probedSrcRes.isBlank() && record.sourceUriString.isNotBlank()) {
+                    runCatching {
+                        val mmr = MediaMetadataRetriever()
+                        mmr.setDataSource(context, Uri.parse(record.sourceUriString))
+                        val w = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                        val h = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                        val br = (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull() ?: 0L) / 1000L
+                        mmr.release()
+                        if (w > 0 && h > 0) probedSrcRes = "${w}×${h}"
+                        if (br > 0L && probedSrcKbps <= 0) probedSrcKbps = br.toInt()
+                    }
+                }
+            }
+        }
+    }
+
+    val resDisplay = when {
+        probedSrcRes.isNotBlank() && record.resolutionLabel.isNotBlank() && probedSrcRes != record.resolutionLabel ->
+            ltrIsolate("$probedSrcRes → ${record.resolutionLabel}")
+        else -> ltrIsolate(record.resolutionLabel.ifBlank { probedSrcRes.ifBlank { "—" } })
+    }
+    val bitrateDisplay = when {
+        probedSrcKbps > 0 && probedOutKbps > 0 -> ltrIsolate("$probedSrcKbps → $probedOutKbps kbps")
+        probedOutKbps > 0 -> ltrIsolate("$probedOutKbps kbps")
+        probedSrcKbps > 0 -> ltrIsolate("$probedSrcKbps kbps")
+        else -> "—"
+    }
+    val audioDisplay = when {
+        record.sourceAudioKbps > 0 && record.outputAudioKbps > 0 -> ltrIsolate("${record.sourceAudioKbps} → ${record.outputAudioKbps} kbps")
+        record.outputAudioKbps > 0 -> ltrIsolate("${record.outputAudioKbps} kbps")
+        record.outputMode == OutputMode.COMPRESS_VIDEO && record.outputAudioKbps == 0 && record.rfUsed > 0 -> "Muted"
+        else -> "—"
+    }
+    val isImage = record.outputMimeType.startsWith("image/")
+    val isAudio = record.outputMimeType.startsWith("audio/") ||
+        record.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
+        record.outputMode == OutputMode.EXTRACT_AUDIO_M4A
+    val codecDisplay = when {
+        isImage -> ltrIsolate(record.outputMimeType.substringAfter('/').uppercase())
+        isAudio -> ltrIsolate(record.outputMimeType.substringAfter('/').uppercase().ifBlank { "AUDIO" })
+        record.rfUsed > 0 -> ltrIsolate("${record.codec.label} · ${record.outputContainer.label} · RF ${record.rfUsed}")
+        else -> ltrIsolate("${record.codec.label} · ${record.outputContainer.label}")
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(v38.outputDetailsTitle, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink)
+                Text(ltrIsolate(record.fileName), style = MinabMono.bodySmall.copy(fontSize = 10.5.sp), color = colors.inkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
+        text = {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.surfaceSubtle.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, colors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RecordDetailRow(v38.detailSizeLabel, "${formatSizeArrow(record.originalMb, record.compressedMb)} (${if (record.compressedBytes > record.originalBytes) "+${kotlin.math.abs(record.signedSizeDeltaPercent)}%" else "-${record.savingsPercent}%"})")
+                    HorizontalDivider(color = colors.border)
+                    RecordDetailRow(v38.detailResLabel, resDisplay)
+                    if (bitrateDisplay != "—") {
+                        RecordDetailRow(v38.detailBitrateLabel, bitrateDisplay)
+                    }
+                    if (!isImage && audioDisplay != "—") {
+                        RecordDetailRow(v38.detailAudioLabel, audioDisplay)
+                    }
+                    RecordDetailRow(v38.detailCodecLabel, codecDisplay)
+                    if (probedDurMs > 0L) {
+                        RecordDetailRow(v38.detailDurationLabel, ltrIsolate(formatClockMs(probedDurMs)))
+                    }
+                    RecordDetailRow(v38.detailEngineLabel, if (record.engine == com.pocketbrake.app.model.CompressionEngine.SOFTWARE_FFMPEG) "HandBrake (SW)" else "MediaCodec (HW)")
+                    RecordDetailRow(v38.detailElapsedLabel, formatEtaDuration((record.elapsedMs / 1000L).toInt().coerceAtLeast(1)))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.close, color = colors.accent, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun RecordDetailRow(label: String, value: String) {
+    val colors = LocalMinabColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = colors.inkSecondary)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(value, style = MinabMono.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

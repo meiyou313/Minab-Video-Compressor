@@ -406,7 +406,14 @@ data class CompressionRecord(
     val speedMultiplier: Float = 1f,
     val outputMimeType: String = "",
     val outputMode: OutputMode = OutputMode.COMPRESS_VIDEO,
-    val disableSplitCompare: Boolean = false
+    val disableSplitCompare: Boolean = false,
+    val sourceResolutionLabel: String = "",
+    val sourceBitrateKbps: Int = 0,
+    val outputBitrateKbps: Int = 0,
+    val sourceAudioKbps: Int = 0,
+    val outputAudioKbps: Int = 0,
+    val durationMs: Long = 0L,
+    val rfUsed: Int = 0
 ) {
     val originalMb: Float get() = originalBytes / (1024f * 1024f)
     val compressedMb: Float get() = compressedBytes / (1024f * 1024f)

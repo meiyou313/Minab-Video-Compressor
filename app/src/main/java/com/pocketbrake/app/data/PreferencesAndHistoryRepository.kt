@@ -402,6 +402,13 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                 put("outputMimeType", r.outputMimeType)
                 put("outputMode", r.outputMode.name)
                 put("disableSplitCompare", r.disableSplitCompare)
+                put("sourceResolutionLabel", r.sourceResolutionLabel)
+                put("sourceBitrateKbps", r.sourceBitrateKbps)
+                put("outputBitrateKbps", r.outputBitrateKbps)
+                put("sourceAudioKbps", r.sourceAudioKbps)
+                put("outputAudioKbps", r.outputAudioKbps)
+                put("durationMs", r.durationMs)
+                put("rfUsed", r.rfUsed)
             }
             arr.put(obj)
         }
@@ -442,7 +449,14 @@ class PreferencesAndHistoryRepository(private val context: Context) {
                             outputMode = runCatching {
                                 OutputMode.valueOf(o.optString("outputMode", OutputMode.COMPRESS_VIDEO.name))
                             }.getOrDefault(OutputMode.COMPRESS_VIDEO),
-                            disableSplitCompare = o.optBoolean("disableSplitCompare", false)
+                            disableSplitCompare = o.optBoolean("disableSplitCompare", false),
+                            sourceResolutionLabel = o.optString("sourceResolutionLabel", ""),
+                            sourceBitrateKbps = o.optInt("sourceBitrateKbps", 0),
+                            outputBitrateKbps = o.optInt("outputBitrateKbps", 0),
+                            sourceAudioKbps = o.optInt("sourceAudioKbps", 0),
+                            outputAudioKbps = o.optInt("outputAudioKbps", 0),
+                            durationMs = o.optLong("durationMs", 0L),
+                            rfUsed = o.optInt("rfUsed", 0)
                         )
                     )
                 }

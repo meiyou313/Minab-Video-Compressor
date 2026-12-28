@@ -111,7 +111,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.3.7"
+            VERSION_TAG="v0.3.8"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -138,9 +138,9 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Removed extra batch queue subtitle on Home and added a dedicated Image Converter tool with HEIC/PNG/JPG/WebP support and optional compression
-            - Set Veryfast as the default compression speed with a new global speed selector in Settings
-            - Reordered Studio tabs to Edit & Filters, Audio & Out, and Encoder, with a confirmation prompt before leaving the compression screen
-            - Added a live playable video/audio preview pinned across Edit & Filters and Audio & Out with fade, speed, and audio FX feedback
-            - Upgraded Freeform Crop, Blur Box, and Watermark with smooth touch dragging, compact 2-column sliders, and scrollable font options
-            - Added scoped tab and per-section Reset confirmations plus info tooltips on technical options across Studio and Settings
+            - Simplified Tools rows to single-line titles with info buttons, color-coded Video Studio/Audio/Image icons, and clean single-line Settings & source sheets
+            - Replaced the Output Files codec badge with a detailed File Details popup showing before/after size, resolution, bitrate, audio, codec, and duration
+            - Compacted About highlight cards so each icon sits beside its title with a single-line subtitle
+            - Merged Photo Slideshow and Audio+Image into Make Slideshow under Video Studio with multiple photos/tracks, visual styles, and optional compression
+            - Fixed Image Converter optional compression (including PNG notice & resize) and added multi-photo All or per-image format and quality controls
+            - Launched Audio/Image pickers directly from Tools and added Video, Image, and gapless A/B Audio Quality Compare tools with compatibility warnings

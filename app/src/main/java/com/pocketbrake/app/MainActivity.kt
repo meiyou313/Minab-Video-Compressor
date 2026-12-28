@@ -50,11 +50,15 @@ import com.pocketbrake.app.data.UpdateDownloader
 import com.pocketbrake.app.engine.CompressionCoordinator
 import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.model.AppAppearance
+import com.pocketbrake.app.model.AudioStudioTab
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.OutputMode
+import com.pocketbrake.app.model.QualityCompareKind
 import com.pocketbrake.app.model.SubtitleMode
 import com.pocketbrake.app.ui.AppRoute
 import com.pocketbrake.app.ui.MainViewModel
+import com.pocketbrake.app.ui.components.DeviceMusicLibraryDialog
 import com.pocketbrake.app.ui.components.MinabCanvas
 import com.pocketbrake.app.ui.i18n.LocalAppStrings
 import com.pocketbrake.app.ui.i18n.stringsFor
@@ -68,6 +72,7 @@ import com.pocketbrake.app.ui.screens.ImageStudioScreen
 import com.pocketbrake.app.ui.screens.LanguageSettingsScreen
 import com.pocketbrake.app.ui.screens.MediaInfoScreen
 import com.pocketbrake.app.ui.screens.ProcessingScreen
+import com.pocketbrake.app.ui.screens.QualityCompareScreen
 import com.pocketbrake.app.ui.screens.ResultScreen
 import com.pocketbrake.app.ui.screens.SettingsScreen
 import com.pocketbrake.app.ui.screens.StudioScreen
@@ -104,7 +109,10 @@ class MainActivity : ComponentActivity() {
             val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
             val bannerUpdate by viewModel.bannerUpdate.collectAsStateWithLifecycle()
             val audioStudioTab by viewModel.audioStudioInitialTab.collectAsStateWithLifecycle()
+            val audioStudioInitialUris by viewModel.audioStudioInitialUris.collectAsStateWithLifecycle()
             val imageStudioTab by viewModel.imageStudioInitialTab.collectAsStateWithLifecycle()
+            val imageStudioInitialUris by viewModel.imageStudioInitialUris.collectAsStateWithLifecycle()
+            val qualityCompareKind by viewModel.qualityCompareKind.collectAsStateWithLifecycle()
             val mediaInfoInitialUri by viewModel.mediaInfoInitialUri.collectAsStateWithLifecycle()
             val mediaInfoMimeFilter by viewModel.mediaInfoMimeFilter.collectAsStateWithLifecycle()
             val studioInitialProTab by viewModel.studioInitialProTab.collectAsStateWithLifecycle()
@@ -127,6 +135,9 @@ class MainActivity : ComponentActivity() {
             var askedNotifPermOnce by remember { mutableStateOf(false) }
             var askedLegacyStorageOnce by remember { mutableStateOf(false) }
             var pendingInstallApkFile by remember { mutableStateOf<java.io.File?>(null) }
+            var pendingAudioToolTab by remember { mutableStateOf<AudioStudioTab?>(null) }
+            var pendingImageToolTab by remember { mutableStateOf<ImageStudioTab?>(null) }
+            var showToolsMusicLibraryDialog by remember { mutableStateOf(false) }
 
             val bugErrorCount = remember(bugLogs) {
                 bugLogs.count { it.level == BugLogLevel.ERROR || it.level == BugLogLevel.CRASH }
@@ -221,6 +232,63 @@ class MainActivity : ComponentActivity() {
                     viewModel.loadPickedVideos(uris, initialMode = mode, openProTab = proTab, focusedToolMode = focused)
                 } else if (route == AppRoute.STUDIO) {
                     viewModel.navigateTo(AppRoute.HOME)
+                }
+            }
+
+            // Item 9: Launch Audio/Image pickers directly from the Tools tab without entering an empty screen first
+            val toolsAudioPermName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            val toolsImageGalleryPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.PickMultipleVisualMedia(maxItems = 30)
+            ) { uris ->
+                val tab = pendingImageToolTab
+                pendingImageToolTab = null
+                if (tab != null && uris.isNotEmpty()) {
+                    viewModel.openImageStudio(tab, uris)
+                }
+            }
+            val toolsImageFilesPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenMultipleDocuments()
+            ) { uris ->
+                val tab = pendingImageToolTab
+                pendingImageToolTab = null
+                if (tab != null && uris.isNotEmpty()) {
+                    viewModel.openImageStudio(tab, uris)
+                }
+            }
+            val toolsAudioMultiPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenMultipleDocuments()
+            ) { uris ->
+                val tab = pendingAudioToolTab
+                pendingAudioToolTab = null
+                if (tab != null && uris.isNotEmpty()) {
+                    viewModel.openAudioStudio(tab, uris)
+                }
+            }
+            val toolsAudioSinglePicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                val tab = pendingAudioToolTab
+                pendingAudioToolTab = null
+                if (tab != null && uri != null) {
+                    viewModel.openAudioStudio(tab, listOf(uri))
+                }
+            }
+            val toolsAudioPermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted && pendingAudioToolTab != null) {
+                    showToolsMusicLibraryDialog = true
+                } else {
+                    pendingAudioToolTab = null
+                    Toast.makeText(
+                        this@MainActivity,
+                        stringsFor(prefs.language).v3.permissionAudioNeeded,
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
 
@@ -417,7 +485,8 @@ class MainActivity : ComponentActivity() {
                     AppRoute.MEDIA_INFO -> viewModel.closeMediaInfo()
                     AppRoute.SETTINGS,
                     AppRoute.AUDIO_STUDIO,
-                    AppRoute.IMAGE_STUDIO -> viewModel.navigateTo(AppRoute.HOME)
+                    AppRoute.IMAGE_STUDIO,
+                    AppRoute.QUALITY_COMPARE -> viewModel.navigateTo(AppRoute.HOME)
                     AppRoute.SETTINGS_APPEARANCE,
                     AppRoute.SETTINGS_LANGUAGE,
                     AppRoute.SETTINGS_DEFAULT_QUALITY,
@@ -561,6 +630,31 @@ class MainActivity : ComponentActivity() {
                                         onDismissUpdateBanner = { viewModel.dismissUpdateBanner() },
                                         onOpenAudioStudio = { tab -> viewModel.openAudioStudio(tab) },
                                         onOpenImageStudio = { tab -> viewModel.openImageStudio(tab) },
+                                        onLaunchAudioToolFromLibrary = { tab ->
+                                            pendingAudioToolTab = tab
+                                            if (ContextCompat.checkSelfPermission(this@MainActivity, toolsAudioPermName) == PackageManager.PERMISSION_GRANTED) {
+                                                showToolsMusicLibraryDialog = true
+                                            } else {
+                                                toolsAudioPermLauncher.launch(toolsAudioPermName)
+                                            }
+                                        },
+                                        onLaunchAudioToolFromFiles = { tab ->
+                                            pendingAudioToolTab = tab
+                                            val allowMulti = tab == AudioStudioTab.COMPRESS || tab == AudioStudioTab.EDIT_MERGE
+                                            if (allowMulti) toolsAudioMultiPicker.launch(arrayOf("audio/*"))
+                                            else toolsAudioSinglePicker.launch(arrayOf("audio/*"))
+                                        },
+                                        onLaunchImageToolFromGallery = { tab ->
+                                            pendingImageToolTab = tab
+                                            toolsImageGalleryPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        onLaunchImageToolFromFiles = { tab ->
+                                            pendingImageToolTab = tab
+                                            toolsImageFilesPicker.launch(arrayOf("image/*"))
+                                        },
+                                        onOpenQualityCompare = { kind -> viewModel.openQualityCompare(kind) },
                                         onOpenMediaInfo = { mime -> viewModel.openMediaInfo(null, mime) },
                                         onClearHistoryParts = { videos, stats ->
                                             viewModel.clearHistoryParts(videos, stats)
@@ -758,6 +852,7 @@ class MainActivity : ComponentActivity() {
                                 AppRoute.AUDIO_STUDIO -> {
                                     AudioStudioScreen(
                                         initialTab = audioStudioTab,
+                                        initialUris = audioStudioInitialUris,
                                         onBack = { viewModel.navigateTo(AppRoute.HOME) }
                                     )
                                 }
@@ -765,6 +860,14 @@ class MainActivity : ComponentActivity() {
                                 AppRoute.IMAGE_STUDIO -> {
                                     ImageStudioScreen(
                                         initialTab = imageStudioTab,
+                                        initialUris = imageStudioInitialUris,
+                                        onBack = { viewModel.navigateTo(AppRoute.HOME) }
+                                    )
+                                }
+
+                                AppRoute.QUALITY_COMPARE -> {
+                                    QualityCompareScreen(
+                                        kind = qualityCompareKind,
                                         onBack = { viewModel.navigateTo(AppRoute.HOME) }
                                     )
                                 }
@@ -799,6 +902,24 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
+
+                        if (showToolsMusicLibraryDialog && pendingAudioToolTab != null) {
+                            val activeTab = pendingAudioToolTab!!
+                            DeviceMusicLibraryDialog(
+                                allowMultiple = activeTab == AudioStudioTab.COMPRESS || activeTab == AudioStudioTab.EDIT_MERGE,
+                                onDismiss = {
+                                    showToolsMusicLibraryDialog = false
+                                    pendingAudioToolTab = null
+                                },
+                                onSelected = { uris ->
+                                    showToolsMusicLibraryDialog = false
+                                    pendingAudioToolTab = null
+                                    if (uris.isNotEmpty()) {
+                                        viewModel.openAudioStudio(activeTab, uris)
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }

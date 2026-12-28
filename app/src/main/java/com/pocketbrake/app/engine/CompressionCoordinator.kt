@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.PowerManager
 import com.pocketbrake.app.data.AppBugLogger
 import com.pocketbrake.app.data.PreferencesAndHistoryRepository
+import com.pocketbrake.app.model.AudioMode
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
@@ -190,7 +191,18 @@ object CompressionCoordinator {
                         outputContainer = config.container,
                         outputMimeType = mime,
                         outputMode = OutputMode.MERGE_VIDEOS,
-                        disableSplitCompare = true
+                        disableSplitCompare = true,
+                        sourceResolutionLabel = "${primary.width}×${primary.height}",
+                        sourceBitrateKbps = (primary.bitrateBps / 1000L).toInt().coerceAtLeast(0),
+                        outputBitrateKbps = if (estDurMs > 500L) ((compressedBytes * 8.0) / estDurMs.toDouble()).toInt() else 0,
+                        sourceAudioKbps = primary.audioBitrateKbps,
+                        outputAudioKbps = when (config.audioMode) {
+                            AudioMode.MUTE -> 0
+                            AudioMode.COPY -> primary.audioBitrateKbps
+                            else -> config.audioMode.bitrateKbps ?: 128
+                        },
+                        durationMs = estDurMs,
+                        rfUsed = config.rf
                     )
                     prefsRepo.addCompressionRecord(record)
                     latestCompleted = record
@@ -305,7 +317,23 @@ object CompressionCoordinator {
                             outputMode = effectiveConfig.outputMode,
                             disableSplitCompare = effectiveConfig.outputMode == OutputMode.LOSSLESS_TRIM ||
                                 effectiveConfig.outputMode == OutputMode.MERGE_VIDEOS ||
-                                effectiveConfig.cutMiddle
+                                effectiveConfig.cutMiddle,
+                            sourceResolutionLabel = "${video.width}×${video.height}",
+                            sourceBitrateKbps = (video.bitrateBps / 1000L).toInt().coerceAtLeast(0),
+                            outputBitrateKbps = if (est.effectiveDurationSec > 0.5f) {
+                                ((compressedBytes * 8.0) / (est.effectiveDurationSec * 1000.0)).toInt()
+                            } else 0,
+                            sourceAudioKbps = video.audioBitrateKbps,
+                            outputAudioKbps = when {
+                                effectiveConfig.outputMode == OutputMode.EXTRACT_AUDIO_MP3 ||
+                                    effectiveConfig.outputMode == OutputMode.EXTRACT_AUDIO_M4A ->
+                                    if (effectiveConfig.extractAudioLosslessCopy) video.audioBitrateKbps else effectiveConfig.extractAudioBitrateKbps
+                                effectiveConfig.audioMode == AudioMode.MUTE -> 0
+                                effectiveConfig.audioMode == AudioMode.COPY -> video.audioBitrateKbps
+                                else -> effectiveConfig.audioMode.bitrateKbps ?: 128
+                            },
+                            durationMs = (est.effectiveDurationSec * 1000f).toLong().coerceAtLeast(0L),
+                            rfUsed = effectiveConfig.rf
                         )
                         prefsRepo.addCompressionRecord(record)
                         latestCompleted = record

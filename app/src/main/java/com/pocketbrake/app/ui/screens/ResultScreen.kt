@@ -474,7 +474,7 @@ fun ResultScreen(
 }
 
 @Composable
-private fun LiveVideoSplitCompareStage(
+internal fun LiveVideoSplitCompareStage(
     originalUriString: String,
     outputUriString: String,
     speedMultiplier: Float,

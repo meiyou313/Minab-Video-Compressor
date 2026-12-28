@@ -143,6 +143,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AudioStudioScreen(
     initialTab: AudioStudioTab,
+    initialUris: List<Uri> = emptyList(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -179,9 +180,12 @@ fun AudioStudioScreen(
     var showLibraryDialog by remember { mutableStateOf(false) }
     var showDisabledSrHint by remember { mutableStateOf(false) }
 
-    // Auto-open Choose Source immediately on entering any Audio Studio tool (video feedback 00:10 / 02:40 / 04:05)
-    LaunchedEffect(Unit) {
-        if (clips.isEmpty() && !didAutoPrompt) {
+    // Load initialUris picked from Tools tab, or auto-open Choose Source if entered empty
+    LaunchedEffect(initialUris) {
+        if (initialUris.isNotEmpty()) {
+            didAutoPrompt = true
+            loadAudioUris(initialUris)
+        } else if (clips.isEmpty() && !didAutoPrompt) {
             didAutoPrompt = true
             showSourceSheet = true
         }

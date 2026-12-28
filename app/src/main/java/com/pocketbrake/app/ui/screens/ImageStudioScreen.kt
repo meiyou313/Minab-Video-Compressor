@@ -119,17 +119,23 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.pocketbrake.app.engine.AudioStudioEngine
 import com.pocketbrake.app.engine.ImageStudioEngine
 import com.pocketbrake.app.engine.MediaStoreOutputManager
 import com.pocketbrake.app.engine.SlideshowOutput
 import com.pocketbrake.app.engine.SlideshowProgress
 import com.pocketbrake.app.model.AspectCropPreset
+import com.pocketbrake.app.model.AudioClipInfo
+import com.pocketbrake.app.model.AudioVisualStyle
 import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.ImageBatchResult
+import com.pocketbrake.app.model.ImageItemConvertConfig
 import com.pocketbrake.app.model.ImageOutputFormat
 import com.pocketbrake.app.model.ImageResizePreset
 import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.PickedImageInfo
+import com.pocketbrake.app.model.SlideshowCompressionOptions
+import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.WatermarkFont
 import com.pocketbrake.app.ui.components.AudioSourceChoiceSheet
 import com.pocketbrake.app.ui.components.ConfirmResetDialog
@@ -157,14 +163,17 @@ private enum class CropDragHandle { NONE, MOVE, LEFT, RIGHT, TOP, BOTTOM, TL, TR
 @Composable
 fun ImageStudioScreen(
     initialTab: ImageStudioTab,
+    initialUris: List<Uri> = emptyList(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
+    val v38 = strings.v3.v38
     val scope = rememberCoroutineScope()
     val engine = remember { ImageStudioEngine(context.applicationContext) }
+    val audioEngine = remember { AudioStudioEngine(context.applicationContext) }
     val outputManager = remember { MediaStoreOutputManager(context.applicationContext) }
 
     DisposableEffect(Unit) {
@@ -176,17 +185,18 @@ fun ImageStudioScreen(
         ImageStudioTab.CONVERT -> strings.v3.help.toolImageConvertTitle
         ImageStudioTab.RESIZE_CROP -> strings.v3.toolImageResizeTitle
         ImageStudioTab.WATERMARK -> strings.v3.toolImageWatermarkTitle
-        ImageStudioTab.SLIDESHOW -> strings.v3.toolSlideshowTitle
+        ImageStudioTab.SLIDESHOW -> v38.toolMakeSlideshowTitle
     }
     val emptySubtitle = when (initialTab) {
         ImageStudioTab.COMPRESS -> strings.v3.toolImageCompressSub
         ImageStudioTab.CONVERT -> strings.v3.help.toolImageConvertSub
         ImageStudioTab.RESIZE_CROP -> strings.v3.toolImageResizeSub
         ImageStudioTab.WATERMARK -> strings.v3.toolImageWatermarkSub
-        ImageStudioTab.SLIDESHOW -> strings.v3.toolSlideshowSub
+        ImageStudioTab.SLIDESHOW -> v38.toolMakeSlideshowSub
     }
 
     var images by remember { mutableStateOf<List<PickedImageInfo>>(emptyList()) }
+    var appendPhotosOnPick by remember { mutableStateOf(false) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var afterPreviewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var didAutoPick by remember { mutableStateOf(false) }
@@ -196,7 +206,11 @@ fun ImageStudioScreen(
     var enableCompressInResize by remember { mutableStateOf(false) }
     var enableCompressInConvert by remember { mutableStateOf(false) }
 
-    // Compress options
+    // Multi-photo Image Converter state (Item 12: null = All, 0..N-1 = individual override)
+    var selectedConvertIdx by remember { mutableStateOf<Int?>(null) }
+    var perImageConvertOverrides by remember { mutableStateOf<Map<Int, ImageItemConvertConfig>>(emptyMap()) }
+
+    // Compress / shared Convert options
     var outFormat by remember { mutableStateOf(ImageOutputFormat.JPG) }
     var quality by remember { mutableIntStateOf(80) }
     var targetKbEnabled by remember { mutableStateOf(false) }
@@ -223,11 +237,14 @@ fun ImageStudioScreen(
     var wmOpacity by remember { mutableFloatStateOf(0.75f) }
     var wmScale by remember { mutableFloatStateOf(1.0f) }
 
-    // Slideshow options
+    // Unified Make Slideshow options (Item 8: multi-photo + multi-audio + visual style + optional compression)
     var secPerPhoto by remember { mutableFloatStateOf(2.5f) }
+    var slideMatchAudio by remember { mutableStateOf(false) }
     var slideAspect by remember { mutableStateOf(AspectCropPreset.R16_9) }
+    var slideVisualStyle by remember { mutableStateOf(AudioVisualStyle.STATIC_COVER) }
     var slideCrossfade by remember { mutableStateOf(true) }
-    var slideMusicUri by remember { mutableStateOf<Uri?>(null) }
+    var slideMusicTracks by remember { mutableStateOf<List<AudioClipInfo>>(emptyList()) }
+    var slideCompression by remember { mutableStateOf(SlideshowCompressionOptions()) }
     var showMusicSourceSheet by remember { mutableStateOf(false) }
     var showMusicLibraryDialog by remember { mutableStateOf(false) }
 
@@ -239,53 +256,89 @@ fun ImageStudioScreen(
     var showDeleteOutputDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
+    fun loadPickedImageUris(uris: List<Uri>, append: Boolean) {
+        if (uris.isEmpty()) return
+        batchResult = null
+        slideshowOutput = null
+        afterPreviewBmp = null
+        errorMsg = null
+        scope.launch {
+            val infos = uris.mapNotNull { u -> runCatching { engine.inspectImage(u) }.getOrNull() }
+            if (infos.isNotEmpty()) {
+                if (append && images.isNotEmpty()) {
+                    val existing = images.map { it.uri.toString() }.toSet()
+                    val added = infos.filterNot { it.uri.toString() in existing }
+                    images = images + added
+                } else {
+                    images = infos
+                    selectedConvertIdx = null
+                    perImageConvertOverrides = emptyMap()
+                    previewBmp = infos.firstOrNull()?.let { runCatching { engine.decodeOrientedBitmap(it.uri, 1080) }.getOrNull() }
+                }
+            }
+        }
+    }
+
     val multiPhotoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 30)
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            batchResult = null
-            slideshowOutput = null
-            afterPreviewBmp = null
-            errorMsg = null
-            scope.launch {
-                val infos = uris.mapNotNull { u -> runCatching { engine.inspectImage(u) }.getOrNull() }
-                images = infos
-                previewBmp = infos.firstOrNull()?.let { runCatching { engine.decodeOrientedBitmap(it.uri, 1080) }.getOrNull() }
-            }
-        }
+        val append = appendPhotosOnPick
+        appendPhotosOnPick = false
+        loadPickedImageUris(uris, append)
     }
 
     val multiDocImagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            batchResult = null
-            slideshowOutput = null
-            afterPreviewBmp = null
-            errorMsg = null
-            scope.launch {
-                val infos = uris.mapNotNull { u -> runCatching { engine.inspectImage(u) }.getOrNull() }
-                images = infos
-                previewBmp = infos.firstOrNull()?.let { runCatching { engine.decodeOrientedBitmap(it.uri, 1080) }.getOrNull() }
-            }
-        }
+        val append = appendPhotosOnPick
+        appendPhotosOnPick = false
+        loadPickedImageUris(uris, append)
     }
 
-    // Auto-launch gallery picker immediately on entering any Image Studio tool (video 00:24-00:50)
-    LaunchedEffect(Unit) {
-        if (images.isEmpty() && !didAutoPick) {
+    // Item 9: Load URIs picked in-place from Tools tab, or fallback-open picker if entered empty
+    LaunchedEffect(initialUris) {
+        if (initialUris.isNotEmpty()) {
+            didAutoPick = true
+            loadPickedImageUris(initialUris, append = false)
+        } else if (images.isEmpty() && !didAutoPick) {
             didAutoPick = true
             multiPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
+    }
+
+    // Keep preview bitmap in sync when user switches selected image index in multi-photo Convert mode
+    LaunchedEffect(selectedConvertIdx, images) {
+        if (images.isEmpty()) {
+            previewBmp = null
+            return@LaunchedEffect
+        }
+        val idx = (selectedConvertIdx ?: 0).coerceIn(0, images.lastIndex)
+        previewBmp = runCatching { engine.decodeOrientedBitmap(images[idx].uri, 1080) }.getOrNull()
     }
 
     val logoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) wmLogoUri = uri }
 
+    fun loadAddedMusicUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            val probed = uris.mapNotNull { u -> runCatching { audioEngine.probeAudio(u) }.getOrNull() }
+            if (probed.isNotEmpty()) {
+                val existing = slideMusicTracks.map { it.uri.toString() }.toSet()
+                val added = probed.filterNot { it.uri.toString() in existing }
+                val updated = slideMusicTracks + added
+                slideMusicTracks = updated
+                if (images.size == 1 && updated.isNotEmpty()) {
+                    slideMatchAudio = true
+                }
+            }
+        }
+    }
+
     val musicDocPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri -> if (uri != null) slideMusicUri = uri }
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> loadAddedMusicUris(uris) }
 
     val audioPermName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -327,14 +380,17 @@ fun ImageStudioScreen(
 
     // Live output estimation (for card strip & Start button)
     val totalInBytes = images.sumOf { it.sizeBytes }
+    val totalAudioDurSec = slideMusicTracks.sumOf { it.durationMs } / 1000f
     val applyFormatNow = initialTab == ImageStudioTab.COMPRESS || initialTab == ImageStudioTab.CONVERT || enableCompressInResize
     val applyCompressNow = initialTab == ImageStudioTab.COMPRESS ||
         (initialTab == ImageStudioTab.CONVERT && enableCompressInConvert) ||
         enableCompressInResize
-    val applyResizeNow = initialTab == ImageStudioTab.RESIZE_CROP || enableResizeInCompress
+    val applyResizeNow = initialTab == ImageStudioTab.RESIZE_CROP || enableResizeInCompress ||
+        (initialTab == ImageStudioTab.CONVERT && resizePreset != ImageResizePreset.ORIGINAL)
     val liveEstBytes: Long = remember(
         images, initialTab, applyFormatNow, applyCompressNow, applyResizeNow, outFormat, quality, targetKbEnabled, targetKbText,
-        resizePreset, customWText, customHText, aspectCrop, freeformCrop, useFreeform, secPerPhoto, slideAspect, slideMusicUri
+        resizePreset, customWText, customHText, aspectCrop, freeformCrop, useFreeform, perImageConvertOverrides,
+        secPerPhoto, slideAspect, slideMusicTracks, slideMatchAudio, slideCompression, slideVisualStyle
     ) {
         if (images.isEmpty()) 0L
         else if (initialTab == ImageStudioTab.SLIDESHOW) {
@@ -342,25 +398,34 @@ fun ImageStudioScreen(
                 photoCount = images.size,
                 secondsPerPhoto = secPerPhoto,
                 aspectPreset = slideAspect,
-                hasMusic = slideMusicUri != null
+                hasMusic = slideMusicTracks.isNotEmpty(),
+                matchAudioDuration = slideMatchAudio && slideMusicTracks.isNotEmpty(),
+                totalAudioDurationSec = totalAudioDurSec,
+                compression = slideCompression,
+                visualStyle = slideVisualStyle
             )
         } else {
-            images.sumOf { img ->
+            images.mapIndexed { idx, img ->
+                val ov = if (initialTab == ImageStudioTab.CONVERT) perImageConvertOverrides[idx] else null
+                val effFmt = ov?.format ?: (if (applyFormatNow) outFormat else ImageOutputFormat.JPG)
+                val effQuality = if (ov != null) (if (ov.compressEnabled) ov.quality else 95) else (if (applyCompressNow) quality else 95)
+                val effTargetKb = if (ov != null) (if (ov.compressEnabled && effFmt != ImageOutputFormat.PNG) ov.targetKb else null) else (if (applyCompressNow && targetKbEnabled) targetKbText.toIntOrNull()?.coerceIn(15, 20000) else null)
+                val effResize = ov?.resizePreset ?: (if (applyResizeNow) resizePreset else ImageResizePreset.ORIGINAL)
                 ImageStudioEngine.estimateImageOutputBytes(
                     srcBytes = img.sizeBytes,
                     srcW = img.width,
                     srcH = img.height,
-                    format = if (applyFormatNow) outFormat else ImageOutputFormat.JPG,
-                    quality = if (applyCompressNow) quality else 95,
-                    targetKb = if (applyCompressNow && targetKbEnabled) targetKbText.toIntOrNull()?.coerceIn(15, 20000) else null,
-                    resizePreset = if (applyResizeNow) resizePreset else ImageResizePreset.ORIGINAL,
+                    format = effFmt,
+                    quality = effQuality,
+                    targetKb = effTargetKb,
+                    resizePreset = effResize,
                     customW = if (applyResizeNow) customWText.toIntOrNull() else null,
                     customH = if (applyResizeNow) customHText.toIntOrNull() else null,
                     aspectCrop = if (applyResizeNow) aspectCrop else AspectCropPreset.NONE,
                     freeformCrop = if (applyResizeNow) freeformCrop else FreeformCropRect(),
                     useFreeform = applyResizeNow && useFreeform
                 )
-            }
+            }.sum()
         }
     }
     val liveEstPct = if (initialTab != ImageStudioTab.SLIDESHOW && totalInBytes > 0L && liveEstBytes in 1L until totalInBytes) {
@@ -750,17 +815,144 @@ fun ImageStudioScreen(
             if (images.isNotEmpty()) {
                 when (initialTab) {
                     ImageStudioTab.CONVERT -> {
+                        val activeSelIdx = selectedConvertIdx
+                        val sharedConvertCfg = ImageItemConvertConfig(
+                            format = outFormat,
+                            compressEnabled = enableCompressInConvert,
+                            quality = quality,
+                            targetKb = if (targetKbEnabled) targetKbText.toIntOrNull()?.coerceIn(15, 20000) else null,
+                            resizePreset = resizePreset
+                        )
+                        val activeCfg = if (activeSelIdx != null) {
+                            perImageConvertOverrides[activeSelIdx] ?: sharedConvertCfg
+                        } else sharedConvertCfg
+                        val hasCustomOverride = activeSelIdx != null && activeSelIdx in perImageConvertOverrides
+
+                        fun updateActiveConvert(newCfg: ImageItemConvertConfig) {
+                            if (activeSelIdx != null) {
+                                perImageConvertOverrides = perImageConvertOverrides + (activeSelIdx to newCfg)
+                            } else {
+                                outFormat = newCfg.format
+                                enableCompressInConvert = newCfg.compressEnabled
+                                quality = newCfg.quality
+                                targetKbEnabled = newCfg.targetKb != null
+                                if (newCfg.targetKb != null) targetKbText = newCfg.targetKb.toString()
+                                resizePreset = newCfg.resizePreset
+                            }
+                        }
+
+                        // Item 12: Multi-photo All / #1 #2 ... switcher strip
+                        if (images.size > 1) {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                item {
+                                    TactileChip(
+                                        text = "${v38.convertAllChip} (${images.size})",
+                                        selected = activeSelIdx == null,
+                                        onClick = { selectedConvertIdx = null },
+                                        height = 30.dp
+                                    )
+                                }
+                                items(images.size) { idx ->
+                                    val isSel = activeSelIdx == idx
+                                    val hasOv = idx in perImageConvertOverrides
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSel) colors.accent else if (hasOv) colors.accentSoft else colors.surfaceSubtle,
+                                        border = BorderStroke(1.dp, if (isSel || hasOv) colors.accent else colors.border),
+                                        modifier = Modifier
+                                            .height(30.dp)
+                                            .clip(CircleShape)
+                                            .clickable { selectedConvertIdx = idx }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = ltrIsolate("#${idx + 1}"),
+                                                style = MinabMono.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                                color = if (isSel) Color.White else colors.ink
+                                            )
+                                            if (hasOv) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isSel) Color.White else colors.accent)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                item {
+                                    TactileChip(
+                                        text = "+",
+                                        selected = false,
+                                        onClick = {
+                                            if (!isBusy) {
+                                                appendPhotosOnPick = true
+                                                multiPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            }
+                                        },
+                                        height = 30.dp
+                                    )
+                                }
+                            }
+                            if (activeSelIdx != null) {
+                                val selImg = images.getOrNull(activeSelIdx)
+                                if (selImg != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = ltrIsolate("${selImg.displayName} · ${selImg.width}×${selImg.height} · ${formatBytesReadable(selImg.sizeBytes)}"),
+                                            style = MinabMono.bodySmall.copy(fontSize = 10.5.sp),
+                                            color = colors.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (hasCustomOverride) {
+                                            TextButton(
+                                                onClick = { perImageConvertOverrides = perImageConvertOverrides - activeSelIdx },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(26.dp)
+                                            ) {
+                                                Text(v38.resetToAllBtn, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold), color = colors.danger)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         TactileChip(
                             text = strings.v3.help.pickFromFilesHeic,
                             selected = false,
-                            onClick = { if (!isBusy) multiDocImagePicker.launch(arrayOf("image/*")) },
+                            onClick = {
+                                if (!isBusy) {
+                                    appendPhotosOnPick = false
+                                    multiDocImagePicker.launch(arrayOf("image/*"))
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             height = 34.dp
                         )
                         Text(strings.formatLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(ImageOutputFormat.JPG, ImageOutputFormat.PNG, ImageOutputFormat.WEBP).forEach { fmt ->
-                                TactileChip(fmt.label, outFormat == fmt, { if (!isBusy) outFormat = fmt }, Modifier.weight(1f))
+                                TactileChip(
+                                    text = fmt.label,
+                                    selected = activeCfg.format == fmt,
+                                    onClick = { if (!isBusy) updateActiveConvert(activeCfg.copy(format = fmt)) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                         Row(
@@ -780,61 +972,124 @@ fun ImageStudioScreen(
                             }
                             Switch(checked = stripExif, onCheckedChange = { stripExif = it }, enabled = !isBusy)
                         }
+
+                        // Item 11 FIX: Expandable Compress Output card works for ALL formats including PNG!
                         Surface(
                             shape = RoundedCornerShape(MinabRadius.Control),
                             color = colors.surfaceSubtle.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, colors.border),
+                            border = BorderStroke(1.dp, if (activeCfg.compressEnabled) colors.accent.copy(alpha = 0.45f) else colors.border),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !isBusy) {
+                                            updateActiveConvert(activeCfg.copy(compressEnabled = !activeCfg.compressEnabled))
+                                        },
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(strings.v3.help.optionalCompressInConvert, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink, modifier = Modifier.weight(1f))
-                                    Switch(checked = enableCompressInConvert, onCheckedChange = { enableCompressInConvert = it }, enabled = !isBusy)
+                                    Text(
+                                        text = strings.v3.help.optionalCompressInConvert,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.ink,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = activeCfg.compressEnabled,
+                                        onCheckedChange = { updateActiveConvert(activeCfg.copy(compressEnabled = it)) },
+                                        enabled = !isBusy
+                                    )
                                 }
-                                AnimatedVisibility(visible = enableCompressInConvert && outFormat != ImageOutputFormat.PNG) {
+                                AnimatedVisibility(visible = activeCfg.compressEnabled) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(strings.v3.targetKbToggle, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
-                                            Switch(checked = targetKbEnabled, onCheckedChange = { targetKbEnabled = it }, enabled = !isBusy)
-                                        }
-                                        if (targetKbEnabled) {
-                                            OutlinedTextField(
-                                                value = targetKbText,
-                                                onValueChange = { targetKbText = it.filter(Char::isDigit).take(5) },
-                                                enabled = !isBusy,
-                                                label = { Text(strings.v3.targetKbLabel) },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                                                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                                                singleLine = true,
+                                        if (activeCfg.format == ImageOutputFormat.PNG) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = colors.warning.copy(alpha = 0.12f),
+                                                border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.40f)),
                                                 modifier = Modifier.fillMaxWidth()
-                                            )
-                                            TickedValueSlider(
-                                                value = (targetKbText.toFloatOrNull() ?: 200f).coerceIn(50f, 2000f),
-                                                valueRange = 50f..2000f,
-                                                ticks = listOf(100f, 200f, 500f, 1000f, 1500f, 2000f),
-                                                enabled = !isBusy,
-                                                onValueChange = { targetKbText = it.roundToInt().toString() }
-                                            )
-                                        } else {
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Quality", style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                                                Text(ltrIsolate("$quality%"), style = MinabMono.label, color = colors.accent)
+                                            ) {
+                                                Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                    Text(v38.pngLosslessNote, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = colors.ink)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        TactileChip(v38.switchToWebpBtn, false, { updateActiveConvert(activeCfg.copy(format = ImageOutputFormat.WEBP)) }, Modifier.weight(1f), height = 30.dp)
+                                                        TactileChip(v38.switchToJpgBtn, false, { updateActiveConvert(activeCfg.copy(format = ImageOutputFormat.JPG)) }, Modifier.weight(1f), height = 30.dp)
+                                                    }
+                                                }
                                             }
-                                            TickedValueSlider(
-                                                value = quality.toFloat(),
-                                                valueRange = 10f..100f,
-                                                ticks = listOf(25f, 50f, 75f, 85f, 95f),
-                                                enabled = !isBusy,
-                                                onValueChange = { quality = it.roundToInt().coerceIn(10, 100) }
-                                            )
+                                        } else {
+                                            val isTargetOn = activeCfg.targetKb != null
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(strings.v3.targetKbToggle, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+                                                Switch(
+                                                    checked = isTargetOn,
+                                                    onCheckedChange = { on ->
+                                                        val kbVal = if (on) (targetKbText.toIntOrNull()?.coerceIn(15, 20000) ?: 200) else null
+                                                        updateActiveConvert(activeCfg.copy(targetKb = kbVal))
+                                                    },
+                                                    enabled = !isBusy
+                                                )
+                                            }
+                                            if (isTargetOn) {
+                                                val curKb = activeCfg.targetKb ?: 200
+                                                OutlinedTextField(
+                                                    value = if (activeSelIdx != null) curKb.toString() else targetKbText,
+                                                    onValueChange = { raw ->
+                                                        val digits = raw.filter(Char::isDigit).take(5)
+                                                        if (activeSelIdx == null) targetKbText = digits
+                                                        val parsed = digits.toIntOrNull()?.coerceIn(15, 20000) ?: 200
+                                                        updateActiveConvert(activeCfg.copy(targetKb = parsed))
+                                                    },
+                                                    enabled = !isBusy,
+                                                    label = { Text(strings.v3.targetKbLabel) },
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                                TickedValueSlider(
+                                                    value = curKb.toFloat().coerceIn(50f, 2000f),
+                                                    valueRange = 50f..2000f,
+                                                    ticks = listOf(100f, 200f, 500f, 1000f, 1500f, 2000f),
+                                                    enabled = !isBusy,
+                                                    onValueChange = {
+                                                        val v = it.roundToInt()
+                                                        if (activeSelIdx == null) targetKbText = v.toString()
+                                                        updateActiveConvert(activeCfg.copy(targetKb = v))
+                                                    }
+                                                )
+                                            } else {
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    Text("Quality", style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                                    Text(ltrIsolate("${activeCfg.quality}%"), style = MinabMono.label, color = colors.accent)
+                                                }
+                                                TickedValueSlider(
+                                                    value = activeCfg.quality.toFloat(),
+                                                    valueRange = 10f..100f,
+                                                    ticks = listOf(25f, 50f, 75f, 85f, 95f),
+                                                    enabled = !isBusy,
+                                                    onValueChange = { updateActiveConvert(activeCfg.copy(quality = it.roundToInt().coerceIn(10, 100))) }
+                                                )
+                                            }
+                                        }
+
+                                        // Optional Resize chips available for JPG, WebP, AND PNG
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            listOf(ImageResizePreset.ORIGINAL, ImageResizePreset.P1920, ImageResizePreset.P1280, ImageResizePreset.P800).forEach { rp ->
+                                                TactileChip(
+                                                    text = rp.label,
+                                                    selected = activeCfg.resizePreset == rp,
+                                                    onClick = { if (!isBusy) updateActiveConvert(activeCfg.copy(resizePreset = rp)) },
+                                                    modifier = Modifier.weight(1f),
+                                                    height = 29.dp
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1093,68 +1348,175 @@ fun ImageStudioScreen(
                             }
                         }
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(strings.v3.secondsPerPhotoLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
-                            Text(ltrIsolate(String.format(Locale.US, "%.1fs", secPerPhoto)), style = MinabMono.label, color = colors.accent)
-                        }
-                        TickedValueSlider(
-                            value = secPerPhoto,
-                            valueRange = 1.0f..8.0f,
-                            ticks = listOf(1.5f, 2.5f, 3.5f, 5.0f, 7.0f),
-                            enabled = !isBusy,
-                            onValueChange = { secPerPhoto = (it * 2f).roundToInt() / 2f }
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(AspectCropPreset.R16_9, AspectCropPreset.R9_16, AspectCropPreset.R1_1).forEach { asp ->
-                                TactileChip(ltrIsolate(asp.label), slideAspect == asp, { if (!isBusy) slideAspect = asp }, Modifier.weight(1f))
+                        // Duration Mode (Match Audio vs Fixed Per Photo)
+                        if (slideMusicTracks.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TactileChip(v38.matchAudioDurationChip, slideMatchAudio, { if (!isBusy) slideMatchAudio = true }, Modifier.weight(1f), height = 32.dp)
+                                TactileChip(v38.fixedPerPhotoChip, !slideMatchAudio, { if (!isBusy) slideMatchAudio = false }, Modifier.weight(1f), height = 32.dp)
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(strings.v3.crossfadeLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
-                            Switch(checked = slideCrossfade, onCheckedChange = { slideCrossfade = it }, enabled = !isBusy)
+                        if (!slideMatchAudio || slideMusicTracks.isEmpty()) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(strings.v3.secondsPerPhotoLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                                Text(ltrIsolate(String.format(Locale.US, "%.1fs", secPerPhoto)), style = MinabMono.label, color = colors.accent)
+                            }
+                            TickedValueSlider(
+                                value = secPerPhoto,
+                                valueRange = 1.0f..10.0f,
+                                ticks = listOf(1.5f, 2.5f, 3.5f, 5.0f, 7.0f, 10.0f),
+                                enabled = !isBusy,
+                                onValueChange = { secPerPhoto = (it * 2f).roundToInt() / 2f }
+                            )
                         }
-                        TactileChip(
-                            text = if (slideMusicUri != null) "Music Selected ✓" else strings.v3.optionalMusicBtn,
-                            selected = slideMusicUri != null,
-                            onClick = { if (!isBusy) showMusicSourceSheet = true },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+
+                        // Visual Style
+                        Text(v38.visualStyleLabel, style = MaterialTheme.typography.labelMedium, color = colors.inkSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TactileChip(v38.styleStaticLabel, slideVisualStyle == AudioVisualStyle.STATIC_COVER, { if (!isBusy) slideVisualStyle = AudioVisualStyle.STATIC_COVER }, Modifier.weight(1f), height = 32.dp)
+                            TactileChip(v38.styleZoomLabel, slideVisualStyle == AudioVisualStyle.KEN_BURNS_ZOOM, { if (!isBusy) slideVisualStyle = AudioVisualStyle.KEN_BURNS_ZOOM }, Modifier.weight(1f), height = 32.dp)
+                            TactileChip(v38.styleWaveformLabel, slideVisualStyle == AudioVisualStyle.LIVE_WAVEFORM, {
+                                if (!isBusy && slideMusicTracks.isNotEmpty()) slideVisualStyle = AudioVisualStyle.LIVE_WAVEFORM
+                            }, Modifier.weight(1f), height = 32.dp)
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(AspectCropPreset.R16_9, AspectCropPreset.R9_16, AspectCropPreset.R1_1, AspectCropPreset.R4_5).forEach { asp ->
+                                TactileChip(ltrIsolate(asp.label), slideAspect == asp, { if (!isBusy) slideAspect = asp }, Modifier.weight(1f), height = 30.dp)
+                            }
+                        }
+
+                        if (images.size >= 2) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(strings.v3.crossfadeLabel, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+                                Switch(checked = slideCrossfade, onCheckedChange = { slideCrossfade = it }, enabled = !isBusy)
+                            }
+                        }
+
+                        // Add Photos + Reorderable Photo List
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("${images.size} photo(s)", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.inkSecondary)
+                            TactileChip(v38.addMorePhotosBtn, false, {
+                                if (!isBusy) {
+                                    appendPhotosOnPick = true
+                                    multiPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                            }, height = 28.dp)
+                        }
                         images.forEachIndexed { idx, img ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(colors.surfaceSubtle)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(ltrIsolate("${idx + 1}. ${img.displayName}"), style = MaterialTheme.typography.labelSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 IconButton(
-                                    onClick = {
-                                        if (idx > 0) {
-                                            val m = images.toMutableList()
-                                            m.add(idx - 1, m.removeAt(idx))
-                                            images = m
-                                        }
-                                    },
+                                    onClick = { if (idx > 0) { val m = images.toMutableList(); m.add(idx - 1, m.removeAt(idx)); images = m } },
                                     enabled = !isBusy && idx > 0,
-                                    modifier = Modifier.size(28.dp)
-                                ) { Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                                    modifier = Modifier.size(26.dp)
+                                ) { Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                IconButton(
+                                    onClick = { if (idx < images.lastIndex) { val m = images.toMutableList(); m.add(idx + 1, m.removeAt(idx)); images = m } },
+                                    enabled = !isBusy && idx < images.lastIndex,
+                                    modifier = Modifier.size(26.dp)
+                                ) { Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                IconButton(
+                                    onClick = { if (images.size > 1) images = images.filterIndexed { i, _ -> i != idx } },
+                                    enabled = !isBusy && images.size > 1,
+                                    modifier = Modifier.size(26.dp)
+                                ) { Icon(Icons.Rounded.Close, contentDescription = null, tint = colors.danger, modifier = Modifier.size(14.dp)) }
+                            }
+                        }
+
+                        // Multi-Track Music Section (Item 8)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            val totalDurText = if (slideMusicTracks.isNotEmpty()) " (${formatEtaDuration(totalAudioDurSec.roundToInt())})" else ""
+                            Text("${v38.totalMusicLabel}${totalDurText}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.inkSecondary)
+                            TactileChip(v38.addMusicTrackBtn, slideMusicTracks.isNotEmpty(), { if (!isBusy) showMusicSourceSheet = true }, height = 28.dp)
+                        }
+                        slideMusicTracks.forEachIndexed { idx, tr ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.accentSoft.copy(alpha = 0.55f))
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(ltrIsolate("${idx + 1}. ${tr.displayName} · ${formatEtaDuration((tr.durationMs / 1000L).toInt())}"), style = MaterialTheme.typography.labelSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                IconButton(
+                                    onClick = { if (idx > 0) { val m = slideMusicTracks.toMutableList(); m.add(idx - 1, m.removeAt(idx)); slideMusicTracks = m } },
+                                    enabled = !isBusy && idx > 0,
+                                    modifier = Modifier.size(26.dp)
+                                ) { Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                IconButton(
+                                    onClick = { if (idx < slideMusicTracks.lastIndex) { val m = slideMusicTracks.toMutableList(); m.add(idx + 1, m.removeAt(idx)); slideMusicTracks = m } },
+                                    enabled = !isBusy && idx < slideMusicTracks.lastIndex,
+                                    modifier = Modifier.size(26.dp)
+                                ) { Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(14.dp)) }
                                 IconButton(
                                     onClick = {
-                                        if (idx < images.lastIndex) {
-                                            val m = images.toMutableList()
-                                            m.add(idx + 1, m.removeAt(idx))
-                                            images = m
+                                        val next = slideMusicTracks.filterIndexed { i, _ -> i != idx }
+                                        slideMusicTracks = next
+                                        if (next.isEmpty() && slideVisualStyle == AudioVisualStyle.LIVE_WAVEFORM) {
+                                            slideVisualStyle = AudioVisualStyle.STATIC_COVER
                                         }
                                     },
-                                    enabled = !isBusy && idx < images.lastIndex,
-                                    modifier = Modifier.size(28.dp)
-                                ) { Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                                    enabled = !isBusy,
+                                    modifier = Modifier.size(26.dp)
+                                ) { Icon(Icons.Rounded.Close, contentDescription = null, tint = colors.danger, modifier = Modifier.size(14.dp)) }
+                            }
+                        }
+
+                        // Optional Compression Settings Card (Item 8)
+                        Surface(
+                            shape = RoundedCornerShape(MinabRadius.Control),
+                            color = colors.surfaceSubtle.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, if (slideCompression.enabled) colors.accent.copy(alpha = 0.45f) else colors.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !isBusy) { slideCompression = slideCompression.copy(enabled = !slideCompression.enabled) },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(v38.slideshowCompressToggle, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.ink, modifier = Modifier.weight(1f))
+                                    Switch(checked = slideCompression.enabled, onCheckedChange = { slideCompression = slideCompression.copy(enabled = it) }, enabled = !isBusy)
+                                }
+                                AnimatedVisibility(visible = slideCompression.enabled) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf(480, 720, 1080).forEach { res ->
+                                                TactileChip("${res}p", slideCompression.maxShortSide == res, { slideCompression = slideCompression.copy(maxShortSide = res) }, Modifier.weight(1f), height = 29.dp)
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf(30 to "Small", 25 to "Balanced", 21 to "High").forEach { (crf, lbl) ->
+                                                TactileChip(lbl, slideCompression.crf == crf, { slideCompression = slideCompression.copy(crf = crf) }, Modifier.weight(1f), height = 29.dp)
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            TactileChip("H.264", slideCompression.codec == VideoCodec.H264, { slideCompression = slideCompression.copy(codec = VideoCodec.H264) }, Modifier.weight(1f), height = 29.dp)
+                                            TactileChip("H.265", slideCompression.codec == VideoCodec.H265, { slideCompression = slideCompression.copy(codec = VideoCodec.H265) }, Modifier.weight(1f), height = 29.dp)
+                                        }
+                                        if (slideMusicTracks.isNotEmpty()) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                listOf(64, 96, 128, 192).forEach { kbps ->
+                                                    TactileChip("${kbps}k", slideCompression.audioBitrateKbps == kbps, { slideCompression = slideCompression.copy(audioBitrateKbps = kbps) }, Modifier.weight(1f), height = 28.dp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1306,10 +1668,14 @@ fun ImageStudioScreen(
                                 if (initialTab == ImageStudioTab.SLIDESHOW) {
                                     slideshowOutput = engine.createSlideshowVideo(
                                         images = images,
-                                        musicUri = slideMusicUri,
+                                        musicUris = slideMusicTracks.map { it.uri },
                                         secondsPerPhoto = secPerPhoto,
+                                        matchAudioDuration = slideMatchAudio && slideMusicTracks.isNotEmpty(),
+                                        totalAudioDurationSec = totalAudioDurSec,
                                         aspectPreset = slideAspect,
+                                        visualStyle = slideVisualStyle,
                                         crossfadeEnabled = slideCrossfade,
+                                        compression = slideCompression,
                                         onProgress = { slideProgress = it }
                                     )
                                 } else {
@@ -1331,6 +1697,7 @@ fun ImageStudioScreen(
                                         wmOpacity = wmOpacity,
                                         wmScale = wmScale,
                                         stripExif = if (applyFormatNow) stripExif else false,
+                                        perImageOverrides = if (initialTab == ImageStudioTab.CONVERT) perImageConvertOverrides else emptyMap(),
                                         onProgress = { p, lbl -> slideProgress = SlideshowProgress(p, lbl, 0, 0) }
                                     )
                                 }
@@ -1349,7 +1716,7 @@ fun ImageStudioScreen(
 
     if (showMusicSourceSheet) {
         AudioSourceChoiceSheet(
-            allowMultiple = false,
+            allowMultiple = true,
             onDismiss = { showMusicSourceSheet = false },
             onPickFromLibrary = {
                 val hasPerm = ContextCompat.checkSelfPermission(context, audioPermName) == PackageManager.PERMISSION_GRANTED
@@ -1362,9 +1729,9 @@ fun ImageStudioScreen(
 
     if (showMusicLibraryDialog) {
         DeviceMusicLibraryDialog(
-            allowMultiple = false,
+            allowMultiple = true,
             onDismiss = { showMusicLibraryDialog = false },
-            onSelected = { uris -> uris.firstOrNull()?.let { slideMusicUri = it } }
+            onSelected = { uris -> loadAddedMusicUris(uris) }
         )
     }
 
@@ -1455,9 +1822,14 @@ fun ImageStudioScreen(
                 wmOpacity = 0.75f
                 wmScale = 1.0f
                 secPerPhoto = 2.5f
+                slideMatchAudio = false
                 slideAspect = AspectCropPreset.R16_9
+                slideVisualStyle = AudioVisualStyle.STATIC_COVER
                 slideCrossfade = true
-                slideMusicUri = null
+                slideMusicTracks = emptyList()
+                slideCompression = SlideshowCompressionOptions()
+                selectedConvertIdx = null
+                perImageConvertOverrides = emptyMap()
             }
         )
     }
@@ -1714,12 +2086,14 @@ private fun CompactEdgeSlider(
 }
 
 @Composable
-private fun ImageSplitCompareBox(
+internal fun ImageSplitCompareBox(
     beforeBmp: Bitmap,
     afterBmp: Bitmap,
     beforeBytes: Long,
     afterBytes: Long,
-    height: androidx.compose.ui.unit.Dp = 240.dp
+    height: androidx.compose.ui.unit.Dp = 240.dp,
+    beforeLabel: String = "BEFORE",
+    afterLabel: String = "AFTER"
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -1831,7 +2205,7 @@ private fun ImageSplitCompareBox(
                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
             ) {
                 Text(
-                    text = ltrIsolate("BEFORE · ${formatBytesReadable(beforeBytes)}"),
+                    text = ltrIsolate("$beforeLabel · ${formatBytesReadable(beforeBytes)}"),
                     style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1843,7 +2217,7 @@ private fun ImageSplitCompareBox(
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
             ) {
                 Text(
-                    text = ltrIsolate("AFTER · ${formatBytesReadable(afterBytes)}"),
+                    text = ltrIsolate("$afterLabel · ${formatBytesReadable(afterBytes)}"),
                     style = MinabMono.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

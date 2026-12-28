@@ -123,6 +123,28 @@ enum class ImageStudioTab {
     SLIDESHOW
 }
 
+data class ImageItemConvertConfig(
+    val format: ImageOutputFormat = ImageOutputFormat.JPG,
+    val compressEnabled: Boolean = false,
+    val quality: Int = 80,
+    val targetKb: Int? = null,
+    val resizePreset: ImageResizePreset = ImageResizePreset.ORIGINAL
+)
+
+data class SlideshowCompressionOptions(
+    val enabled: Boolean = false,
+    val maxShortSide: Int = 720,
+    val crf: Int = 25,
+    val codec: VideoCodec = VideoCodec.H264,
+    val audioBitrateKbps: Int = 128
+)
+
+enum class QualityCompareKind {
+    VIDEO,
+    IMAGE,
+    AUDIO
+}
+
 enum class ImageOutputFormat(
     val ext: String,
     val mimeType: String,

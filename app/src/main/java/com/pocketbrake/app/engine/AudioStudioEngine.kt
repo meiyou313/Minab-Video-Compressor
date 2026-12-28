@@ -226,7 +226,12 @@ class AudioStudioEngine(private val context: Context) {
                             speedMultiplier = speedMultiplier,
                             outputMimeType = format.mimeType,
                             outputMode = OutputMode.EXTRACT_AUDIO_MP3,
-                            disableSplitCompare = true
+                            disableSplitCompare = true,
+                            sourceBitrateKbps = clip.bitrateKbps,
+                            outputBitrateKbps = if (format.lossless) 0 else bitrateKbps,
+                            sourceAudioKbps = clip.bitrateKbps,
+                            outputAudioKbps = if (format.lossless) 0 else bitrateKbps,
+                            durationMs = clip.durationMs
                         )
                     )
                 }
@@ -408,7 +413,12 @@ class AudioStudioEngine(private val context: Context) {
                         speedMultiplier = speedMultiplier,
                         outputMimeType = format.mimeType,
                         outputMode = OutputMode.EXTRACT_AUDIO_MP3,
-                        disableSplitCompare = true
+                        disableSplitCompare = true,
+                        sourceBitrateKbps = clips.first().bitrateKbps,
+                        outputBitrateKbps = if (format.lossless) 0 else bitrateKbps,
+                        sourceAudioKbps = clips.first().bitrateKbps,
+                        outputAudioKbps = if (format.lossless) 0 else bitrateKbps,
+                        durationMs = clips.sumOf { it.durationMs }
                     )
                 )
             }
@@ -576,7 +586,12 @@ class AudioStudioEngine(private val context: Context) {
                                 outputContainer = OutputContainer.MP4,
                                 outputMimeType = targetMime,
                                 outputMode = OutputMode.EXTRACT_AUDIO_MP3,
-                                disableSplitCompare = true
+                                disableSplitCompare = true,
+                                sourceBitrateKbps = clip.bitrateKbps,
+                                outputBitrateKbps = if (keepOriginalCodec) clip.bitrateKbps else bitrateKbps,
+                                sourceAudioKbps = clip.bitrateKbps,
+                                outputAudioKbps = if (keepOriginalCodec) clip.bitrateKbps else bitrateKbps,
+                                durationMs = (seg.durationSec * 1000f).toLong().coerceAtLeast(0L)
                             )
                         )
                     }
@@ -746,7 +761,11 @@ class AudioStudioEngine(private val context: Context) {
                         outputContainer = OutputContainer.MP4,
                         outputMimeType = "video/mp4",
                         outputMode = OutputMode.COMPRESS_VIDEO,
-                        disableSplitCompare = true
+                        disableSplitCompare = true,
+                        sourceAudioKbps = audioClip.bitrateKbps,
+                        outputAudioKbps = targetAudioKbps,
+                        durationMs = audioClip.durationMs,
+                        outputBitrateKbps = if (audioClip.durationMs > 500L) ((outBytes * 8.0) / audioClip.durationMs.toDouble()).toInt() else 0
                     )
                 )
             }

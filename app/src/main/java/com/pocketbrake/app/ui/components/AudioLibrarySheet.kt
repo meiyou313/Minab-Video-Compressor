@@ -243,18 +243,14 @@ fun AudioSourceChoiceSheet(
                     ) {
                         Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.v3.fromMusicLibraryBtn,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = colors.ink
-                        )
-                        Text(
-                            text = strings.v3.musicLibrarySub,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.inkSecondary
-                        )
-                    }
+                    Text(
+                        text = strings.v3.fromMusicLibraryBtn,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.accent)
                 }
             }
@@ -287,18 +283,14 @@ fun AudioSourceChoiceSheet(
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.fromFilesBtn,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = colors.ink
-                        )
-                        Text(
-                            text = strings.singleFileBoxSub,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.inkSecondary
-                        )
-                    }
+                    Text(
+                        text = strings.fromFilesBtn,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.inkMuted)
                 }
             }

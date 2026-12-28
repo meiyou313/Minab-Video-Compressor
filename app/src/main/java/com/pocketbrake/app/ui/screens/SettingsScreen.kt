@@ -230,7 +230,6 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Palette,
                             iconTint = colors.accent,
                             title = strings.settingsAppearanceGroup,
-                            subtitle = "${strings.appearanceNames[prefs.appearance] ?: ""} · ${strings.paletteNames[prefs.palette] ?: ""}",
                             onClick = onOpenAppearance
                         )
                         HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 52.dp, end = 12.dp))
@@ -238,7 +237,6 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Language,
                             iconTint = colors.accent,
                             title = strings.settingsLanguageGroup,
-                            subtitle = languageNativeName(prefs.language),
                             trailingContent = { CountryFlagIcon(language = prefs.language) },
                             onClick = onOpenLanguage
                         )
@@ -247,7 +245,6 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Tune,
                             iconTint = colors.accent,
                             title = strings.customPresetsPageTitle,
-                            subtitle = ltrIsolate("${prefs.savedPresets.size} · Smart Auto"),
                             onClick = onOpenDefaultQuality
                         )
                     }
@@ -271,7 +268,6 @@ fun SettingsScreen(
                             icon = Icons.Rounded.BatteryChargingFull,
                             iconTint = if (bgUnrestricted) colors.success else colors.warning,
                             title = strings.backgroundProcessingLabel,
-                            subtitle = strings.backgroundProcessingSub,
                             trailingContent = {
                                 Surface(
                                     shape = RoundedCornerShape(MinabRadius.Micro),
@@ -327,22 +323,14 @@ fun SettingsScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.keepScreenOnLabel,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
-                                    color = colors.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = strings.keepScreenOnSub,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    color = colors.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = strings.keepScreenOnLabel,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                                color = colors.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             Switch(
                                 checked = prefs.keepScreenOn,
                                 onCheckedChange = onSetKeepScreenOn
@@ -360,22 +348,14 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.v3.help.defaultSpeedTitle,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
-                                        color = colors.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = strings.v3.help.defaultSpeedSub,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                        color = colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = strings.v3.help.defaultSpeedTitle,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 IconButton(
                                     onClick = { showSpeedHelpDialog = true },
                                     modifier = Modifier.size(28.dp)
@@ -424,7 +404,6 @@ fun SettingsScreen(
                         iconTint = colors.danger,
                         titleColor = colors.danger,
                         title = strings.clearHistoryLabel,
-                        subtitle = "${prefs.recentRecords.size} • ${formatBytesReadable(prefs.totalBytesSaved)}",
                         onClick = { showClearDialog = true }
                     )
                 }
@@ -447,7 +426,6 @@ fun SettingsScreen(
                             icon = Icons.Rounded.BugReport,
                             iconTint = if (bugErrorCount > 0) colors.danger else colors.accent,
                             title = strings.openBugLogsBtn,
-                            subtitle = strings.bugLogCountBadge(bugCount),
                             trailingContent = {
                                 Surface(
                                     shape = RoundedCornerShape(MinabRadius.Micro),
@@ -472,7 +450,6 @@ fun SettingsScreen(
                             icon = Icons.Rounded.SystemUpdate,
                             iconTint = colors.accent,
                             title = strings.checkUpdatesTitle,
-                            subtitle = ltrIsolate("${strings.versionLabel} v${BuildConfig.VERSION_NAME}"),
                             onClick = onCheckForUpdates
                         )
                         HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 52.dp, end = 12.dp))
@@ -1524,30 +1501,37 @@ fun AboutSettingsScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(11.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(colors.accentSoft),
-                                        contentAlignment = Alignment.Center
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
-                                        Icon(ico, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(colors.accentSoft),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(ico, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
+                                        }
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                                            color = colors.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
                                     Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = colors.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
                                         text = sub,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 12.sp),
                                         color = colors.inkSecondary,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -1827,7 +1811,7 @@ private fun SettingsNavRow(
     icon: ImageVector,
     iconTint: Color,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit,
     titleColor: Color? = null,
     trailingContent: (@Composable () -> Unit)? = null
@@ -1863,14 +1847,16 @@ private fun SettingsNavRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(1.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (trailingContent != null) {
             trailingContent()

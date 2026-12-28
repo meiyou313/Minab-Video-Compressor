@@ -23,6 +23,7 @@ import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.ImageResizePreset
 import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.MergeLayout
+import com.pocketbrake.app.model.SlideshowCompressionOptions
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.ResolutionTierState
@@ -34,6 +35,8 @@ import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.model.VideoRotation
 import com.pocketbrake.app.ui.i18n.AppHelpStrings
 import com.pocketbrake.app.ui.i18n.AppStrings
+import com.pocketbrake.app.ui.i18n.AppV38Strings
+import com.pocketbrake.app.ui.screens.QualityCompareHelper
 import com.pocketbrake.app.ui.i18n.AppUiExtras
 import com.pocketbrake.app.ui.i18n.AppV3Extras
 import com.pocketbrake.app.ui.i18n.stringsFor
@@ -909,5 +912,45 @@ class HandBrakeCommandBuilderTest {
         assertTrue(faHelp.autoCropHelp.isNotBlank())
         assertTrue(enHelp.leaveStudioTitle.isNotBlank())
         assertTrue(faHelp.leaveStudioTitle.isNotBlank())
+
+        // v0.3.8 DEX ceiling, localization, Quality Compare & Slideshow compression estimate checks
+        for (ctor in AppV38Strings::class.java.declaredConstructors) {
+            assertTrue("AppV38Strings exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)
+        }
+        val enV38 = stringsFor(AppLanguage.EN).v3.v38
+        val faV38 = stringsFor(AppLanguage.FA).v3.v38
+        assertTrue(enV38.toolMakeSlideshowTitle.isNotBlank())
+        assertTrue(faV38.toolMakeSlideshowTitle.isNotBlank())
+        assertTrue(enV38.toolVideoCompareTitle.isNotBlank())
+        assertTrue(faV38.toolVideoCompareTitle.isNotBlank())
+        assertTrue(enV38.toolImageCompareTitle.isNotBlank())
+        assertTrue(faV38.toolImageCompareTitle.isNotBlank())
+        assertTrue(enV38.toolAudioCompareTitle.isNotBlank())
+        assertTrue(faV38.toolAudioCompareTitle.isNotBlank())
+        assertTrue(enV38.pngLosslessNote.isNotBlank())
+        assertTrue(faV38.pngLosslessNote.isNotBlank())
+
+        val vCompatOk = QualityCompareHelper.evaluateVideoCompatibility(60_000L, 60_800L, 1920, 1080, 1280, 720)
+        assertTrue(vCompatOk.isCompatible)
+        val vCompatDurBad = QualityCompareHelper.evaluateVideoCompatibility(60_000L, 90_000L, 1920, 1080, 1280, 720)
+        assertFalse(vCompatDurBad.isCompatible)
+        assertTrue(vCompatDurBad.durationMismatch)
+        val vCompatArBad = QualityCompareHelper.evaluateVideoCompatibility(60_000L, 60_000L, 1920, 1080, 1080, 1920)
+        assertFalse(vCompatArBad.isCompatible)
+        assertTrue(vCompatArBad.aspectMismatch)
+        assertTrue(QualityCompareHelper.evaluateAudioCompatibility(180_000L, 181_000L).isCompatible)
+        assertFalse(QualityCompareHelper.evaluateAudioCompatibility(180_000L, 120_000L).isCompatible)
+        assertTrue(QualityCompareHelper.evaluateImageCompatibility(4000, 3000, 1280, 960).isCompatible)
+        assertFalse(QualityCompareHelper.evaluateImageCompatibility(4000, 3000, 1080, 1920).isCompatible)
+
+        val estSmall = ImageStudioEngine.estimateSlideshowOutputBytes(
+            photoCount = 5, secondsPerPhoto = 3f, aspectPreset = AspectCropPreset.R16_9, hasMusic = true,
+            compression = SlideshowCompressionOptions(enabled = true, maxShortSide = 480, crf = 30, audioBitrateKbps = 64)
+        )
+        val estHigh = ImageStudioEngine.estimateSlideshowOutputBytes(
+            photoCount = 5, secondsPerPhoto = 3f, aspectPreset = AspectCropPreset.R16_9, hasMusic = true,
+            compression = SlideshowCompressionOptions(enabled = true, maxShortSide = 1080, crf = 21, audioBitrateKbps = 192)
+        )
+        assertTrue("Expected small slideshow est ($estSmall) < high est ($estHigh)", estSmall < estHigh)
     }
 }

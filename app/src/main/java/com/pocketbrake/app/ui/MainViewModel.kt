@@ -36,6 +36,7 @@ import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
+import com.pocketbrake.app.model.QualityCompareKind
 import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.service.CompressionForegroundService
 import com.pocketbrake.app.ui.screens.Preview5sState
@@ -62,7 +63,8 @@ enum class AppRoute {
     BUG_LOGS,
     AUDIO_STUDIO,
     IMAGE_STUDIO,
-    MEDIA_INFO
+    MEDIA_INFO,
+    QUALITY_COMPARE
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -122,8 +124,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _audioStudioInitialTab = MutableStateFlow(AudioStudioTab.COMPRESS)
     val audioStudioInitialTab: StateFlow<AudioStudioTab> = _audioStudioInitialTab.asStateFlow()
 
+    private val _audioStudioInitialUris = MutableStateFlow<List<Uri>>(emptyList())
+    val audioStudioInitialUris: StateFlow<List<Uri>> = _audioStudioInitialUris.asStateFlow()
+
     private val _imageStudioInitialTab = MutableStateFlow(ImageStudioTab.COMPRESS)
     val imageStudioInitialTab: StateFlow<ImageStudioTab> = _imageStudioInitialTab.asStateFlow()
+
+    private val _imageStudioInitialUris = MutableStateFlow<List<Uri>>(emptyList())
+    val imageStudioInitialUris: StateFlow<List<Uri>> = _imageStudioInitialUris.asStateFlow()
+
+    private val _qualityCompareKind = MutableStateFlow(QualityCompareKind.VIDEO)
+    val qualityCompareKind: StateFlow<QualityCompareKind> = _qualityCompareKind.asStateFlow()
 
     private val _mediaInfoInitialUri = MutableStateFlow<Uri?>(null)
     val mediaInfoInitialUri: StateFlow<Uri?> = _mediaInfoInitialUri.asStateFlow()
@@ -260,14 +271,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _studioInitialProTab.value = null
     }
 
-    fun openAudioStudio(tab: AudioStudioTab) {
+    fun openAudioStudio(tab: AudioStudioTab, initialUris: List<Uri> = emptyList()) {
+        val resolver = getApplication<Application>().contentResolver
+        initialUris.forEach { uri ->
+            runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
         _audioStudioInitialTab.value = tab
+        _audioStudioInitialUris.value = initialUris
         _route.value = AppRoute.AUDIO_STUDIO
     }
 
-    fun openImageStudio(tab: ImageStudioTab) {
+    fun openImageStudio(tab: ImageStudioTab, initialUris: List<Uri> = emptyList()) {
+        val resolver = getApplication<Application>().contentResolver
+        initialUris.forEach { uri ->
+            runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
         _imageStudioInitialTab.value = tab
+        _imageStudioInitialUris.value = initialUris
         _route.value = AppRoute.IMAGE_STUDIO
+    }
+
+    fun openQualityCompare(kind: QualityCompareKind) {
+        _qualityCompareKind.value = kind
+        _route.value = AppRoute.QUALITY_COMPARE
     }
 
     fun openMediaInfo(uri: Uri? = null, mimeFilter: String = "*/*") {

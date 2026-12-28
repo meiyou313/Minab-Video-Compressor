@@ -18,16 +18,19 @@ import com.arthenica.ffmpegkit.ReturnCode
 import com.pocketbrake.app.R
 import com.pocketbrake.app.data.PreferencesAndHistoryRepository
 import com.pocketbrake.app.model.AspectCropPreset
+import com.pocketbrake.app.model.AudioVisualStyle
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.FreeformCropRect
 import com.pocketbrake.app.model.ImageBatchResult
+import com.pocketbrake.app.model.ImageItemConvertConfig
 import com.pocketbrake.app.model.ImageOutputFormat
 import com.pocketbrake.app.model.ImageResizePreset
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMediaKind
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.PickedImageInfo
+import com.pocketbrake.app.model.SlideshowCompressionOptions
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.WatermarkFont
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +163,7 @@ class ImageStudioEngine(private val context: Context) {
         wmOpacity: Float,
         wmScale: Float = 1.0f,
         stripExif: Boolean = true,
+        perImageOverrides: Map<Int, ImageItemConvertConfig> = emptyMap(),
         onProgress: (Float, String) -> Unit
     ): ImageBatchResult = withContext(Dispatchers.IO) {
         val outputManager = MediaStoreOutputManager(context)
@@ -170,9 +174,11 @@ class ImageStudioEngine(private val context: Context) {
         var firstOutUri: Uri? = null
         var firstOrigBytes = 0L
         var firstOutBytes = 0L
+        val usedMimeTypes = mutableSetOf<String>()
 
         val logoBmp = watermarkImageUri?.let { runCatching { decodeOrientedBitmap(it, 640) }.getOrNull() }
-        val compressFmt = when (format) {
+
+        fun compressFormatFor(fmt: ImageOutputFormat): Bitmap.CompressFormat = when (fmt) {
             ImageOutputFormat.JPG -> Bitmap.CompressFormat.JPEG
             ImageOutputFormat.PNG -> Bitmap.CompressFormat.PNG
             ImageOutputFormat.WEBP -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -187,8 +193,22 @@ class ImageStudioEngine(private val context: Context) {
             images.forEachIndexed { idx, img ->
                 val startMs = System.currentTimeMillis()
                 onProgress(idx.toFloat() / images.size.coerceAtLeast(1), img.displayName)
+                val ov = perImageOverrides[idx]
+                val itemFormat = ov?.format ?: format
+                val itemQuality = if (ov != null) {
+                    if (ov.compressEnabled) ov.quality else 95
+                } else {
+                    quality
+                }
+                val itemTargetKb = if (ov != null) {
+                    if (ov.compressEnabled && itemFormat != ImageOutputFormat.PNG) ov.targetKb else null
+                } else {
+                    targetKb
+                }
+                val itemResizePreset = ov?.resizePreset ?: resizePreset
+                val compressFmt = compressFormatFor(itemFormat)
                 var working = decodeOrientedBitmap(img.uri, maxEdgeHint = 3200)
-                val tempOut = File(context.cacheDir, "minab_img_out_${System.nanoTime()}.${format.ext}")
+                val tempOut = File(context.cacheDir, "minab_img_out_${System.nanoTime()}.${itemFormat.ext}")
 
                 try {
                     // 1. Crop (freeform takes priority over aspect preset)
@@ -216,7 +236,7 @@ class ImageStudioEngine(private val context: Context) {
                     }
 
                     // 2. Resize
-                    val (targetW, targetH) = computeResizedDimensions(working.width, working.height, resizePreset, customW, customH)
+                    val (targetW, targetH) = computeResizedDimensions(working.width, working.height, itemResizePreset, customW, customH)
                     if (targetW != working.width || targetH != working.height) {
                         val scaled = Bitmap.createScaledBitmap(working, targetW, targetH, true)
                         if (scaled !== working) working.recycle()
@@ -235,17 +255,17 @@ class ImageStudioEngine(private val context: Context) {
                     }
 
                     // 4. Encode
-                    val encodedBytes = if (targetKb != null && format != ImageOutputFormat.PNG) {
-                        encodeToTargetKb(working, compressFmt, targetKb)
+                    val encodedBytes = if (itemTargetKb != null && itemFormat != ImageOutputFormat.PNG) {
+                        encodeToTargetKb(working, compressFmt, itemTargetKb)
                     } else {
                         val baos = ByteArrayOutputStream()
-                        working.compress(compressFmt, quality.coerceIn(10, 100), baos)
+                        working.compress(compressFmt, itemQuality.coerceIn(10, 100), baos)
                         baos.toByteArray()
                     }
                     tempOut.writeBytes(encodedBytes)
 
                     // 5. Preserve original EXIF metadata when stripExif == false on JPG output
-                    if (!stripExif && format == ImageOutputFormat.JPG) {
+                    if (!stripExif && itemFormat == ImageOutputFormat.JPG) {
                         copySafeExifTags(img.uri, tempOut)
                     }
 
@@ -255,13 +275,14 @@ class ImageStudioEngine(private val context: Context) {
                     val savedUri = outputManager.saveCustomFile(
                         tempFile = tempOut,
                         displayNameBase = img.displayName,
-                        ext = format.ext,
-                        mimeType = format.mimeType,
+                        ext = itemFormat.ext,
+                        mimeType = itemFormat.mimeType,
                         targetDir = MediaStoreOutputManager.MediaTargetDir.PICTURES,
                         customFileName = outBaseName
                     )
-                    val finalFileName = "$outBaseName.${format.ext}"
+                    val finalFileName = "$outBaseName.${itemFormat.ext}"
                     savedUris.add(savedUri)
+                    usedMimeTypes.add(itemFormat.mimeType)
                     totalOrig += img.sizeBytes
                     totalOut += finalBytes
                     if (idx == 0) {
@@ -284,9 +305,10 @@ class ImageStudioEngine(private val context: Context) {
                                 elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
                                 timestampMs = System.currentTimeMillis(),
                                 outputContainer = OutputContainer.MP4,
-                                outputMimeType = format.mimeType,
+                                outputMimeType = itemFormat.mimeType,
                                 outputMode = OutputMode.EXPORT_WEBP,
-                                disableSplitCompare = true
+                                disableSplitCompare = true,
+                                sourceResolutionLabel = "${img.width}×${img.height}"
                             )
                         )
                     }
@@ -300,6 +322,7 @@ class ImageStudioEngine(private val context: Context) {
         }
 
         onProgress(1f, "${savedUris.size} photo(s)")
+        val resultMime = if (usedMimeTypes.size == 1) usedMimeTypes.first() else "image/*"
         ImageBatchResult(
             processedCount = savedUris.size,
             totalOriginalBytes = totalOrig,
@@ -309,39 +332,54 @@ class ImageStudioEngine(private val context: Context) {
             firstOutputUri = firstOutUri,
             firstOriginalBytes = firstOrigBytes,
             firstOutputBytes = firstOutBytes,
-            outputMimeType = format.mimeType
+            outputMimeType = resultMime
         )
     }
 
     suspend fun createSlideshowVideo(
         images: List<PickedImageInfo>,
-        musicUri: Uri?,
-        secondsPerPhoto: Float,
-        aspectPreset: AspectCropPreset,
-        crossfadeEnabled: Boolean,
+        musicUris: List<Uri> = emptyList(),
+        secondsPerPhoto: Float = 2.5f,
+        matchAudioDuration: Boolean = false,
+        totalAudioDurationSec: Float = 0f,
+        aspectPreset: AspectCropPreset = AspectCropPreset.R16_9,
+        visualStyle: AudioVisualStyle = AudioVisualStyle.STATIC_COVER,
+        crossfadeEnabled: Boolean = true,
+        compression: SlideshowCompressionOptions = SlideshowCompressionOptions(),
         onProgress: (SlideshowProgress) -> Unit
     ): SlideshowOutput = withContext(Dispatchers.IO) {
         val outputManager = MediaStoreOutputManager(context)
         val prefsRepo = PreferencesAndHistoryRepository(context)
+        val shortSide = if (compression.enabled) compression.maxShortSide.coerceIn(360, 1080) else 720
         val (outW, outH) = when (aspectPreset) {
-            AspectCropPreset.R9_16 -> 720 to 1280
-            AspectCropPreset.R1_1 -> 1080 to 1080
-            else -> 1280 to 720
+            AspectCropPreset.R9_16 -> ((shortSide / 2) * 2) to ((((shortSide * 16f / 9f).roundToInt()) / 2) * 2)
+            AspectCropPreset.R1_1 -> ((shortSide / 2) * 2) to ((shortSide / 2) * 2)
+            AspectCropPreset.R4_5 -> ((shortSide / 2) * 2) to ((((shortSide * 5f / 4f).roundToInt()) / 2) * 2)
+            else -> ((((shortSide * 16f / 9f).roundToInt()) / 2) * 2) to ((shortSide / 2) * 2)
         }
         val stagedFrames = mutableListOf<File>()
-        var stagedMusic: File? = null
+        val stagedMusicFiles = mutableListOf<File>()
         val tempOut = File(context.cacheDir, "minab_slide_${System.currentTimeMillis()}.mp4")
         val jobStartMs = System.currentTimeMillis()
 
         try {
             images.forEachIndexed { idx, img ->
-                val frac = (idx.toFloat() / images.size.coerceAtLeast(1)) * 0.30f
+                val frac = (idx.toFloat() / images.size.coerceAtLeast(1)) * 0.25f
                 val elapsed = ((System.currentTimeMillis() - jobStartMs) / 1000L).toInt()
                 onProgress(SlideshowProgress(frac, img.displayName, elapsed, 0))
                 val bmp = decodeOrientedBitmap(img.uri, maxEdgeHint = maxOf(outW, outH))
                 val frame = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(frame)
-                canvas.drawColor(android.graphics.Color.BLACK)
+                // Subtle tinted backdrop from center-cropped scaled bitmap so non-matching aspect ratios look polished
+                val bgScale = maxOf(outW.toFloat() / bmp.width, outH.toFloat() / bmp.height)
+                val bgW = (bmp.width * bgScale).roundToInt().coerceAtLeast(outW)
+                val bgH = (bmp.height * bgScale).roundToInt().coerceAtLeast(outH)
+                val bgScaled = Bitmap.createScaledBitmap(bmp, bgW, bgH, true)
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = 105 }
+                canvas.drawColor(android.graphics.Color.rgb(14, 15, 18))
+                canvas.drawBitmap(bgScaled, (outW - bgW) / 2f, (outH - bgH) / 2f, bgPaint)
+                if (bgScaled !== bmp) bgScaled.recycle()
+
                 val scale = minOf(outW.toFloat() / bmp.width, outH.toFloat() / bmp.height)
                 val dw = (bmp.width * scale).roundToInt()
                 val dh = (bmp.height * scale).roundToInt()
@@ -358,82 +396,167 @@ class ImageStudioEngine(private val context: Context) {
                 stagedFrames.add(jpgFile)
             }
 
-            if (musicUri != null) {
-                val mf = File(context.cacheDir, "minab_slide_bgm_${System.nanoTime()}.m4a")
-                context.contentResolver.openInputStream(musicUri)?.use { inp ->
-                    mf.outputStream().use { out -> inp.copyTo(out) }
+            musicUris.forEachIndexed { idx, uri ->
+                val mf = File(context.cacheDir, "minab_slide_bgm_${System.nanoTime()}_$idx.audio")
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { inp ->
+                        mf.outputStream().use { out -> inp.copyTo(out) }
+                    }
                 }
-                if (mf.exists() && mf.length() > 0L) stagedMusic = mf
+                if (mf.exists() && mf.length() > 0L) stagedMusicFiles.add(mf)
             }
 
-            val dur = secondsPerPhoto.coerceIn(1.2f, 10f)
-            val useXfade = crossfadeEnabled && stagedFrames.size >= 2 && dur >= 1.5f
-            val xfadeDur = 0.5f
-            val totalDurSec = if (useXfade) {
-                (stagedFrames.size * dur - (stagedFrames.size - 1) * xfadeDur).coerceAtLeast(1.5f)
+            val hasAudio = stagedMusicFiles.isNotEmpty()
+            val useXfade = crossfadeEnabled && stagedFrames.size >= 2
+            val xfadeDur = if (useXfade) 0.5f else 0f
+            val rawDur = if (matchAudioDuration && hasAudio && totalAudioDurationSec > 1.2f) {
+                val n = stagedFrames.size.coerceAtLeast(1)
+                ((totalAudioDurationSec + (n - 1) * xfadeDur) / n).coerceIn(1.2f, 3600f)
             } else {
-                (stagedFrames.size * dur).coerceAtLeast(1.5f)
+                secondsPerPhoto.coerceIn(1.2f, 15f)
             }
+            val effectiveXfade = useXfade && rawDur >= 1.5f
+            val effXfadeDur = if (effectiveXfade) 0.5f else 0f
+            val totalDurSec = if (effectiveXfade) {
+                (stagedFrames.size * rawDur - (stagedFrames.size - 1) * effXfadeDur).coerceAtLeast(1.5f)
+            } else {
+                (stagedFrames.size * rawDur).coerceAtLeast(1.5f)
+            }
+
+            val isSingleStatic = stagedFrames.size == 1 && visualStyle == AudioVisualStyle.STATIC_COVER
+            val fps = if (isSingleStatic) 2 else if (visualStyle == AudioVisualStyle.KEN_BURNS_ZOOM) 20 else 20
+            val crf = if (compression.enabled) compression.crf.coerceIn(18, 34) else 25
+            val vCodec = if (compression.enabled && compression.codec == VideoCodec.H265) "libx265" else "libx264"
+            val aBitrateKbps = if (compression.enabled) compression.audioBitrateKbps.coerceIn(48, 256) else 128
 
             val args = mutableListOf("-y")
             stagedFrames.forEach { f ->
                 args.add("-loop")
                 args.add("1")
+                args.add("-framerate")
+                args.add(fps.toString())
                 args.add("-t")
-                args.add(String.format(Locale.US, "%.2f", dur))
+                args.add(String.format(Locale.US, "%.2f", rawDur))
                 args.add("-i")
                 args.add(f.absolutePath)
             }
-            val musicIdx = if (stagedMusic != null) {
-                args.add("-stream_loop")
-                args.add("-1")
+            val firstMusicIdx = stagedFrames.size
+            if (stagedMusicFiles.size == 1) {
+                if (!matchAudioDuration) {
+                    args.add("-stream_loop")
+                    args.add("-1")
+                }
                 args.add("-i")
-                args.add(stagedMusic!!.absolutePath)
-                stagedFrames.size
-            } else {
-                -1
+                args.add(stagedMusicFiles.first().absolutePath)
+            } else if (stagedMusicFiles.size > 1) {
+                stagedMusicFiles.forEach { mf ->
+                    args.add("-i")
+                    args.add(mf.absolutePath)
+                }
             }
 
             val fc = buildString {
+                // 1. Video chain
                 for (i in stagedFrames.indices) {
-                    append("[$i:v]fps=24,format=yuv420p,setsar=1[v$i];")
+                    when (visualStyle) {
+                        AudioVisualStyle.KEN_BURNS_ZOOM -> {
+                            val zw = ((outW * 1.18f).roundToInt() / 2) * 2
+                            val zh = ((outH * 1.18f).roundToInt() / 2) * 2
+                            append("[$i:v]scale=$zw:$zh:force_original_aspect_ratio=increase,crop=$zw:$zh,zoompan=z='min(zoom+0.00045,1.14)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${outW}x${outH}:fps=$fps,format=yuv420p,setsar=1[v$i];")
+                        }
+                        else -> {
+                            append("[$i:v]fps=$fps,format=yuv420p,setsar=1[v$i];")
+                        }
+                    }
                 }
-                if (useXfade) {
-                    var offset = dur - xfadeDur
+                if (effectiveXfade) {
+                    var offset = rawDur - effXfadeDur
                     var prev = "[v0]"
                     for (i in 1 until stagedFrames.size) {
-                        val outLbl = if (i == stagedFrames.lastIndex) "[vout]" else "[vx$i]"
-                        append("${prev}[v$i]xfade=transition=fade:duration=${String.format(Locale.US, "%.2f", xfadeDur)}:offset=${String.format(Locale.US, "%.2f", offset)}$outLbl")
+                        val outLbl = if (i == stagedFrames.lastIndex) "[vbase]" else "[vx$i]"
+                        append("${prev}[v$i]xfade=transition=fade:duration=${String.format(Locale.US, "%.2f", effXfadeDur)}:offset=${String.format(Locale.US, "%.2f", offset)}$outLbl")
                         if (i < stagedFrames.lastIndex) append(";")
                         prev = outLbl
-                        offset += dur - xfadeDur
+                        offset += rawDur - effXfadeDur
                     }
+                } else if (stagedFrames.size == 1) {
+                    append("[v0]copy[vbase]")
                 } else {
                     for (i in stagedFrames.indices) append("[v$i]")
-                    append("concat=n=${stagedFrames.size}:v=1:a=0[vout]")
+                    append("concat=n=${stagedFrames.size}:v=1:a=0[vbase]")
                 }
+
+                // 2. Audio concat if multiple tracks
+                if (stagedMusicFiles.size > 1) {
+                    append(";")
+                    for (m in stagedMusicFiles.indices) {
+                        val mi = firstMusicIdx + m
+                        append("[$mi:a]aresample=44100,aformat=channel_layouts=stereo[ma$m];")
+                    }
+                    for (m in stagedMusicFiles.indices) append("[ma$m]")
+                    append("concat=n=${stagedMusicFiles.size}:v=0:a=1[aout]")
+                }
+
+                // 3. Optional live waveform overlay
+                if (hasAudio && visualStyle == AudioVisualStyle.LIVE_WAVEFORM) {
+                    val audioLbl = if (stagedMusicFiles.size > 1) "[aout]" else "[$firstMusicIdx:a]"
+                    val waveH = (outH * 0.12f).roundToInt().coerceIn(72, 140).let { (it / 2) * 2 }
+                    val waveY = (outH - waveH - (outH * 0.04f).roundToInt()).coerceAtLeast(0)
+                    append(";")
+                    if (stagedMusicFiles.size > 1) {
+                        append("${audioLbl}asplit=2[aenc][awv];")
+                        append("[awv]showwaves=s=${outW}x${waveH}:mode=cline:colors=white@0.88:rate=$fps[wave];")
+                        append("[vbase][wave]overlay=0:$waveY,format=yuv420p[vout]")
+                    } else {
+                        append("${audioLbl}showwaves=s=${outW}x${waveH}:mode=cline:colors=white@0.88:rate=$fps[wave];")
+                        append("[vbase][wave]overlay=0:$waveY,format=yuv420p[vout]")
+                    }
+                }
+            }
+
+            val vOutLabel = if (hasAudio && visualStyle == AudioVisualStyle.LIVE_WAVEFORM) "[vout]" else "[vbase]"
+            val aOutMap = when {
+                !hasAudio -> null
+                stagedMusicFiles.size > 1 && visualStyle == AudioVisualStyle.LIVE_WAVEFORM -> "[aenc]"
+                stagedMusicFiles.size > 1 -> "[aout]"
+                else -> "$firstMusicIdx:a:0"
             }
 
             args.add("-filter_complex")
             args.add(fc)
             args.add("-map")
-            args.add("[vout]")
-            if (musicIdx >= 0) {
+            args.add(vOutLabel)
+            if (aOutMap != null) {
                 args.add("-map")
-                args.add("$musicIdx:a:0")
+                args.add(aOutMap)
                 args.add("-c:a")
                 args.add("aac")
                 args.add("-b:a")
-                args.add("128k")
+                args.add("${aBitrateKbps}k")
                 args.add("-shortest")
+            }
+            args.add("-c:v")
+            args.add(vCodec)
+            if (vCodec == "libx265") {
+                args.add("-tag:v")
+                args.add("hvc1")
+            }
+            if (isSingleStatic && vCodec == "libx264") {
+                args.add("-tune")
+                args.add("stillimage")
+            }
+            val maxRateKbps = when {
+                !compression.enabled -> 1800
+                compression.maxShortSide <= 480 -> 900
+                compression.maxShortSide >= 1080 -> 3200
+                else -> 1800
             }
             args.addAll(
                 listOf(
-                    "-c:v", "libx264",
-                    "-crf", "25",
+                    "-crf", crf.toString(),
                     "-preset", "veryfast",
-                    "-maxrate", "1800k",
-                    "-bufsize", "3600k",
+                    "-maxrate", "${maxRateKbps}k",
+                    "-bufsize", "${maxRateKbps * 2}k",
                     "-pix_fmt", "yuv420p",
                     "-movflags", "+faststart",
                     tempOut.absolutePath
@@ -464,7 +587,7 @@ class ImageStudioEngine(private val context: Context) {
                         if (now - lastEmit >= 250L && cont.isActive) {
                             lastEmit = now
                             val localFrac = (stats.time / targetDurMs.toDouble()).coerceIn(0.0, 0.99).toFloat()
-                            val overall = (0.30f + localFrac * 0.68f).coerceIn(0.30f, 0.98f)
+                            val overall = (0.25f + localFrac * 0.73f).coerceIn(0.25f, 0.98f)
                             val elapsedSec = ((now - jobStartMs) / 1000f).coerceAtLeast(0.5f)
                             val stageElapsed = ((now - encodeStartMs) / 1000f).coerceAtLeast(0.5f)
                             val eta = if (localFrac >= 0.03f && stageElapsed >= 2f) {
@@ -495,6 +618,7 @@ class ImageStudioEngine(private val context: Context) {
             val finalName = "$outBaseName.mp4"
             val totalOrig = images.sumOf { it.sizeBytes }
             val totalElapsedMs = System.currentTimeMillis() - jobStartMs
+            val outBitrateKbps = if (totalDurSec > 0.5f) ((outBytes * 8.0) / (totalDurSec * 1000.0)).toInt() else 0
             runCatching {
                 prefsRepo.addCompressionRecord(
                     CompressionRecord(
@@ -505,14 +629,18 @@ class ImageStudioEngine(private val context: Context) {
                         originalBytes = totalOrig,
                         compressedBytes = outBytes,
                         engine = CompressionEngine.SOFTWARE_FFMPEG,
-                        codec = VideoCodec.H264,
+                        codec = if (compression.enabled) compression.codec else VideoCodec.H264,
                         resolutionLabel = "${outW}×${outH}",
                         elapsedMs = totalElapsedMs.coerceAtLeast(1L),
                         timestampMs = System.currentTimeMillis(),
                         outputContainer = OutputContainer.MP4,
                         outputMimeType = "video/mp4",
                         outputMode = OutputMode.COMPRESS_VIDEO,
-                        disableSplitCompare = true
+                        disableSplitCompare = true,
+                        durationMs = (totalDurSec * 1000f).toLong(),
+                        outputBitrateKbps = outBitrateKbps,
+                        outputAudioKbps = if (hasAudio) aBitrateKbps else 0,
+                        rfUsed = crf
                     )
                 )
             }
@@ -525,7 +653,7 @@ class ImageStudioEngine(private val context: Context) {
             )
         } finally {
             stagedFrames.forEach { runCatching { it.delete() } }
-            runCatching { stagedMusic?.delete() }
+            stagedMusicFiles.forEach { runCatching { it.delete() } }
             runCatching { tempOut.delete() }
         }
     }
@@ -811,16 +939,37 @@ class ImageStudioEngine(private val context: Context) {
             photoCount: Int,
             secondsPerPhoto: Float,
             aspectPreset: AspectCropPreset,
-            hasMusic: Boolean
+            hasMusic: Boolean,
+            matchAudioDuration: Boolean = false,
+            totalAudioDurationSec: Float = 0f,
+            compression: SlideshowCompressionOptions = SlideshowCompressionOptions(),
+            visualStyle: AudioVisualStyle = AudioVisualStyle.STATIC_COVER
         ): Long {
             val n = photoCount.coerceAtLeast(1)
-            val dur = secondsPerPhoto.coerceIn(1.2f, 10f)
-            val totalSec = (n * dur).toDouble()
-            val videoKbps = when (aspectPreset) {
-                AspectCropPreset.R1_1 -> 620.0
-                else -> 540.0
+            val totalSec = if (matchAudioDuration && hasMusic && totalAudioDurationSec > 1.2f) {
+                totalAudioDurationSec.toDouble()
+            } else {
+                (n * secondsPerPhoto.coerceIn(1.2f, 15f)).toDouble()
             }
-            val audioKbps = if (hasMusic) 128.0 else 0.0
+            val resScale = when {
+                !compression.enabled -> 1.0
+                compression.maxShortSide <= 480 -> 0.55
+                compression.maxShortSide >= 1080 -> 1.75
+                else -> 1.0
+            }
+            val crfVal = if (compression.enabled) compression.crf.coerceIn(18, 34) else 25
+            val crfScale = 2.0.pow((25 - crfVal) / 6.0).coerceIn(0.35, 2.2)
+            val codecScale = if (compression.enabled && compression.codec == VideoCodec.H265) 0.72 else 1.0
+            val styleBaseKbps = when (visualStyle) {
+                AudioVisualStyle.STATIC_COVER -> if (n == 1) 140.0 else 360.0
+                AudioVisualStyle.KEN_BURNS_ZOOM -> 760.0
+                AudioVisualStyle.LIVE_WAVEFORM -> 520.0
+            }
+            val aspectScale = if (aspectPreset == AspectCropPreset.R1_1) 1.08 else 1.0
+            val videoKbps = (styleBaseKbps * aspectScale * resScale * crfScale * codecScale).coerceIn(80.0, 4500.0)
+            val audioKbps = if (hasMusic) {
+                (if (compression.enabled) compression.audioBitrateKbps else 128).toDouble()
+            } else 0.0
             return (((videoKbps + audioKbps) * 1000.0 / 8.0) * totalSec * 1.04)
                 .toLong()
                 .coerceAtLeast(64 * 1024L)
