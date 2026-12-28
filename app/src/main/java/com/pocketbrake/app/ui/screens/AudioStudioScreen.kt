@@ -180,17 +180,6 @@ fun AudioStudioScreen(
     var showLibraryDialog by remember { mutableStateOf(false) }
     var showDisabledSrHint by remember { mutableStateOf(false) }
 
-    // Load initialUris picked from Tools tab, or auto-open Choose Source if entered empty
-    LaunchedEffect(initialUris) {
-        if (initialUris.isNotEmpty()) {
-            didAutoPrompt = true
-            loadAudioUris(initialUris)
-        } else if (clips.isEmpty() && !didAutoPrompt) {
-            didAutoPrompt = true
-            showSourceSheet = true
-        }
-    }
-
     // Compress / format options with smart bitrate default
     var outFormat by remember { mutableStateOf(AudioOutputFormat.MP3) }
     var bitrateKbps by remember { mutableIntStateOf(48) }
@@ -250,6 +239,17 @@ fun AudioStudioScreen(
                     showDisabledSrHint = false
                 }
             }
+        }
+    }
+
+    // Load initialUris picked from Tools tab, or auto-open Choose Source if entered empty
+    LaunchedEffect(initialUris) {
+        if (initialUris.isNotEmpty()) {
+            didAutoPrompt = true
+            loadAudioUris(initialUris)
+        } else if (clips.isEmpty() && !didAutoPrompt) {
+            didAutoPrompt = true
+            showSourceSheet = true
         }
     }
 
