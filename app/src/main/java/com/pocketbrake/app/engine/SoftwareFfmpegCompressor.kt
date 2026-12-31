@@ -1055,7 +1055,7 @@ class SoftwareFfmpegCompressor(private val context: Context) {
             ).toTypedArray()
             val s2 = FFmpegKit.executeWithArguments(encArgs)
             if (!ReturnCode.isSuccess(s2?.returnCode) || !encFile.exists() || encFile.length() == 0L) {
-                val tail = summarizeFfmpegError(s2?.allLogsAsString)
+                val tail = s2?.allLogsAsString?.lines()?.takeLast(3)?.joinToString(" | ").orEmpty()
                 error("Audio preview failed: $tail")
             }
 

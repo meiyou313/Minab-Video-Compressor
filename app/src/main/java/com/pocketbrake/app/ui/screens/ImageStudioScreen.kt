@@ -300,7 +300,7 @@ fun ImageStudioScreen(
     LaunchedEffect(initialUris) {
         if (initialUris.isNotEmpty()) {
             didAutoPick = true
-            loadPickedImageUris(initialUris, append = false)
+            loadPickedImageUris(initialUris, false)
         } else if (images.isEmpty() && !didAutoPick) {
             didAutoPick = true
             multiPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

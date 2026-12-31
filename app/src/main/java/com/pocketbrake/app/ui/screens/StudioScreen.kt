@@ -162,6 +162,7 @@ import com.pocketbrake.app.model.VideoInfo
 import com.pocketbrake.app.ui.MainViewModel
 import com.pocketbrake.app.ui.components.ConfirmResetDialog
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
+import com.pocketbrake.app.ui.components.EditorialSecondaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
 import com.pocketbrake.app.ui.components.EditorialSkeletonBlock
 import com.pocketbrake.app.ui.components.FilmstripTrimTimeline
