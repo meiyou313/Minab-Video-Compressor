@@ -151,10 +151,14 @@ class AudioStudioEngineTest {
 
     @Test
     fun splitSharedBaseNamingAndDexSafetyGuards() {
-        val sharedBase = MediaStoreOutputManager.formatSequentialName("Lecture.mp3", 4)
-        assertEquals("Lecture minab 004", sharedBase)
-        assertEquals("Lecture minab 004_part1", "${sharedBase}_part1")
-        assertEquals("Lecture minab 004_part6", "${sharedBase}_part6")
+        val sharedBase = MediaStoreOutputManager.formatSequentialName("Lecture.mp3", 4, "split")
+        assertEquals("Lecture - minab split 04", sharedBase)
+        assertEquals("Lecture - minab split 04_part1", "${sharedBase}_part1")
+        assertEquals("Lecture - minab split 04_part6", "${sharedBase}_part6")
+        assertEquals(
+            "Lecture - minab compress 01",
+            MediaStoreOutputManager.formatSequentialName("Lecture - minab split 04.mp3", 1, "compress")
+        )
 
         for (ctor in AppStrings::class.java.declaredConstructors) {
             assertTrue("AppStrings exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)

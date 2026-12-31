@@ -67,8 +67,9 @@ class ImageStudioEngineTest {
         val withMusic = ImageStudioEngine.estimateSlideshowOutputBytes(5, 2.5f, AspectCropPreset.R16_9, true)
         assertTrue(withMusic > noMusic)
 
-        assertEquals("Sunset minab 001", MediaStoreOutputManager.formatSequentialName("Sunset.jpg", 1))
-        assertEquals("Sunset minab 002", MediaStoreOutputManager.formatSequentialName("Sunset minab 001.jpg", 2))
+        assertEquals("Sunset - minab compress 01", MediaStoreOutputManager.formatSequentialName("Sunset.jpg", 1, "compress"))
+        assertEquals("Sunset - minab convert 02", MediaStoreOutputManager.formatSequentialName("Sunset - minab compress 01.jpg", 2, "convert"))
+        assertEquals("Sunset - minab crop 03", MediaStoreOutputManager.formatSequentialName("Sunset minab 001.jpg", 3, "crop"))
 
         for (ctor in AppStrings::class.java.declaredConstructors) {
             assertTrue("AppStrings exceeded DEX ceiling: ${ctor.parameterCount}", ctor.parameterCount <= 245)

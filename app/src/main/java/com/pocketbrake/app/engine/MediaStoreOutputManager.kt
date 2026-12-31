@@ -61,7 +61,8 @@ class MediaStoreOutputManager(private val context: Context) {
             ext = ext,
             mimeType = mimeType,
             targetDir = targetDir,
-            customFileName = customFileName
+            customFileName = customFileName,
+            operationTag = operationTagFor(outputMode)
         )
     }
 
@@ -72,14 +73,15 @@ class MediaStoreOutputManager(private val context: Context) {
         mimeType: String,
         targetDir: MediaTargetDir,
         suffix: String = "",
-        customFileName: String? = null
+        customFileName: String? = null,
+        operationTag: String = "compress"
     ): Uri = withContext(Dispatchers.IO) {
         val outName = if (!customFileName.isNullOrBlank()) {
             val clean = sanitizeOutputBaseName(customFileName, ext)
             "$clean.$ext"
         } else {
-            val seq = PreferencesAndHistoryRepository(context).consumeNextOutputSeq(mediaKindFor(targetDir))
-            val seqBase = formatSequentialName(displayNameBase, seq)
+            val seq = PreferencesAndHistoryRepository(context).consumeNextOpSeq(operationTag)
+            val seqBase = formatSequentialName(displayNameBase, seq, operationTag)
             val finalBase = if (suffix.isNotBlank()) "${seqBase}_$suffix" else seqBase
             "$finalBase.$ext"
         }

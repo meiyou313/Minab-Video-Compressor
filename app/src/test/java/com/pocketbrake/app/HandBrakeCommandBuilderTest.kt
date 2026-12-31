@@ -264,7 +264,8 @@ class HandBrakeCommandBuilderTest {
             choices.map { it.resolution }
         )
         assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.ORIGINAL }.state)
-        assertEquals(ResolutionTierState.NORMAL, choices.first { it.resolution == TargetResolution.P720 }.state)
+        assertFalse(choices.any { it.resolution == TargetResolution.P720 })
+        assertEquals(ResolutionTierState.NORMAL, choices.first { it.resolution == TargetResolution.P480 }.state)
         assertEquals(ResolutionTierState.UPSCALE_WARN, choices.first { it.resolution == TargetResolution.P1080 }.state)
         assertFalse(choices.any { it.resolution == TargetResolution.P2160 })
     }
