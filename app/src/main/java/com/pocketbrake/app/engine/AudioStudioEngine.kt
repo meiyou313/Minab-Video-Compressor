@@ -70,7 +70,7 @@ class AudioStudioEngine(private val context: Context) {
     }
 
     suspend fun probeAudio(uri: Uri): AudioClipInfo = withContext(Dispatchers.IO) {
-        val displayName = queryDisplayName(uri) ?: "audio_file"
+        val displayName = MediaStoreOutputManager.resolveRealDisplayName(context, uri, "audio_file")
         val sizeBytes = querySize(uri)
         val saf = runCatching { FFmpegKitConfig.getSafParameterForRead(context, uri) }.getOrNull()
         val info = if (!saf.isNullOrBlank()) {
@@ -195,8 +195,8 @@ class AudioStudioEngine(private val context: Context) {
                 val outBytes = tempOut.length()
                 totalIn += clip.sizeBytes
                 totalOut += outBytes
-                val seq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.AUDIO)
-                val outBaseName = MediaStoreOutputManager.formatSequentialName(clip.displayName, seq)
+                val seq = prefsRepo.consumeNextOpSeq("audio")
+                val outBaseName = MediaStoreOutputManager.formatSequentialName(clip.displayName, seq, "audio")
                 val uri = outputManager.saveCustomFile(
                     tempFile = tempOut,
                     displayNameBase = clip.displayName,
@@ -382,9 +382,9 @@ class AudioStudioEngine(private val context: Context) {
 
             val outBytes = tempOut.length()
             val totalOrig = clips.sumOf { it.sizeBytes }
-            val seq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.AUDIO)
+            val seq = prefsRepo.consumeNextOpSeq("edit")
             val baseSrc = if (clips.size > 1) "${clips.first().displayName}_merged" else clips.first().displayName
-            val outBaseName = MediaStoreOutputManager.formatSequentialName(baseSrc, seq)
+            val outBaseName = MediaStoreOutputManager.formatSequentialName(baseSrc, seq, "edit")
             val outUri = outputManager.saveCustomFile(
                 tempFile = tempOut,
                 displayNameBase = baseSrc,
@@ -514,8 +514,8 @@ class AudioStudioEngine(private val context: Context) {
         }
 
         // Allocate ONE shared sequence base for all parts of this split job (B07)
-        val jobSeq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.AUDIO)
-        val sharedBase = MediaStoreOutputManager.formatSequentialName(clip.displayName, jobSeq)
+        val jobSeq = prefsRepo.consumeNextOpSeq("split")
+        val sharedBase = MediaStoreOutputManager.formatSequentialName(clip.displayName, jobSeq, "split")
 
         try {
             val totalSegs = segments.size.coerceAtLeast(1)
@@ -732,8 +732,8 @@ class AudioStudioEngine(private val context: Context) {
             )
 
             val outBytes = tempOut.length()
-            val seq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.VIDEO)
-            val outBaseName = MediaStoreOutputManager.formatSequentialName(audioClip.displayName, seq)
+            val seq = prefsRepo.consumeNextOpSeq("slideshow")
+            val outBaseName = MediaStoreOutputManager.formatSequentialName(audioClip.displayName, seq, "slideshow")
             val outUri = outputManager.saveCustomFile(
                 tempFile = tempOut,
                 displayNameBase = audioClip.displayName,

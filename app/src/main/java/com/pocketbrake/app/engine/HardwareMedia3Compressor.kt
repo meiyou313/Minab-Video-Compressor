@@ -98,7 +98,7 @@ class HardwareMedia3Compressor(private val context: Context) {
             val ndc = toMedia3CropNdc(config.freeformCrop)
             videoEffects.add(Crop(ndc[0], ndc[1], ndc[2], ndc[3]))
         }
-        val targetShort = config.resolution.shortSidePx
+        val targetShort = HandBrakeCommandBuilder.effectiveTargetShortSide(config)
         if (targetShort != null && video.shortSide > targetShort) {
             videoEffects.add(Presentation.createForShortSide(targetShort))
         }

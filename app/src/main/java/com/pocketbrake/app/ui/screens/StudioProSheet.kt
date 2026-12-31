@@ -136,6 +136,7 @@ import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.CustomAudioTrackMode
 import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderProfile
 import com.pocketbrake.app.model.EncoderSpeed
@@ -580,11 +581,11 @@ fun StudioProSheetContent(
                     }
                 }
 
-                // Live Video Stage (plays real video + audio when Play is tapped, crisp ColorMatrix thumb when paused!)
+                // Live Video Stage (Item 8: 30% more compact height: 166dp -> 116dp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(166.dp)
+                        .height(116.dp)
                         .clip(RoundedCornerShape(MinabRadius.Control))
                         .background(Color(0xFF0A0B0D)),
                     contentAlignment = Alignment.Center
@@ -1331,38 +1332,104 @@ fun StudioProSheetContent(
                         SheetSwitchRowWithHelp(strings.v3.audioDenoiseLabel, config.audioDenoise, { activeHelp = strings.v3.audioDenoiseLabel to help.audioDenoiseHelp }) { onUpdateConfig(config.copy(audioDenoise = it)) }
                     }
 
-                    // Background Music Card
+                    // Audio Track & Dubbing Card (Item 9: Mute, Replace, Mix, or Dual Language Track)
                     ProSectionCard(
-                        title = strings.v3.bgMusicLabel,
+                        title = strings.v3.v38.toolAudioTrackEditTitle,
                         onReset = {
-                            pendingResetAction = strings.v3.bgMusicLabel to {
-                                onUpdateConfig(config.copy(customAudioUriString = null, customAudioName = "", customAudioReplace = true, originalAudioVolume = 0.55f, musicAudioVolume = 0.85f))
+                            pendingResetAction = strings.v3.v38.toolAudioTrackEditTitle to {
+                                onUpdateConfig(
+                                    config.copy(
+                                        audioMode = HandBrakeCommandBuilder.recommendedAudioMode(primaryVideo),
+                                        customAudioUriString = null,
+                                        customAudioName = "",
+                                        customAudioReplace = true,
+                                        customAudioMode = CustomAudioTrackMode.REPLACE,
+                                        customAudioOriginalTitle = "Original",
+                                        customAudioAddedTitle = "Dub",
+                                        originalAudioVolume = 0.55f,
+                                        musicAudioVolume = 0.85f
+                                    )
+                                )
                             }
                         }
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             TactileChip(
+                                text = strings.v3.v38.audioTrackModeMute,
+                                selected = config.audioMode == AudioMode.MUTE,
+                                onClick = {
+                                    onUpdateConfig(
+                                        config.copy(
+                                            audioMode = if (config.audioMode == AudioMode.MUTE) HandBrakeCommandBuilder.recommendedAudioMode(primaryVideo) else AudioMode.MUTE
+                                        )
+                                    )
+                                },
+                                height = 30.dp
+                            )
+                            TactileChip(
                                 text = if (config.customAudioUriString.isNullOrBlank()) strings.v3.pickMusicBtn else config.customAudioName.ifBlank { "Audio Selected" },
-                                selected = !config.customAudioUriString.isNullOrBlank(),
-                                onClick = onPickCustomAudio, modifier = Modifier.weight(1f)
+                                selected = !config.customAudioUriString.isNullOrBlank() && config.audioMode != AudioMode.MUTE,
+                                onClick = onPickCustomAudio,
+                                modifier = Modifier.weight(1f),
+                                height = 30.dp
                             )
                             if (!config.customAudioUriString.isNullOrBlank()) {
-                                TactileChip(strings.watermarkClear, false, { onUpdateConfig(config.copy(customAudioUriString = null, customAudioName = "")) })
+                                TactileChip(strings.watermarkClear, false, { onUpdateConfig(config.copy(customAudioUriString = null, customAudioName = "")) }, height = 30.dp)
                             }
                         }
-                        if (!config.customAudioUriString.isNullOrBlank()) {
+                        if (!config.customAudioUriString.isNullOrBlank() && config.audioMode != AudioMode.MUTE) {
                             EditorialSegmentedControl(
-                                options = listOf(SegmentOption(true, strings.v3.musicModeReplace), SegmentOption(false, strings.v3.musicModeMix)),
-                                selected = config.customAudioReplace, onSelect = { onUpdateConfig(config.copy(customAudioReplace = it)) },
-                                useAccentFill = true, height = 32.dp, compact = true
+                                options = listOf(
+                                    SegmentOption(CustomAudioTrackMode.REPLACE, strings.v3.v38.audioTrackModeReplace),
+                                    SegmentOption(CustomAudioTrackMode.MIX, strings.v3.v38.audioTrackModeMix),
+                                    SegmentOption(CustomAudioTrackMode.DUAL_TRACK, strings.v3.v38.audioTrackModeDual)
+                                ),
+                                selected = config.customAudioMode,
+                                onSelect = { mode ->
+                                    onUpdateConfig(
+                                        config.copy(
+                                            customAudioMode = mode,
+                                            customAudioReplace = mode == CustomAudioTrackMode.REPLACE
+                                        )
+                                    )
+                                },
+                                useAccentFill = true,
+                                height = 32.dp,
+                                compact = true
                             )
-                            if (!config.customAudioReplace) {
-                                CompactFilterSlider(strings.v3.origVolLabel, "${(config.originalAudioVolume * 100).roundToInt()}%", config.originalAudioVolume, 0f..1.5f) {
-                                    onUpdateConfig(config.copy(originalAudioVolume = it))
+                            when (config.customAudioMode) {
+                                CustomAudioTrackMode.MIX -> {
+                                    CompactFilterSlider(strings.v3.origVolLabel, "${(config.originalAudioVolume * 100).roundToInt()}%", config.originalAudioVolume, 0f..1.5f) {
+                                        onUpdateConfig(config.copy(originalAudioVolume = it))
+                                    }
+                                    CompactFilterSlider(strings.v3.musicVolLabel, "${(config.musicAudioVolume * 100).roundToInt()}%", config.musicAudioVolume, 0.1f..1.5f) {
+                                        onUpdateConfig(config.copy(musicAudioVolume = it))
+                                    }
                                 }
-                            }
-                            CompactFilterSlider(strings.v3.musicVolLabel, "${(config.musicAudioVolume * 100).roundToInt()}%", config.musicAudioVolume, 0.1f..1.5f) {
-                                onUpdateConfig(config.copy(musicAudioVolume = it))
+                                CustomAudioTrackMode.DUAL_TRACK -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedTextField(
+                                            value = config.customAudioOriginalTitle,
+                                            onValueChange = { onUpdateConfig(config.copy(customAudioOriginalTitle = it.take(24))) },
+                                            label = { Text(strings.v3.v38.dualTrackOrigTagLabel) },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = config.customAudioAddedTitle,
+                                            onValueChange = { onUpdateConfig(config.copy(customAudioAddedTitle = it.take(24))) },
+                                            label = { Text(strings.v3.v38.dualTrackAddedTagLabel) },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Text(strings.v3.v38.dualTrackLosslessNote, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = colors.success)
+                                }
+                                CustomAudioTrackMode.REPLACE -> {
+                                    CompactFilterSlider(strings.v3.musicVolLabel, "${(config.musicAudioVolume * 100).roundToInt()}%", config.musicAudioVolume, 0.1f..1.5f) {
+                                        onUpdateConfig(config.copy(musicAudioVolume = it))
+                                    }
+                                }
                             }
                         }
                     }

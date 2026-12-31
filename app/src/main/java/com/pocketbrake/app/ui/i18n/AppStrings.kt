@@ -141,7 +141,31 @@ data class AppV38Strings(
     val compareAudioSwitchHint: String = "Tap Track A or B during playback for instant gapless comparison",
     val compareLoopSectionBtn: String = "Loop 5s",
     val compareJumpBack5s: String = "-5s",
-    val compareJumpFwd5s: String = "+5s"
+    val compareJumpFwd5s: String = "+5s",
+    // v0.3.9
+    val origMergedBadge: String = "Orig",
+    val customResSliderLabel: String = "Fine Resolution",
+    val shareSheetTitle: String = "What would you like to do?",
+    val shareCompressVideo: String = "Compress Video",
+    val navDrafts: String = "Drafts",
+    val saveAsDraftBtn: String = "Save as Draft",
+    val discardLeaveBtn: String = "Discard",
+    val draftSavedToast: String = "Saved to Drafts",
+    val emptyDraftsNote: String = "Unfinished projects you save appear here so you can continue anytime.",
+    val resumeDraftBtn: String = "Resume",
+    val deleteDraftTitle: String = "Delete Draft?",
+    val toolAudioTrackEditTitle: String = "Audio Track & Dubbing",
+    val toolAudioTrackEditSub: String = "Mute video, replace with dubbing/music, mix volumes, or add a 2nd language track without re-encoding video",
+    val audioTrackModeMute: String = "Mute / Remove",
+    val audioTrackModeReplace: String = "Replace (Dub)",
+    val audioTrackModeMix: String = "Mix Both",
+    val audioTrackModeDual: String = "Dual Language",
+    val dualTrackOrigTagLabel: String = "Track 1",
+    val dualTrackAddedTagLabel: String = "Track 2",
+    val dualTrackLosslessNote: String = "Instant lossless video copy · Multi-track MP4/MKV",
+    val preview10sAudioBtn: String = "10s Quality Preview (Original vs Output)",
+    val preview10sRendering: String = "Encoding 10s sample...",
+    val preview10sStaleHint: String = "Settings changed — tap Preview to refresh"
 )
 
 private val PersianV38Strings = AppV38Strings(
@@ -191,7 +215,30 @@ private val PersianV38Strings = AppV38Strings(
     compareAudioSwitchHint = "حین پخش روی A یا B بزنید تا بدون وقفه کیفیت را مقایسه کنید",
     compareLoopSectionBtn = "تکرار ۵ث",
     compareJumpBack5s = "-۵ث",
-    compareJumpFwd5s = "+۵ث"
+    compareJumpFwd5s = "+۵ث",
+    origMergedBadge = "اصلی",
+    customResSliderLabel = "تنظیم دقیق رزولوشن",
+    shareSheetTitle = "چه کاری روی این فایل انجام شود؟",
+    shareCompressVideo = "فشرده‌سازی ویدیو",
+    navDrafts = "نیمه‌کاره",
+    saveAsDraftBtn = "ذخیره نیمه‌کاره",
+    discardLeaveBtn = "خروج بدون ذخیره",
+    draftSavedToast = "در بخش نیمه‌کاره ذخیره شد",
+    emptyDraftsNote = "پروژه‌های نیمه‌تمامی که ذخیره کنید اینجا قرار می‌گیرند تا بعداً ادامه دهید.",
+    resumeDraftBtn = "ادامه",
+    deleteDraftTitle = "حذف پروژه نیمه‌کاره؟",
+    toolAudioTrackEditTitle = "تغییر صدا و دوبله",
+    toolAudioTrackEditSub = "حذف صدای ویدیو، جایگزینی با دوبله یا آهنگ، میکس صدا یا افزودن زبان دوم بدون افت کیفیت ویدیو",
+    audioTrackModeMute = "حذف صدا",
+    audioTrackModeReplace = "جایگزینی (دوبله)",
+    audioTrackModeMix = "ترکیب هر دو",
+    audioTrackModeDual = "دو زبانه (۲ ترک)",
+    dualTrackOrigTagLabel = "نام ترک اول",
+    dualTrackAddedTagLabel = "نام ترک دوم",
+    dualTrackLosslessNote = "کپی فوری ویدیو بدون افت کیفیت · پشتیبانی دو زبانه MP4/MKV",
+    preview10sAudioBtn = "پیشنمایش ۱۰ ثانیه‌ای (اصلی در برابر خروجی)",
+    preview10sRendering = "در حال ساخت نمونه ۱۰ ثانیه‌ای...",
+    preview10sStaleHint = "تنظیمات تغییر کرد — دوباره پیشنمایش بگیرید"
 )
 
 @Immutable
@@ -461,7 +508,7 @@ data class AppUiExtras(
     val toolBatchFilesTitle: String = "File Manager",
     val toolBatchFilesSub: String = "Folders & SD card",
     val selectMultipleVideosHint: String = "Select 2 or more videos",
-    val toolExtractAudioTitle: String = "Extract Audio",
+    val toolExtractAudioTitle: String = "Extract Audio (Video to Audio)",
     val toolExtractAudioSub: String = "MP3 / M4A original quality",
     val toolLosslessTrimTitle: String = "Trim & Cut",
     val toolLosslessTrimSub: String = "Instant cut, zero re-encode",
@@ -1090,7 +1137,7 @@ val PersianStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "فشرده‌ساز آفلاین ویدیو",
-    versionBadge = "v0.3.8",
+    versionBadge = "v0.3.9",
     gplBadge = "GPLv3",
     dropZoneTitle = "ویدیو را انتخاب کنید",
     dropZoneSub = "MP4 · MOV · MKV · WebM — پردازش کاملاً آفلاین",
@@ -1254,7 +1301,8 @@ val PersianStrings = AppStrings(
         TargetResolution.P1080 to "1080p",
         TargetResolution.P720 to "720p",
         TargetResolution.P480 to "480p",
-        TargetResolution.P360 to "360p"
+        TargetResolution.P360 to "360p",
+        TargetResolution.P240 to "240p"
     ),
     fpsLabel = mapOf(
         TargetFramerate.VFR_ORIGINAL to "Source",
@@ -1281,7 +1329,8 @@ val PersianStrings = AppStrings(
         OutputMode.MERGE_VIDEOS to "ادغام ویدیوها",
         OutputMode.LOSSLESS_REMUX to "تبدیل فرمت بدون افت",
         OutputMode.EXTRACT_SUBTITLES to "استخراج زیرنویس",
-        OutputMode.FREEFORM_CROP to "کراپ آزاد ویدیو"
+        OutputMode.FREEFORM_CROP to "کراپ آزاد ویدیو",
+        OutputMode.AUDIO_TRACK_EDIT to "تغییر صدا و دوبله"
     ),
     tuneLabel = "تنظیم محتوا (Tune)",
     profileLabel = "پروفایل انکدر",
@@ -1417,7 +1466,7 @@ val PersianStrings = AppStrings(
         toolBatchFilesTitle = "فایل منیجر",
         toolBatchFilesSub = "پوشه‌ها و کارت حافظه",
         selectMultipleVideosHint = "انتخاب ۲ ویدیو یا بیشتر",
-        toolExtractAudioTitle = "استخراج صدا",
+        toolExtractAudioTitle = "استخراج صدا (ویدیو به صدا)",
         toolExtractAudioSub = "MP3 / M4A با کیفیت اصلی",
         toolLosslessTrimTitle = "برش سریع ویدیو",
         toolLosslessTrimSub = "برش در چند ثانیه بدون افت کیفیت",
@@ -1687,7 +1736,7 @@ val EnglishStrings = AppStrings(
     appName = "Minab Video Compressor",
     brandShort = "Minab Video Compressor",
     tagline = "Offline Video & HandBrake Studio",
-    versionBadge = "v0.3.8",
+    versionBadge = "v0.3.9",
     gplBadge = "GPLv3",
     dropZoneTitle = "Select a video to compress",
     dropZoneSub = "MP4 · MOV · MKV · WebM — 100% offline",
@@ -1851,7 +1900,8 @@ val EnglishStrings = AppStrings(
         TargetResolution.P1080 to "1080p",
         TargetResolution.P720 to "720p",
         TargetResolution.P480 to "480p",
-        TargetResolution.P360 to "360p"
+        TargetResolution.P360 to "360p",
+        TargetResolution.P240 to "240p"
     ),
     fpsLabel = mapOf(
         TargetFramerate.VFR_ORIGINAL to "Source",
@@ -1878,7 +1928,8 @@ val EnglishStrings = AppStrings(
         OutputMode.MERGE_VIDEOS to "Merge Videos",
         OutputMode.LOSSLESS_REMUX to "Format Converter",
         OutputMode.EXTRACT_SUBTITLES to "Extract Subtitles",
-        OutputMode.FREEFORM_CROP to "Freeform Crop"
+        OutputMode.FREEFORM_CROP to "Freeform Crop",
+        OutputMode.AUDIO_TRACK_EDIT to "Audio Track & Dubbing"
     ),
     tuneLabel = "Encoder Tune",
     profileLabel = "H.264 Profile",

@@ -108,7 +108,7 @@ object CompressionCoordinator {
                     }
                     val est = HandBrakeCommandBuilder.estimateMerge(videos, config)
                     val resLabel = if (config.mergeForceReencode) {
-                        config.resolution.shortSidePx?.let { "${it}p" } ?: primary.resolutionBadge
+                        HandBrakeCommandBuilder.effectiveTargetShortSide(config)?.let { "${it}p" } ?: primary.resolutionBadge
                     } else {
                         primary.resolutionBadge
                     }
@@ -160,9 +160,10 @@ object CompressionCoordinator {
 
                     val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1000L)
                     val compressedBytes = encodedFile.length()
-                    val seq = prefsRepo.consumeNextOutputSeq(MediaStoreOutputManager.mediaKindFor(OutputMode.MERGE_VIDEOS))
+                    val mergeTag = MediaStoreOutputManager.operationTagFor(OutputMode.MERGE_VIDEOS)
+                    val seq = prefsRepo.consumeNextOpSeq(mergeTag)
                     val resolvedBase = customOutputName?.trim()?.takeIf { it.isNotBlank() }
-                        ?: MediaStoreOutputManager.formatSequentialName(primary.displayName, seq)
+                        ?: MediaStoreOutputManager.formatSequentialName(primary.displayName, seq, mergeTag)
                     val galleryUri = outputManager.saveOutputFile(
                         tempFile = encodedFile,
                         originalDisplayName = activeVideoName,
@@ -227,7 +228,7 @@ object CompressionCoordinator {
                         val tempOut = File(appCtx.cacheDir, "minab_work_${System.currentTimeMillis()}.$ext")
                         val startTimeMs = System.currentTimeMillis()
                         val est = HandBrakeCommandBuilder.estimate(video, effectiveConfig)
-                        val resLabel = effectiveConfig.resolution.shortSidePx?.let { "${it}p" } ?: video.resolutionBadge
+                        val resLabel = HandBrakeCommandBuilder.effectiveTargetShortSide(effectiveConfig)?.let { "${it}p" } ?: video.resolutionBadge
 
                         _progress.value = CompressionProgress(
                             state = CompressionState.RUNNING,
@@ -281,10 +282,11 @@ object CompressionCoordinator {
 
                         val elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1000L)
                         val compressedBytes = encodedFile.length()
-                        val seq = prefsRepo.consumeNextOutputSeq(MediaStoreOutputManager.mediaKindFor(effectiveConfig.outputMode))
+                        val opTag = MediaStoreOutputManager.operationTagFor(effectiveConfig.outputMode)
+                        val seq = prefsRepo.consumeNextOpSeq(opTag)
                         val resolvedBase = customOutputName?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
-                            if (videos.size > 1) "$raw ${String.format(java.util.Locale.US, "%03d", index + 1)}" else raw
-                        } ?: MediaStoreOutputManager.formatSequentialName(video.displayName, seq)
+                            if (videos.size > 1) "$raw ${String.format(java.util.Locale.US, "%02d", index + 1)}" else raw
+                        } ?: MediaStoreOutputManager.formatSequentialName(video.displayName, seq, opTag)
                         val galleryUri = outputManager.saveOutputFile(
                             tempFile = encodedFile,
                             originalDisplayName = video.displayName,

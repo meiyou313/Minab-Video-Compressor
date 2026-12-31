@@ -163,7 +163,7 @@ private enum class CropDragHandle { NONE, MOVE, LEFT, RIGHT, TOP, BOTTOM, TL, TR
 @Composable
 fun ImageStudioScreen(
     initialTab: ImageStudioTab,
-    initialUris: List<Uri> = emptyList(),
+    initialUris: List<Uri>,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -256,24 +256,25 @@ fun ImageStudioScreen(
     var showDeleteOutputDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
-    fun loadPickedImageUris(uris: List<Uri>, append: Boolean) {
-        if (uris.isEmpty()) return
-        batchResult = null
-        slideshowOutput = null
-        afterPreviewBmp = null
-        errorMsg = null
-        scope.launch {
-            val infos = uris.mapNotNull { u -> runCatching { engine.inspectImage(u) }.getOrNull() }
-            if (infos.isNotEmpty()) {
-                if (append && images.isNotEmpty()) {
-                    val existing = images.map { it.uri.toString() }.toSet()
-                    val added = infos.filterNot { it.uri.toString() in existing }
-                    images = images + added
-                } else {
-                    images = infos
-                    selectedConvertIdx = null
-                    perImageConvertOverrides = emptyMap()
-                    previewBmp = infos.firstOrNull()?.let { runCatching { engine.decodeOrientedBitmap(it.uri, 1080) }.getOrNull() }
+    val loadPickedImageUris: (List<Uri>, Boolean) -> Unit = { uris, append ->
+        if (uris.isNotEmpty()) {
+            batchResult = null
+            slideshowOutput = null
+            afterPreviewBmp = null
+            errorMsg = null
+            scope.launch {
+                val infos = uris.mapNotNull { u -> runCatching { engine.inspectImage(u) }.getOrNull() }
+                if (infos.isNotEmpty()) {
+                    if (append && images.isNotEmpty()) {
+                        val existing = images.map { it.uri.toString() }.toSet()
+                        val added = infos.filterNot { it.uri.toString() in existing }
+                        images = images + added
+                    } else {
+                        images = infos
+                        selectedConvertIdx = null
+                        perImageConvertOverrides = emptyMap()
+                        previewBmp = infos.firstOrNull()?.let { runCatching { engine.decodeOrientedBitmap(it.uri, 1080) }.getOrNull() }
+                    }
                 }
             }
         }
@@ -320,17 +321,18 @@ fun ImageStudioScreen(
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) wmLogoUri = uri }
 
-    fun loadAddedMusicUris(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        scope.launch {
-            val probed = uris.mapNotNull { u -> runCatching { audioEngine.probeAudio(u) }.getOrNull() }
-            if (probed.isNotEmpty()) {
-                val existing = slideMusicTracks.map { it.uri.toString() }.toSet()
-                val added = probed.filterNot { it.uri.toString() in existing }
-                val updated = slideMusicTracks + added
-                slideMusicTracks = updated
-                if (images.size == 1 && updated.isNotEmpty()) {
-                    slideMatchAudio = true
+    val loadAddedMusicUris: (List<Uri>) -> Unit = { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val probed = uris.mapNotNull { u -> runCatching { audioEngine.probeAudio(u) }.getOrNull() }
+                if (probed.isNotEmpty()) {
+                    val existing = slideMusicTracks.map { it.uri.toString() }.toSet()
+                    val added = probed.filterNot { it.uri.toString() in existing }
+                    val updated = slideMusicTracks + added
+                    slideMusicTracks = updated
+                    if (images.size == 1 && updated.isNotEmpty()) {
+                        slideMatchAudio = true
+                    }
                 }
             }
         }
@@ -828,7 +830,7 @@ fun ImageStudioScreen(
                         } else sharedConvertCfg
                         val hasCustomOverride = activeSelIdx != null && activeSelIdx in perImageConvertOverrides
 
-                        fun updateActiveConvert(newCfg: ImageItemConvertConfig) {
+                        val updateActiveConvert: (ImageItemConvertConfig) -> Unit = { newCfg ->
                             if (activeSelIdx != null) {
                                 perImageConvertOverrides = perImageConvertOverrides + (activeSelIdx to newCfg)
                             } else {

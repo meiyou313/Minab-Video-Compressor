@@ -31,7 +31,14 @@ enum class OutputMode {
     MERGE_VIDEOS,
     LOSSLESS_REMUX,
     EXTRACT_SUBTITLES,
-    FREEFORM_CROP
+    FREEFORM_CROP,
+    AUDIO_TRACK_EDIT
+}
+
+enum class CustomAudioTrackMode {
+    REPLACE,
+    MIX,
+    DUAL_TRACK
 }
 
 enum class OutputMediaKind {
@@ -136,7 +143,8 @@ enum class TargetResolution(val shortSidePx: Int?) {
     P1080(1080),
     P720(720),
     P480(480),
-    P360(360)
+    P360(360),
+    P240(240)
 }
 
 enum class ResolutionTierState {
@@ -329,6 +337,10 @@ data class CompressionConfig(
     val customAudioUriString: String? = null,
     val customAudioName: String = "",
     val customAudioReplace: Boolean = true,
+    val customAudioMode: CustomAudioTrackMode = CustomAudioTrackMode.REPLACE,
+    val customAudioOriginalTitle: String = "Original",
+    val customAudioAddedTitle: String = "Dub",
+    val customResolutionShortSide: Int? = null,
     val originalAudioVolume: Float = 0.55f,
     val musicAudioVolume: Float = 0.85f,
     val mergeLayout: MergeLayout = MergeLayout.SEQUENTIAL,
@@ -349,6 +361,18 @@ data class SavedUserPreset(
     val id: String,
     val name: String,
     val config: CompressionConfig
+)
+
+data class DraftProject(
+    val id: String,
+    val title: String,
+    val videoUriStrings: List<String>,
+    val outputMode: OutputMode,
+    val focusedToolMode: Boolean,
+    val config: CompressionConfig,
+    val sourceResolutionBadge: String,
+    val sourceSizeBytes: Long,
+    val savedAtMs: Long
 )
 
 data class CompressionEstimate(

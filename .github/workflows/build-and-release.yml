@@ -111,7 +111,7 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "$VERSION_TAG" =~ ^v ]]; then
-            VERSION_TAG="v0.3.8"
+            VERSION_TAG="v0.3.9"
           fi
           mkdir -p release_assets
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "release_assets/MinabVideoCompressor-${VERSION_TAG}-arm64-v8a.apk"
@@ -138,9 +138,9 @@ jobs:
             release_assets/*.apk
             release_assets/SHA256SUMS.txt
           body: |
-            - Simplified Tools rows to single-line titles with info buttons, color-coded Video Studio/Audio/Image icons, and clean single-line Settings & source sheets
-            - Replaced the Output Files codec badge with a detailed File Details popup showing before/after size, resolution, bitrate, audio, codec, and duration
-            - Compacted About highlight cards so each icon sits beside its title with a single-line subtitle
-            - Merged Photo Slideshow and Audio+Image into Make Slideshow under Video Studio with multiple photos/tracks, visual styles, and optional compression
-            - Fixed Image Converter optional compression (including PNG notice & resize) and added multi-photo All or per-image format and quality controls
-            - Launched Audio/Image pickers directly from Tools and added Video, Image, and gapless A/B Audio Quality Compare tools with compatibility warnings
+            - Fixed Audio Studio, Image Studio, and MediaInfo crash on Android 13/14 and added automatic resume retries for interrupted update downloads
+            - Deduplicated matching Source resolution pills, added 240p for lower-res videos, and added a slim fine-tune resolution slider
+            - Added a Drafts tab between Tools and Output Files with Save as Draft support when leaving an unfinished project
+            - Fixed real gallery filename lookup and switched output names to "<Source> - minab <operation> 01" with per-operation numbering
+            - Added smart incoming Share menu tailored to Video, Audio, or Image files and in-place MediaInfo picking from Tools
+            - Added Audio Track & Dubbing (Mute, Replace, Mix, Dual Language), 30% smaller Studio preview, Extract Audio in both tabs, and 10s A/B audio preview

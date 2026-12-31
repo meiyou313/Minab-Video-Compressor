@@ -20,6 +20,8 @@ import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.CustomAudioTrackMode
+import com.pocketbrake.app.model.DraftProject
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMediaKind
@@ -53,7 +55,9 @@ data class UserPreferencesState(
     val savedPresets: List<SavedUserPreset> = emptyList(),
     val nextVideoSeq: Int = 1,
     val nextAudioSeq: Int = 1,
-    val nextImageSeq: Int = 1
+    val nextImageSeq: Int = 1,
+    val opSeqMap: Map<String, Int> = emptyMap(),
+    val drafts: List<DraftProject> = emptyList()
 )
 
 class PreferencesAndHistoryRepository(private val context: Context) {
@@ -76,7 +80,15 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val NEXT_VIDEO_SEQ = intPreferencesKey("next_video_output_seq")
         val NEXT_AUDIO_SEQ = intPreferencesKey("next_audio_output_seq")
         val NEXT_IMAGE_SEQ = intPreferencesKey("next_image_output_seq")
+        val DRAFTS_JSON = stringPreferencesKey("saved_drafts_json")
+        fun opSeqKey(tag: String) = intPreferencesKey("seq_op_${tag.lowercase(java.util.Locale.US).replace(Regex("""[^a-z0-9]"""), "").ifBlank { "compress" }}")
     }
+
+    private val knownOpTags = listOf(
+        "compress", "trim", "crop", "merge", "convert",
+        "audio", "gif", "webp", "sub", "dub",
+        "edit", "split", "watermark", "slideshow"
+    )
 
     val stateFlow: Flow<UserPreferencesState> = context.pocketBrakeDataStore.data.map { prefs ->
         val palette = mapPaletteId(prefs[Keys.PALETTE])
@@ -101,6 +113,8 @@ class PreferencesAndHistoryRepository(private val context: Context) {
         val nextVideoSeq = (prefs[Keys.NEXT_VIDEO_SEQ] ?: 1).coerceAtLeast(1)
         val nextAudioSeq = (prefs[Keys.NEXT_AUDIO_SEQ] ?: 1).coerceAtLeast(1)
         val nextImageSeq = (prefs[Keys.NEXT_IMAGE_SEQ] ?: 1).coerceAtLeast(1)
+        val opSeqMap = knownOpTags.associateWith { tag -> (prefs[Keys.opSeqKey(tag)] ?: 1).coerceAtLeast(1) }
+        val drafts = decodeDrafts(prefs[Keys.DRAFTS_JSON])
 
         UserPreferencesState(
             palette = palette,
@@ -119,7 +133,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             savedPresets = savedPresets,
             nextVideoSeq = nextVideoSeq,
             nextAudioSeq = nextAudioSeq,
-            nextImageSeq = nextImageSeq
+            nextImageSeq = nextImageSeq,
+            opSeqMap = opSeqMap,
+            drafts = drafts
         )
     }
 
@@ -202,6 +218,32 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             prefs[key] = allocated + 1
         }
         return allocated
+    }
+
+    suspend fun consumeNextOpSeq(operationTag: String): Int {
+        var allocated = 1
+        val key = Keys.opSeqKey(operationTag)
+        context.pocketBrakeDataStore.edit { prefs ->
+            allocated = (prefs[key] ?: 1).coerceAtLeast(1)
+            prefs[key] = allocated + 1
+        }
+        return allocated
+    }
+
+    suspend fun saveDraft(draft: DraftProject) {
+        context.pocketBrakeDataStore.edit { prefs ->
+            val list = decodeDrafts(prefs[Keys.DRAFTS_JSON]).toMutableList()
+            list.removeAll { it.id == draft.id }
+            list.add(0, draft)
+            prefs[Keys.DRAFTS_JSON] = encodeDrafts(list.take(30))
+        }
+    }
+
+    suspend fun deleteDraft(id: String) {
+        context.pocketBrakeDataStore.edit { prefs ->
+            val updated = decodeDrafts(prefs[Keys.DRAFTS_JSON]).filterNot { it.id == id }
+            prefs[Keys.DRAFTS_JSON] = encodeDrafts(updated)
+        }
     }
 
     suspend fun setDefaultConfig(config: CompressionConfig) {
@@ -312,6 +354,17 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             put("audioNormalize", c.audioNormalize)
             put("tenBitColor", c.tenBitColor)
             put("twoPass", c.twoPass)
+            put("outputMode", c.outputMode.name)
+            put("trimStartMs", c.trimStartMs)
+            c.trimEndMs?.let { put("trimEndMs", it) }
+            put("speedMultiplier", c.speedMultiplier.toDouble())
+            c.customResolutionShortSide?.let { put("customResShort", it) }
+            c.customAudioUriString?.let { put("customAudioUri", it) }
+            put("customAudioName", c.customAudioName)
+            put("customAudioMode", c.customAudioMode.name)
+            put("customAudioReplace", c.customAudioReplace)
+            put("extractAudioFormat", c.extractAudioFormat.name)
+            put("extractAudioBitrateKbps", c.extractAudioBitrateKbps)
         }
     }
 
@@ -321,9 +374,9 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             engine = enumOr(o.optString("engine"), CompressionEngine.SOFTWARE_FFMPEG),
             codec = enumOr(o.optString("codec"), VideoCodec.H264),
             container = enumOr(o.optString("container"), OutputContainer.MP4),
-            rf = o.optInt("rf", 23).coerceIn(16, 32),
-            speed = enumOr(o.optString("speed"), EncoderSpeed.FAST),
-            resolution = enumOr(o.optString("resolution"), TargetResolution.P1080),
+            rf = o.optInt("rf", 26).coerceIn(16, 32),
+            speed = enumOr(o.optString("speed"), EncoderSpeed.VERYFAST),
+            resolution = enumOr(o.optString("resolution"), TargetResolution.ORIGINAL),
             framerate = enumOr(o.optString("framerate"), TargetFramerate.VFR_ORIGINAL),
             audioMode = enumOr(o.optString("audioMode"), AudioMode.AAC_128),
             autoCrop = o.optBoolean("autoCrop", true),
@@ -334,8 +387,75 @@ class PreferencesAndHistoryRepository(private val context: Context) {
             audioMono = o.optBoolean("audioMono", false),
             audioNormalize = o.optBoolean("audioNormalize", false),
             tenBitColor = o.optBoolean("tenBitColor", false),
-            twoPass = o.optBoolean("twoPass", false)
+            twoPass = o.optBoolean("twoPass", false),
+            outputMode = enumOr(o.optString("outputMode"), OutputMode.COMPRESS_VIDEO),
+            trimStartMs = o.optLong("trimStartMs", 0L).coerceAtLeast(0L),
+            trimEndMs = if (o.has("trimEndMs") && !o.isNull("trimEndMs")) o.optLong("trimEndMs") else null,
+            speedMultiplier = o.optDouble("speedMultiplier", 1.0).toFloat().coerceIn(0.5f, 4f),
+            customResolutionShortSide = if (o.has("customResShort") && !o.isNull("customResShort")) o.optInt("customResShort").coerceIn(144, 2160) else null,
+            customAudioUriString = o.optString("customAudioUri", "").takeIf { it.isNotBlank() },
+            customAudioName = o.optString("customAudioName", ""),
+            customAudioMode = enumOr(o.optString("customAudioMode"), CustomAudioTrackMode.REPLACE),
+            customAudioReplace = o.optBoolean("customAudioReplace", true),
+            extractAudioFormat = enumOr(o.optString("extractAudioFormat"), com.pocketbrake.app.model.AudioOutputFormat.MP3),
+            extractAudioBitrateKbps = o.optInt("extractAudioBitrateKbps", 128).coerceIn(16, 320)
         )
+    }
+
+    private fun encodeDrafts(drafts: List<DraftProject>): String {
+        val arr = JSONArray()
+        for (d in drafts) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", d.id)
+                    put("title", d.title)
+                    put("uris", JSONArray(d.videoUriStrings))
+                    put("outputMode", d.outputMode.name)
+                    put("focusedToolMode", d.focusedToolMode)
+                    put("config", encodeConfigObj(d.config))
+                    put("sourceResBadge", d.sourceResolutionBadge)
+                    put("sourceSizeBytes", d.sourceSizeBytes)
+                    put("savedAtMs", d.savedAtMs)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeDrafts(raw: String?): List<DraftProject> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val urisArr = o.optJSONArray("uris")
+                    val uris = buildList {
+                        if (urisArr != null) {
+                            for (u in 0 until urisArr.length()) {
+                                val s = urisArr.optString(u)
+                                if (s.isNotBlank()) add(s)
+                            }
+                        }
+                    }
+                    if (uris.isNotEmpty()) {
+                        add(
+                            DraftProject(
+                                id = o.getString("id"),
+                                title = o.optString("title", "Draft"),
+                                videoUriStrings = uris,
+                                outputMode = enumOr(o.optString("outputMode"), OutputMode.COMPRESS_VIDEO),
+                                focusedToolMode = o.optBoolean("focusedToolMode", false),
+                                config = decodeConfigObj(o.getJSONObject("config")),
+                                sourceResolutionBadge = o.optString("sourceResBadge", ""),
+                                sourceSizeBytes = o.optLong("sourceSizeBytes", 0L),
+                                savedAtMs = o.optLong("savedAtMs", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun decodeConfig(raw: String?): CompressionConfig {

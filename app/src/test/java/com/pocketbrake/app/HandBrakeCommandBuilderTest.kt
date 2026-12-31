@@ -15,6 +15,7 @@ import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CutRange
+import com.pocketbrake.app.model.CustomAudioTrackMode
 import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.EncoderTune
@@ -255,9 +256,9 @@ class HandBrakeCommandBuilderTest {
         assertEquals(
             listOf(
                 TargetResolution.ORIGINAL,
+                TargetResolution.P240,
                 TargetResolution.P360,
                 TargetResolution.P480,
-                TargetResolution.P720,
                 TargetResolution.P1080
             ),
             choices.map { it.resolution }
@@ -357,7 +358,8 @@ class HandBrakeCommandBuilderTest {
         val v1080 = samplePortrait()
         val choices = HandBrakeCommandBuilder.availableResolutions(v1080)
         assertEquals(ResolutionTierState.OPTIMAL, choices.first { it.resolution == TargetResolution.ORIGINAL }.state)
-        assertEquals(ResolutionTierState.NORMAL, choices.first { it.resolution == TargetResolution.P1080 }.state)
+        assertFalse(choices.any { it.resolution == TargetResolution.P1080 })
+        assertTrue(choices.any { it.resolution == TargetResolution.P240 })
         assertEquals(ResolutionTierState.UPSCALE_WARN, choices.first { it.resolution == TargetResolution.P2160 }.state)
         assertEquals(TargetResolution.ORIGINAL, HandBrakeCommandBuilder.recommendedResolution(v1080))
     }
@@ -886,10 +888,11 @@ class HandBrakeCommandBuilderTest {
         assertTrue(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v720x1080, v720x1080), mergeCfg))
         assertFalse(HandBrakeCommandBuilder.canLosslessConcatMerge(listOf(v720x1080, v720x1080), mergeCfg.copy(mergeClipVolumes = mapOf(0 to 0.5f))))
 
-        // Sequential naming format + stripping previous minab sequence suffix
-        assertEquals("Vacation minab 001", MediaStoreOutputManager.formatSequentialName("Vacation.mp4", 1))
-        assertEquals("Vacation minab 012", MediaStoreOutputManager.formatSequentialName("Vacation minab 001.mp4", 12))
-        assertEquals("Track minab 1000", MediaStoreOutputManager.formatSequentialName("Track.mp3", 1000))
+        // Sequential per-operation naming format + stripping previous minab suffixes
+        assertEquals("Vacation - minab compress 01", MediaStoreOutputManager.formatSequentialName("Vacation.mp4", 1, "compress"))
+        assertEquals("Vacation - minab trim 02", MediaStoreOutputManager.formatSequentialName("Vacation minab 001.mp4", 2, "trim"))
+        assertEquals("20261231 - 103047 - minab crop 03", MediaStoreOutputManager.formatSequentialName("20261231 - 103047 - minab compress 01.mp4", 3, "crop"))
+        assertEquals("Track - minab audio 12", MediaStoreOutputManager.formatSequentialName("Track.mp3", 12, "audio"))
 
         // DEX param safety guards
         for (ctor in AppStrings::class.java.declaredConstructors) {
@@ -952,5 +955,42 @@ class HandBrakeCommandBuilderTest {
             compression = SlideshowCompressionOptions(enabled = true, maxShortSide = 1080, crf = 21, audioBitrateKbps = 192)
         )
         assertTrue("Expected small slideshow est ($estSmall) < high est ($estHigh)", estSmall < estHigh)
+
+        // v0.3.9 Custom resolution slider, Audio Track & Dubbing modes, and 10s Audio preview args
+        val v480 = sample4k().copy(width = 854, height = 480)
+        assertTrue(HandBrakeCommandBuilder.availableResolutions(v480).any { it.resolution == TargetResolution.P240 })
+        assertFalse(HandBrakeCommandBuilder.availableResolutions(v480).any { it.resolution == TargetResolution.P480 })
+        val customScale = HandBrakeCommandBuilder.buildScaleFilter(sample4k(), TargetResolution.ORIGINAL, false, 600)
+        assertEquals("scale=-2:'min(ih,600)'", customScale)
+
+        val muteArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", sample4k(),
+            CompressionConfig(outputMode = OutputMode.AUDIO_TRACK_EDIT, audioMode = AudioMode.MUTE)
+        )
+        assertTrue(muteArgs.contains("-an"))
+        assertTrue(muteArgs.contains("copy"))
+
+        val dualArgs = HandBrakeCommandBuilder.buildFfmpegArguments(
+            "/in.mp4", "/out.mp4", sample4k(),
+            CompressionConfig(
+                outputMode = OutputMode.AUDIO_TRACK_EDIT,
+                audioMode = AudioMode.COPY,
+                customAudioMode = CustomAudioTrackMode.DUAL_TRACK,
+                customAudioUriString = "content://dub",
+                customAudioOriginalTitle = "Orig",
+                customAudioAddedTitle = "Farsi"
+            ),
+            customAudioPath = "/dub.m4a"
+        )
+        assertTrue(dualArgs.contains("1:a:0"))
+        assertTrue(dualArgs.contains("title=Farsi"))
+
+        val sample10sArgs = HandBrakeCommandBuilder.buildAudioExtract10sPreviewArgs(
+            "/in.mp4", "/sample.mp3", 5f, 10f, sample4k(),
+            CompressionConfig(outputMode = OutputMode.EXTRACT_AUDIO_MP3, extractAudioFormat = AudioOutputFormat.MP3, extractAudioBitrateKbps = 48)
+        )
+        assertTrue(sample10sArgs.contains("-ss"))
+        assertTrue(sample10sArgs.contains("48k"))
+        assertTrue(sample10sArgs.contains("libmp3lame"))
     }
 }

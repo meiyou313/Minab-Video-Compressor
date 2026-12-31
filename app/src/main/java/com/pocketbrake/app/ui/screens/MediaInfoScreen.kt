@@ -85,7 +85,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun MediaInfoScreen(
     initialUri: Uri?,
-    mimeFilter: String = "*/*",
+    mimeFilter: String,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -101,7 +101,7 @@ fun MediaInfoScreen(
     var showSourceSheet by remember { mutableStateOf(false) }
     var showAudioLibrary by remember { mutableStateOf(false) }
 
-    fun inspectUri(uri: Uri) {
+    val inspectUri: (Uri) -> Unit = { uri ->
         isLoading = true
         errorMsg = null
         scope.launch {

@@ -18,23 +18,23 @@ import kotlinx.coroutines.withContext
 class VideoProbeRepository(private val context: Context) {
 
     suspend fun probe(uri: Uri): VideoInfo = withContext(Dispatchers.IO) {
-        var displayName = "video_${System.currentTimeMillis()}.mp4"
+        var displayName = MediaStoreOutputManager.resolveRealDisplayName(
+            context = context,
+            uri = uri,
+            fallbackName = "video_${System.currentTimeMillis()}.mp4"
+        )
         var sizeBytes = 0L
 
         runCatching {
             context.contentResolver.query(
                 uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                arrayOf(OpenableColumns.SIZE),
                 null,
                 null,
                 null
             )?.use { cursor ->
                 if (cursor.moveToFirst()) {
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) {
-                        cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
-                    }
                     if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
                         sizeBytes = cursor.getLong(sizeIdx)
                     }

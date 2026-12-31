@@ -71,7 +71,7 @@ class ImageStudioEngine(private val context: Context) {
     }
 
     suspend fun inspectImage(uri: Uri): PickedImageInfo = withContext(Dispatchers.IO) {
-        val name = queryDisplayName(uri) ?: "photo.jpg"
+        val name = MediaStoreOutputManager.resolveRealDisplayName(context, uri, "photo.jpg")
         val size = querySize(uri)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching {
@@ -270,8 +270,14 @@ class ImageStudioEngine(private val context: Context) {
                     }
 
                     val finalBytes = tempOut.length().coerceAtLeast(encodedBytes.size.toLong())
-                    val seq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.IMAGE)
-                    val outBaseName = MediaStoreOutputManager.formatSequentialName(img.displayName, seq)
+                    val imgOpTag = when {
+                        watermarkText.isNotBlank() || watermarkImageUri != null -> "watermark"
+                        freeformCrop.isActive || aspectCrop != AspectCropPreset.NONE -> "crop"
+                        itemFormat.ext != img.displayName.substringAfterLast('.', "").lowercase() -> "convert"
+                        else -> "compress"
+                    }
+                    val seq = prefsRepo.consumeNextOpSeq(imgOpTag)
+                    val outBaseName = MediaStoreOutputManager.formatSequentialName(img.displayName, seq, imgOpTag)
                     val savedUri = outputManager.saveCustomFile(
                         tempFile = tempOut,
                         displayNameBase = img.displayName,
@@ -605,8 +611,8 @@ class ImageStudioEngine(private val context: Context) {
             }
 
             val outBytes = tempOut.length()
-            val seq = prefsRepo.consumeNextOutputSeq(OutputMediaKind.VIDEO)
-            val outBaseName = MediaStoreOutputManager.formatSequentialName("Slideshow", seq)
+            val seq = prefsRepo.consumeNextOpSeq("slideshow")
+            val outBaseName = MediaStoreOutputManager.formatSequentialName(images.firstOrNull()?.displayName ?: "Slideshow", seq, "slideshow")
             val savedUri = outputManager.saveCustomFile(
                 tempFile = tempOut,
                 displayNameBase = "Slideshow",

@@ -33,6 +33,7 @@ import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
+import com.pocketbrake.app.model.DraftProject
 import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.OutputContainer
 import com.pocketbrake.app.model.OutputMode
@@ -115,7 +116,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _comparisonFraction = MutableStateFlow(0.30f)
     val comparisonFraction: StateFlow<Float> = _comparisonFraction.asStateFlow()
 
+    sealed interface AudioExtractPreviewState {
+        data object Hidden : AudioExtractPreviewState
+        data object Loading : AudioExtractPreviewState
+        data class Ready(
+            val sample: SoftwareFfmpegCompressor.AudioExtractSampleResult,
+            val specLabel: String
+        ) : AudioExtractPreviewState
+        data class Error(val message: String) : AudioExtractPreviewState
+    }
+
+    private val _audioExtractPreviewState = MutableStateFlow<AudioExtractPreviewState>(AudioExtractPreviewState.Hidden)
+    val audioExtractPreviewState: StateFlow<AudioExtractPreviewState> = _audioExtractPreviewState.asStateFlow()
+
     private var previewJob: Job? = null
+    private var audioPreviewJob: Job? = null
+    private var activeDraftId: String? = null
     private var filmstripJob: Job? = null
     private var comparisonJob: Job? = null
     private var bugLogsReturnRoute: AppRoute = AppRoute.HOME
@@ -143,7 +159,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val homeTabIndex: StateFlow<Int> = _homeTabIndex.asStateFlow()
 
     fun setHomeTabIndex(index: Int) {
-        _homeTabIndex.value = index.coerceIn(0, 2)
+        _homeTabIndex.value = index.coerceIn(0, 3)
     }
 
     private val _toolsFilterIndex = MutableStateFlow(0)
@@ -475,8 +491,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             details = "Engine=${_config.value.engine} | Codec=${_config.value.codec} | Container=${_config.value.container} | RF=${_config.value.rf}"
         )
         _previewState.value = Preview5sState.Hidden
+        _audioExtractPreviewState.value = AudioExtractPreviewState.Hidden
         _route.value = AppRoute.PROCESSING
         val ctx = getApplication<Application>()
+        val draftToDelete = activeDraftId
+        activeDraftId = null
+        if (draftToDelete != null) {
+            viewModelScope.launch { prefsRepo.deleteDraft(draftToDelete) }
+        }
         val perMap = if (_batchIndividualMode.value && _config.value.outputMode != OutputMode.MERGE_VIDEOS) {
             _perVideoConfigs.value.toMutableMap().apply {
                 this[_activeVideoIndex.value] = _config.value
@@ -755,5 +777,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTextScale(scale: Float) {
         viewModelScope.launch { prefsRepo.setTextScale(scale) }
+    }
+
+    fun saveCurrentAsDraft() {
+        val list = _selectedVideos.value
+        if (list.isEmpty()) return
+        val first = list.first()
+        val id = activeDraftId ?: java.util.UUID.randomUUID().toString()
+        val draft = DraftProject(
+            id = id,
+            title = first.displayName,
+            videoUriStrings = list.mapNotNull { it.uri?.toString() },
+            outputMode = _config.value.outputMode,
+            focusedToolMode = _isFocusedToolMode.value,
+            config = _config.value,
+            sourceResolutionBadge = first.resolutionBadge,
+            sourceSizeBytes = list.sumOf { it.sizeBytes },
+            savedAtMs = System.currentTimeMillis()
+        )
+        activeDraftId = null
+        _previewState.value = Preview5sState.Hidden
+        _audioExtractPreviewState.value = AudioExtractPreviewState.Hidden
+        _selectedVideos.value = emptyList()
+        _homeTabIndex.value = 2 // Open Drafts tab so user sees it saved immediately
+        _route.value = AppRoute.HOME
+        viewModelScope.launch { prefsRepo.saveDraft(draft) }
+    }
+
+    fun resumeDraft(draft: DraftProject) {
+        val uris = draft.videoUriStrings.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+        if (uris.isEmpty()) return
+        filmstripJob?.cancel()
+        activeDraftId = draft.id
+        _isFocusedToolMode.value = draft.focusedToolMode
+        _route.value = AppRoute.STUDIO
+        _isProbing.value = true
+        _selectedVideos.value = emptyList()
+        _config.value = draft.config
+        _previewState.value = Preview5sState.Hidden
+        _audioExtractPreviewState.value = AudioExtractPreviewState.Hidden
+
+        viewModelScope.launch {
+            val probed = uris.mapNotNull { uri ->
+                runCatching { probeRepo.probe(uri) }.getOrNull()
+            }
+            _selectedVideos.value = probed
+            _isProbing.value = false
+            if (probed.isEmpty()) {
+                _route.value = AppRoute.HOME
+                return@launch
+            }
+            val first = probed.first()
+            _perVideoConfigs.value = probed.indices.associateWith { draft.config }
+            _activeVideoIndex.value = 0
+            first.uri?.let { uri ->
+                filmstripJob = viewModelScope.launch {
+                    val frames = probeRepo.extractFilmstrip(uri, first.durationMs, count = 7)
+                    if (frames.isNotEmpty()) {
+                        _selectedVideos.value = _selectedVideos.value.mapIndexed { idx, info ->
+                            if (idx == 0 && info.uri == uri) info.copy(filmstripFrames = frames) else info
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun deleteDraft(id: String) {
+        viewModelScope.launch { prefsRepo.deleteDraft(id) }
+    }
+
+    fun runAudioExtract10sPreview(startSec: Float) {
+        val video = _selectedVideos.value.getOrNull(_activeVideoIndex.value) ?: _selectedVideos.value.firstOrNull() ?: return
+        val cfg = _config.value
+        audioPreviewJob?.cancel()
+        _audioExtractPreviewState.value = AudioExtractPreviewState.Loading
+        val spec = buildString {
+            append(cfg.extractAudioFormat.label)
+            if (!cfg.extractAudioFormat.lossless) append(" · ${cfg.extractAudioBitrateKbps} kbps")
+            if (cfg.audioMono) append(" · Mono")
+            if (kotlin.math.abs(cfg.speedMultiplier - 1f) >= 0.02f) append(String.format(java.util.Locale.US, " · %.2f×", cfg.speedMultiplier))
+            if (kotlin.math.abs(cfg.extractAudioBoostDb) >= 0.5f) append(String.format(java.util.Locale.US, " · %+.0fdB", cfg.extractAudioBoostDb))
+            if (cfg.audioDenoise) append(" · Denoise")
+        }
+        audioPreviewJob = viewModelScope.launch {
+            try {
+                val sw = SoftwareFfmpegCompressor(getApplication())
+                val res = sw.renderAudioExtract10sSample(video, cfg, startSec)
+                _audioExtractPreviewState.value = AudioExtractPreviewState.Ready(res, spec)
+            } catch (t: Throwable) {
+                AppBugLogger.logError("AUDIO_PREVIEW_10S", "10s audio sample failed", "${t.javaClass.simpleName}: ${t.message}")
+                _audioExtractPreviewState.value = AudioExtractPreviewState.Error(t.message ?: "Preview failed")
+            }
+        }
+    }
+
+    fun dismissAudioExtract10sPreview() {
+        audioPreviewJob?.cancel()
+        _audioExtractPreviewState.value = AudioExtractPreviewState.Hidden
     }
 }

@@ -10,6 +10,7 @@ import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionEstimate
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.CustomAudioTrackMode
 import com.pocketbrake.app.model.CutRange
 import com.pocketbrake.app.model.DenoiseLevel
 import com.pocketbrake.app.model.EncoderProfile
@@ -93,9 +94,20 @@ object HandBrakeCommandBuilder {
      *   - 480p        -> 480p
      *   - < 440p      -> ORIGINAL
      */
+    fun effectiveTargetShortSide(config: CompressionConfig): Int? {
+        return config.customResolutionShortSide?.coerceIn(144, 2160) ?: config.resolution.shortSidePx
+    }
+
+    /**
+     * v0.3.9:
+     * - Includes P240 through P2160.
+     * - Deduplicates any preset tier equal to the source resolution (within 20px), merging it into ORIGINAL.
+     * - Returns ORIGINAL (OPTIMAL) + strictly smaller tiers + at most ONE tier above source (UPSCALE_WARN).
+     */
     fun availableResolutions(video: VideoInfo): List<ResolutionChoice> {
         val src = video.shortSide
         val orderedTiers = listOf(
+            TargetResolution.P240,
             TargetResolution.P360,
             TargetResolution.P480,
             TargetResolution.P720,
@@ -104,8 +116,7 @@ object HandBrakeCommandBuilder {
         )
 
         val optimalSet: Set<TargetResolution> = setOf(TargetResolution.ORIGINAL)
-
-        val belowOrEqual = orderedTiers.filter { (it.shortSidePx ?: 0) <= src + 20 }
+        val strictlyBelow = orderedTiers.filter { (it.shortSidePx ?: 0) < src - 20 }
         val oneAbove = orderedTiers.firstOrNull { (it.shortSidePx ?: 0) > src + 20 }
 
         return buildList {
@@ -119,7 +130,7 @@ object HandBrakeCommandBuilder {
                     }
                 )
             )
-            belowOrEqual.forEach { res ->
+            strictlyBelow.forEach { res ->
                 add(
                     ResolutionChoice(
                         resolution = res,
@@ -213,6 +224,20 @@ object HandBrakeCommandBuilder {
                 audioMode = AudioMode.COPY,
                 mergeForceReencode = false,
                 mergeMutedClipIndices = emptySet(),
+                trimStartMs = 0L,
+                trimEndMs = null,
+                allowUpscale = false
+            )
+        }
+        if (mode == OutputMode.AUDIO_TRACK_EDIT) {
+            return CompressionConfig(
+                outputMode = OutputMode.AUDIO_TRACK_EDIT,
+                resolution = TargetResolution.ORIGINAL,
+                rf = 18,
+                speed = EncoderSpeed.VERYFAST,
+                audioMode = AudioMode.COPY,
+                customAudioMode = CustomAudioTrackMode.REPLACE,
+                customAudioReplace = true,
                 trimStartMs = 0L,
                 trimEndMs = null,
                 allowUpscale = false
@@ -641,10 +666,31 @@ object HandBrakeCommandBuilder {
                     )
                 }
             }
+            OutputMode.AUDIO_TRACK_EDIT -> {
+                val origAudioMb = (video.audioBitrateKbps.coerceAtLeast(64) * effSec) / 8192f
+                val extraMb = when {
+                    config.audioMode == AudioMode.MUTE -> -origAudioMb
+                    config.customAudioUriString.isNullOrBlank() -> 0f
+                    config.customAudioMode == CustomAudioTrackMode.DUAL_TRACK -> (128f * effSec) / 8192f
+                    else -> ((128f - video.audioBitrateKbps.coerceAtLeast(64)) * effSec) / 8192f
+                }
+                val outMb = (effOrigMb + extraMb).coerceAtLeast(0.2f)
+                val sav = if (outMb < effOrigMb && effOrigMb > 0f) ((1f - outMb / effOrigMb) * 100f).roundToInt().coerceIn(0, 95) else 0
+                return CompressionEstimate(
+                    effectiveSourceMb = effOrigMb,
+                    effectiveDurationSec = effSec,
+                    estimatedOutputMb = outMb,
+                    savingsPercent = sav,
+                    estimatedSpeedFps = 800,
+                    estimatedTimeSec = 2,
+                    targetVideoBitrateKbps = (video.bitrateBps / 1000L).toInt().coerceAtLeast(500),
+                    estimatedVmaf = 100f
+                )
+            }
             OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS -> Unit
         }
 
-        val targetShort = config.resolution.shortSidePx
+        val targetShort = effectiveTargetShortSide(config)
         val effectiveTargetFps = config.framerate.fps?.toFloat()?.coerceAtMost(video.fps.coerceAtLeast(1f))
             ?: video.fps.coerceIn(15f, 60f)
 
@@ -827,9 +873,10 @@ object HandBrakeCommandBuilder {
     fun buildScaleFilter(
         video: VideoInfo,
         targetResolution: TargetResolution,
-        allowUpscale: Boolean
+        allowUpscale: Boolean = false,
+        customShortSide: Int? = null
     ): String? {
-        val targetShort = targetResolution.shortSidePx ?: return null
+        val targetShort = customShortSide?.coerceIn(144, 2160) ?: targetResolution.shortSidePx ?: return null
         if (!allowUpscale && video.shortSide <= targetShort + 16) return null
         return if (allowUpscale && video.shortSide < targetShort) {
             if (video.width >= video.height) {
@@ -874,7 +921,7 @@ object HandBrakeCommandBuilder {
 
     private fun computeOutputDimsForFit(video: VideoInfo, config: CompressionConfig): Pair<Int, Int> {
         val ratio = config.aspectCrop.ratio ?: (video.width.toFloat() / video.height.coerceAtLeast(1))
-        val targetShort = (config.resolution.shortSidePx ?: video.shortSide).coerceIn(240, 2160)
+        val targetShort = (effectiveTargetShortSide(config) ?: video.shortSide).coerceIn(144, 2160)
         val rawW: Int
         val rawH: Int
         if (ratio >= 1f) {
@@ -959,7 +1006,7 @@ object HandBrakeCommandBuilder {
             video
         }
         if (!config.blurBackgroundFit || config.aspectCrop == AspectCropPreset.NONE) {
-            buildScaleFilter(rotatedVideo, config.resolution, config.allowUpscale)?.let { vf.add(it) }
+            buildScaleFilter(rotatedVideo, config.resolution, config.allowUpscale, config.customResolutionShortSide)?.let { vf.add(it) }
         }
 
         if (config.sharpen) {
@@ -1219,17 +1266,83 @@ object HandBrakeCommandBuilder {
                     return args
                 }
 
+                OutputMode.AUDIO_TRACK_EDIT -> {
+                    val safeTrackMode = if (config.customAudioMode == CustomAudioTrackMode.REPLACE && !config.customAudioReplace) {
+                        CustomAudioTrackMode.MIX
+                    } else config.customAudioMode
+                    val hasExtAudio = !customAudioPath.isNullOrBlank() && config.audioMode != AudioMode.MUTE
+                    if (config.audioMode == AudioMode.MUTE) {
+                        args.addAll(listOf("-map", "0:v:0", "-c:v", "copy", "-an"))
+                    } else if (!hasExtAudio) {
+                        args.addAll(listOf("-map", "0:v:0", "-map", "0:a:${config.audioTrackIndex.coerceAtLeast(0)}?", "-c", "copy"))
+                    } else {
+                        args.add("-i")
+                        args.add(customAudioPath!!)
+                        when (safeTrackMode) {
+                            CustomAudioTrackMode.REPLACE -> {
+                                args.addAll(listOf("-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest"))
+                            }
+                            CustomAudioTrackMode.MIX -> {
+                                val ov = config.originalAudioVolume.coerceIn(0f, 1.5f)
+                                val mv = config.musicAudioVolume.coerceIn(0f, 1.5f)
+                                args.addAll(
+                                    listOf(
+                                        "-filter_complex",
+                                        String.format(
+                                            java.util.Locale.US,
+                                            "[0:a:${config.audioTrackIndex.coerceAtLeast(0)}]volume=%.2f[a0];[1:a:0]volume=%.2f[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                                            ov, mv
+                                        ),
+                                        "-map", "0:v:0", "-map", "[aout]",
+                                        "-c:v", "copy", "-c:a", "aac", "-b:a", "128k"
+                                    )
+                                )
+                            }
+                            CustomAudioTrackMode.DUAL_TRACK -> {
+                                val t1 = config.customAudioOriginalTitle.trim().ifBlank { "Original" }
+                                val t2 = config.customAudioAddedTitle.trim().ifBlank { "Dub" }
+                                args.addAll(
+                                    listOf(
+                                        "-map", "0:v:0",
+                                        "-map", "0:a:${config.audioTrackIndex.coerceAtLeast(0)}?",
+                                        "-map", "1:a:0",
+                                        "-c:v", "copy",
+                                        "-c:a", "aac", "-b:a", "128k",
+                                        "-metadata:s:a:0", "title=$t1",
+                                        "-metadata:s:a:1", "title=$t2",
+                                        "-disposition:a:0", "default",
+                                        "-disposition:a:1", "0",
+                                        "-shortest"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (config.stripMetadata) {
+                        args.addAll(listOf("-map_metadata", "-1"))
+                    }
+                    if (config.fastStart && (config.container == OutputContainer.MP4 || config.container == OutputContainer.MOV)) {
+                        args.addAll(listOf("-movflags", "+faststart"))
+                    }
+                    args.add(outputPath)
+                    return args
+                }
+
                 OutputMode.COMPRESS_VIDEO, OutputMode.MERGE_VIDEOS, OutputMode.FREEFORM_CROP -> Unit
             }
         }
 
+        val effectiveAudioTrackMode = if (config.customAudioMode == CustomAudioTrackMode.REPLACE && !config.customAudioReplace) {
+            CustomAudioTrackMode.MIX
+        } else config.customAudioMode
         val hasWatermark = !watermarkPngPath.isNullOrBlank() && passNumber != 1
         val hasCustomAudio = !customAudioPath.isNullOrBlank() && passNumber != 1 && config.audioMode != AudioMode.MUTE
         val hasBlurBgFit = config.blurBackgroundFit && config.aspectCrop != AspectCropPreset.NONE && passNumber != 1
         val hasBlurBox = config.blurBox.enabled && passNumber != 1
         val hasSrcAudio = video.audioTrackCount > 0 && config.audioMode != AudioMode.MUTE
-        val shouldMixAudio = hasCustomAudio && !config.customAudioReplace && hasSrcAudio
-        val shouldCutMiddleAudio = hasCutMiddle && hasSrcAudio && !(hasCustomAudio && config.customAudioReplace)
+        val shouldMixAudio = hasCustomAudio && effectiveAudioTrackMode == CustomAudioTrackMode.MIX && hasSrcAudio
+        val shouldDualTrack = hasCustomAudio && effectiveAudioTrackMode == CustomAudioTrackMode.DUAL_TRACK
+        val shouldCutMiddleAudio = hasCutMiddle && hasSrcAudio && !(hasCustomAudio && effectiveAudioTrackMode == CustomAudioTrackMode.REPLACE)
 
         var extraInputIdx = 1
         val watermarkIdx = if (hasWatermark) {
@@ -1423,13 +1536,28 @@ object HandBrakeCommandBuilder {
         }
 
         val suppressAudioForPass1 = passNumber == 1
-        val useReplacedAudio = hasCustomAudio && config.customAudioReplace && customAudioIdx >= 0
+        val useReplacedAudio = hasCustomAudio && effectiveAudioTrackMode == CustomAudioTrackMode.REPLACE && customAudioIdx >= 0
         if (!suppressAudioForPass1 && config.audioMode != AudioMode.MUTE && !audioMappedByComplex) {
-            args.add("-map")
-            if (useReplacedAudio) {
-                args.add("$customAudioIdx:a:0")
-            } else {
+            if (shouldDualTrack && customAudioIdx >= 0) {
+                args.add("-map")
                 args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+                args.add("-map")
+                args.add("$customAudioIdx:a:0")
+                args.add("-metadata:s:a:0")
+                args.add("title=${config.customAudioOriginalTitle.trim().ifBlank { "Original" }}")
+                args.add("-metadata:s:a:1")
+                args.add("title=${config.customAudioAddedTitle.trim().ifBlank { "Dub" }}")
+                args.add("-disposition:a:0")
+                args.add("default")
+                args.add("-disposition:a:1")
+                args.add("0")
+            } else {
+                args.add("-map")
+                if (useReplacedAudio) {
+                    args.add("$customAudioIdx:a:0")
+                } else {
+                    args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}?")
+                }
             }
         }
 
@@ -1694,12 +1822,63 @@ object HandBrakeCommandBuilder {
         }
     }
 
+    /**
+     * Builds exact FFmpeg arguments for a 10-second Extract Audio quality preview sample.
+     */
+    fun buildAudioExtract10sPreviewArgs(
+        inputPath: String,
+        outputPath: String,
+        startSec: Float,
+        durationSec: Float,
+        video: VideoInfo,
+        config: CompressionConfig
+    ): List<String> {
+        val args = mutableListOf("-y", "-ss", formatSecArg(startSec.coerceAtLeast(0f)), "-t", formatSecArg(durationSec.coerceIn(1f, 15f)), "-i", inputPath)
+        val fmt = config.extractAudioFormat
+        val afParts = mutableListOf<String>()
+        if (config.audioDenoise) {
+            afParts.add("highpass=f=80,lowpass=f=12000,afftdn=nf=-25")
+        }
+        afParts.addAll(buildAtempoChain(config.speedMultiplier))
+        if (abs(config.extractAudioBoostDb) >= 0.5f) {
+            afParts.add(String.format(java.util.Locale.US, "volume=%.1fdB", config.extractAudioBoostDb.coerceIn(-6f, 18f)))
+        }
+        if (config.audioNormalize) {
+            afParts.add("dynaudnorm=f=150:g=15")
+        }
+        args.add("-vn")
+        args.add("-map")
+        args.add("0:a:${config.audioTrackIndex.coerceAtLeast(0)}")
+        args.add("-c:a")
+        args.add(fmt.ffmpegCodec)
+        if (!fmt.lossless) {
+            val clampedBr = config.extractAudioBitrateKbps.coerceIn(16, 320)
+            args.add("-b:a")
+            args.add("${clampedBr}k")
+        }
+        if (config.audioMono) {
+            args.add("-ac")
+            args.add("1")
+        }
+        config.audioSampleRate.hz?.let { hz ->
+            args.add("-ar")
+            args.add(hz.toString())
+        }
+        if (afParts.isNotEmpty()) {
+            args.add("-af")
+            args.add(afParts.joinToString(","))
+        }
+        args.add(outputPath)
+        return args
+    }
+
     fun requiresSoftwareEngine(config: CompressionConfig, video: VideoInfo? = null): Boolean {
         if (canUseHardwareCrop(config, video)) return false
         val hasSubtitleBurnOrCopy = config.subtitleMode == SubtitleMode.BURN_SRT ||
             (config.subtitleMode == SubtitleMode.COPY && (video?.subtitleTrackCount ?: 0) > 0)
         return config.container != OutputContainer.MP4 ||
             config.outputMode != OutputMode.COMPRESS_VIDEO ||
+            !config.customAudioUriString.isNullOrBlank() ||
             config.allowUpscale ||
             config.tune != EncoderTune.NONE ||
             config.framerateMode == FramerateMode.CFR ||

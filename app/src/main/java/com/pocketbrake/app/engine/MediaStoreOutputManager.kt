@@ -267,7 +267,21 @@ class MediaStoreOutputManager(private val context: Context) {
     }
 
     companion object {
-        private val TRAILING_MINAB_SEQ = Regex("""\s+minab\s+\d+$""", RegexOption.IGNORE_CASE)
+        private val TRAILING_MINAB_SEQ = Regex("""(?:\s*-\s*)?minab(?:\s+[a-z0-9]+)?\s+\d+$""", RegexOption.IGNORE_CASE)
+        private val PURE_NUMERIC_NAME = Regex("""^\d+(\.[a-zA-Z0-9]+)?$""")
+
+        fun operationTagFor(outputMode: OutputMode): String = when (outputMode) {
+            OutputMode.COMPRESS_VIDEO -> "compress"
+            OutputMode.LOSSLESS_TRIM -> "trim"
+            OutputMode.FREEFORM_CROP -> "crop"
+            OutputMode.MERGE_VIDEOS -> "merge"
+            OutputMode.LOSSLESS_REMUX -> "convert"
+            OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> "audio"
+            OutputMode.EXPORT_GIF -> "gif"
+            OutputMode.EXPORT_WEBP -> "webp"
+            OutputMode.EXTRACT_SUBTITLES -> "sub"
+            OutputMode.AUDIO_TRACK_EDIT -> "dub"
+        }
 
         fun mediaKindFor(outputMode: OutputMode): OutputMediaKind = when (outputMode) {
             OutputMode.EXTRACT_AUDIO_MP3, OutputMode.EXTRACT_AUDIO_M4A -> OutputMediaKind.AUDIO
@@ -281,16 +295,74 @@ class MediaStoreOutputManager(private val context: Context) {
             MediaTargetDir.MOVIES, MediaTargetDir.DOWNLOADS -> OutputMediaKind.VIDEO
         }
 
-        fun formatSequentialName(sourceDisplayName: String, seq: Int): String {
+        /**
+         * Resolves the real user-visible filename (e.g. `20261231_103047.mp4`) even when Android 13+
+         * Photo Picker returns a numeric document ID (e.g. `100012582.mp4`).
+         */
+        fun resolveRealDisplayName(context: Context, uri: Uri, fallbackName: String): String {
+            var queriedName: String? = null
+            runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        queriedName = c.getString(0)?.takeIf { it.isNotBlank() }
+                    }
+                }
+            }
+            val candidate = queriedName ?: fallbackName
+            if (!PURE_NUMERIC_NAME.matches(candidate.trim())) {
+                return candidate
+            }
+            val numericId = uri.lastPathSegment?.substringAfterLast(':')?.takeIf { it.all(Char::isDigit) }
+                ?: candidate.substringBeforeLast('.').takeIf { it.all(Char::isDigit) }
+            if (!numericId.isNullOrBlank()) {
+                val collections = listOf(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                )
+                for (col in collections) {
+                    val found = runCatching {
+                        context.contentResolver.query(
+                            col,
+                            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                            "${MediaStore.MediaColumns._ID} = ?",
+                            arrayOf(numericId),
+                            null
+                        )?.use { c ->
+                            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
+                        }
+                    }.getOrNull()
+                    if (!found.isNullOrBlank() && !PURE_NUMERIC_NAME.matches(found.trim())) {
+                        return found
+                    }
+                }
+            }
+            return candidate
+        }
+
+        fun formatSequentialName(
+            sourceDisplayName: String,
+            seq: Int,
+            operationTag: String = "compress"
+        ): String {
             val safeSeq = seq.coerceAtLeast(1)
+            val cleanOp = operationTag.lowercase(java.util.Locale.US)
+                .replace(Regex("""[^a-z0-9]"""), "")
+                .ifBlank { "compress" }
             val cleanedBase = sourceDisplayName
                 .substringBeforeLast(".")
                 .replace(Regex("""[/\\:*?"<>|\r\n]"""), "_")
                 .replace(TRAILING_MINAB_SEQ, "")
-                .trim(' ', '.')
-                .take(58)
+                .trim(' ', '.', '-')
+                .take(54)
                 .ifBlank { "media" }
-            return String.format(java.util.Locale.US, "%s minab %03d", cleanedBase, safeSeq)
+            return String.format(java.util.Locale.US, "%s - minab %s %02d", cleanedBase, cleanOp, safeSeq)
         }
 
         fun sanitizeOutputBaseName(raw: String, ext: String): String {
@@ -301,7 +373,7 @@ class MediaStoreOutputManager(private val context: Context) {
             if (ext.isNotBlank() && clean.endsWith(suffix, ignoreCase = true)) {
                 clean = clean.dropLast(suffix.length).trim(' ', '.')
             }
-            return clean.take(72).ifBlank { "minab_output" }
+            return clean.take(76).ifBlank { "minab_output" }
         }
     }
 }

@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Subtitles
@@ -116,6 +117,7 @@ import com.pocketbrake.app.model.AudioStudioTab
 import com.pocketbrake.app.model.CompressionProgress
 import com.pocketbrake.app.model.CompressionRecord
 import com.pocketbrake.app.model.CompressionState
+import com.pocketbrake.app.model.DraftProject
 import com.pocketbrake.app.model.ImageStudioTab
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.QualityCompareKind
@@ -145,6 +147,7 @@ private sealed interface SourceSheetRequest {
     data class Tool(val mode: OutputMode, val title: String, val openProTab: Int? = null) : SourceSheetRequest
     data class AudioTool(val tab: AudioStudioTab, val title: String) : SourceSheetRequest
     data class ImageTool(val tab: ImageStudioTab, val title: String) : SourceSheetRequest
+    data class MediaInfoTool(val mime: String, val title: String) : SourceSheetRequest
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -186,6 +189,12 @@ fun HomeScreen(
     onLaunchImageToolFromFiles: (ImageStudioTab) -> Unit = {},
     onOpenQualityCompare: (QualityCompareKind) -> Unit = {},
     onOpenMediaInfo: (String) -> Unit = {},
+    onLaunchMediaInfoFromGallery: (String) -> Unit = {},
+    onLaunchMediaInfoFromLibrary: () -> Unit = {},
+    onLaunchMediaInfoFromFiles: (String) -> Unit = {},
+    drafts: List<DraftProject> = emptyList(),
+    onResumeDraft: (DraftProject) -> Unit = {},
+    onDeleteDraft: (String) -> Unit = {},
     onClearHistoryParts: (Boolean, Boolean) -> Unit = { _, _ -> }
 ) {
     val colors = LocalMinabColors.current
@@ -196,6 +205,7 @@ fun HomeScreen(
     var pendingSourceSheet by remember { mutableStateOf<SourceSheetRequest?>(null) }
     var activeToolInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
     var inspectingRecord by remember { mutableStateOf<CompressionRecord?>(null) }
+    var pendingDeleteDraft by remember { mutableStateOf<DraftProject?>(null) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     val toolsListState = rememberLazyListState(
         initialFirstVisibleItemIndex = toolsScrollIndex,
@@ -787,6 +797,17 @@ fun HomeScreen(
                                 }
                                 item {
                                     StudioUtilityRowCard(
+                                        title = strings.v3.v38.toolAudioTrackEditTitle,
+                                        icon = Icons.Rounded.RecordVoiceOver,
+                                        tint = videoTint,
+                                        onInfoClick = { activeToolInfo = strings.v3.v38.toolAudioTrackEditTitle to strings.v3.v38.toolAudioTrackEditSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.AUDIO_TRACK_EDIT, strings.v3.v38.toolAudioTrackEditTitle)
+                                        }
+                                    )
+                                }
+                                item {
+                                    StudioUtilityRowCard(
                                         title = strings.v3.toolExtractSubTitle,
                                         icon = Icons.Rounded.Subtitles,
                                         tint = videoTint,
@@ -823,7 +844,7 @@ fun HomeScreen(
                                             icon = Icons.Rounded.Info,
                                             tint = colors.inkSecondary,
                                             onInfoClick = { activeToolInfo = strings.v3.toolMediaInfoVideoTitle to strings.v3.toolMediaInfoVideoSub },
-                                            onClick = { onOpenMediaInfo("video/*") }
+                                            onClick = { pendingSourceSheet = SourceSheetRequest.MediaInfoTool("video/*", strings.v3.toolMediaInfoVideoTitle) }
                                         )
                                     }
                                 }
@@ -838,6 +859,17 @@ fun HomeScreen(
                                             modifier = Modifier.padding(top = 8.dp, bottom = 1.dp)
                                         )
                                     }
+                                }
+                                item {
+                                    StudioUtilityRowCard(
+                                        title = strings.toolExtractAudioTitle,
+                                        icon = Icons.Rounded.AudioFile,
+                                        tint = audioTint,
+                                        onInfoClick = { activeToolInfo = strings.toolExtractAudioTitle to strings.toolExtractAudioSub },
+                                        onClick = {
+                                            pendingSourceSheet = SourceSheetRequest.Tool(OutputMode.EXTRACT_AUDIO_MP3, strings.toolExtractAudioTitle)
+                                        }
+                                    )
                                 }
                                 item {
                                     StudioUtilityRowCard(
@@ -888,7 +920,7 @@ fun HomeScreen(
                                             icon = Icons.Rounded.Info,
                                             tint = colors.inkSecondary,
                                             onInfoClick = { activeToolInfo = strings.v3.toolMediaInfoAudioTitle to strings.v3.toolMediaInfoAudioSub },
-                                            onClick = { onOpenMediaInfo("audio/*") }
+                                            onClick = { pendingSourceSheet = SourceSheetRequest.MediaInfoTool("audio/*", strings.v3.toolMediaInfoAudioTitle) }
                                         )
                                     }
                                 }
@@ -964,7 +996,7 @@ fun HomeScreen(
                                             icon = Icons.Rounded.Info,
                                             tint = colors.inkSecondary,
                                             onInfoClick = { activeToolInfo = strings.v3.toolMediaInfoImageTitle to strings.v3.toolMediaInfoImageSub },
-                                            onClick = { onOpenMediaInfo("image/*") }
+                                            onClick = { pendingSourceSheet = SourceSheetRequest.MediaInfoTool("image/*", strings.v3.toolMediaInfoImageTitle) }
                                         )
                                     }
                                 }
@@ -984,7 +1016,7 @@ fun HomeScreen(
                                         icon = Icons.Rounded.Info,
                                         tint = colors.inkSecondary,
                                         onInfoClick = { activeToolInfo = strings.v3.toolMediaInfoTitle to strings.v3.toolMediaInfoSub },
-                                        onClick = { onOpenMediaInfo("*/*") }
+                                        onClick = { pendingSourceSheet = SourceSheetRequest.MediaInfoTool("*/*", strings.v3.toolMediaInfoTitle) }
                                     )
                                 }
                             }
@@ -993,7 +1025,49 @@ fun HomeScreen(
                     }
                 }
 
-                // TAB 2: OUTPUT FILES (with compact island category filter pills)
+                // TAB 2: DRAFTS (Item 5: Unfinished saved projects between Tools and Output Files)
+                2 -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = MinabSpace.Lg, vertical = MinabSpace.Md),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            SectionOverline(
+                                text = strings.v3.v38.navDrafts,
+                                trailing = if (drafts.isNotEmpty()) ltrIsolate("${drafts.size}") else null,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                        if (drafts.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(MinabRadius.Card),
+                                    color = colors.surface,
+                                    border = BorderStroke(1.dp, colors.border),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = strings.v3.v38.emptyDraftsNote,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.inkMuted,
+                                        modifier = Modifier.padding(18.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(drafts, key = { _, d -> d.id }) { _, draft ->
+                                DraftProjectCard(
+                                    draft = draft,
+                                    onResume = { onResumeDraft(draft) },
+                                    onDelete = { pendingDeleteDraft = draft }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // TAB 3: OUTPUT FILES (with compact island category filter pills)
                 else -> {
                     val outputFilterTabs = listOf(
                         0 to strings.v3.outputFilterAll,
@@ -1175,7 +1249,7 @@ fun HomeScreen(
             }
         }
 
-        // Sleek 3-Tab Bottom Navigation Bar with #5 Smooth Optical Solid Icons
+        // Sleek 4-Tab Bottom Navigation Bar with #5 Smooth Optical Solid Icons
         Surface(
             color = colors.surface,
             border = BorderStroke(1.dp, colors.border)
@@ -1205,10 +1279,20 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 HomeNavTabItemCustom(
-                    label = strings.navOutputFiles,
+                    label = strings.v3.v38.navDrafts,
                     selected = activeTabIndex == 2,
-                    badgeCount = recentRecords.size,
+                    badgeCount = drafts.size,
                     onClick = { onSelectTab(2) },
+                    iconContent = { tint, active ->
+                        OpticalDraftsIcon(tint = tint, filled = active, cutoutColor = colors.surface)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                HomeNavTabItemCustom(
+                    label = strings.navOutputFiles,
+                    selected = activeTabIndex == 3,
+                    badgeCount = recentRecords.size,
+                    onClick = { onSelectTab(3) },
                     iconContent = { tint, active ->
                         OpticalOutputsIcon(tint = tint, filled = active, cutoutColor = colors.surface)
                     },
@@ -1250,7 +1334,29 @@ fun HomeScreen(
         )
     }
 
-    // Unified Compact Thumb-Zone Bottom Sheet for Single, Batch & Tools source picking (single-line clean rows)
+    pendingDeleteDraft?.let { d ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteDraft = null },
+            containerColor = colors.surface,
+            title = { Text(strings.v3.v38.deleteDraftTitle, color = colors.ink, fontWeight = FontWeight.Bold) },
+            text = { Text(ltrIsolate(d.title), style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteDraft(d.id)
+                    pendingDeleteDraft = null
+                }) {
+                    Text(strings.v3.deleteShortBtn, color = colors.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteDraft = null }) {
+                    Text(strings.cancelBtn, color = colors.ink)
+                }
+            }
+        )
+    }
+
+    // Unified Compact Thumb-Zone Bottom Sheet for Single, Batch, Tools & MediaInfo source picking (single-line clean rows)
     val sheetReq = pendingSourceSheet
     if (sheetReq != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1260,8 +1366,10 @@ fun HomeScreen(
             is SourceSheetRequest.Tool -> sheetReq.title
             is SourceSheetRequest.AudioTool -> sheetReq.title
             is SourceSheetRequest.ImageTool -> sheetReq.title
+            is SourceSheetRequest.MediaInfoTool -> sheetReq.title
         }
-        val isAudioSheet = sheetReq is SourceSheetRequest.AudioTool
+        val isAudioSheet = sheetReq is SourceSheetRequest.AudioTool ||
+            (sheetReq is SourceSheetRequest.MediaInfoTool && sheetReq.mime == "audio/*")
         val primaryLabel = if (isAudioSheet) strings.v3.fromMusicLibraryBtn else strings.fromGalleryBtn
         val primaryIcon = if (isAudioSheet) Icons.Rounded.LibraryMusic else Icons.Rounded.PhotoLibrary
 
@@ -1301,6 +1409,10 @@ fun HomeScreen(
                                 is SourceSheetRequest.Tool -> onLaunchToolFromGallery(sheetReq.mode, sheetReq.openProTab)
                                 is SourceSheetRequest.AudioTool -> onLaunchAudioToolFromLibrary(sheetReq.tab)
                                 is SourceSheetRequest.ImageTool -> onLaunchImageToolFromGallery(sheetReq.tab)
+                                is SourceSheetRequest.MediaInfoTool -> {
+                                    if (sheetReq.mime == "audio/*") onLaunchMediaInfoFromLibrary()
+                                    else onLaunchMediaInfoFromGallery(sheetReq.mime)
+                                }
                             }
                         }
                 ) {
@@ -1364,6 +1476,7 @@ fun HomeScreen(
                                 is SourceSheetRequest.Tool -> onLaunchToolFromFiles(sheetReq.mode, sheetReq.openProTab)
                                 is SourceSheetRequest.AudioTool -> onLaunchAudioToolFromFiles(sheetReq.tab)
                                 is SourceSheetRequest.ImageTool -> onLaunchImageToolFromFiles(sheetReq.tab)
+                                is SourceSheetRequest.MediaInfoTool -> onLaunchMediaInfoFromFiles(sheetReq.mime)
                             }
                         }
                 ) {
@@ -1473,6 +1586,117 @@ private fun OpticalToolsIcon(
             drawCircle(tint, radius = 2.0f * sx, center = Offset(8.2f * sx, 8f * sy))
             drawRoundRect(tint, Offset(3f * sx, 13f * sy), Size(18f * sx, 6f * sy), CornerRadius(3f * sx, 3f * sy), style = stroke)
             drawCircle(tint, radius = 2.0f * sx, center = Offset(15.8f * sx, 16f * sy))
+        }
+    }
+}
+
+@Composable
+private fun OpticalDraftsIcon(
+    tint: Color,
+    filled: Boolean,
+    cutoutColor: Color
+) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val bookmark = Path().apply {
+            moveTo(6.2f * sx, 3.6f * sy)
+            lineTo(17.8f * sx, 3.6f * sy)
+            cubicTo(18.6f * sx, 3.6f * sy, 19.2f * sx, 4.2f * sy, 19.2f * sx, 5.0f * sy)
+            lineTo(19.2f * sx, 20.6f * sy)
+            lineTo(12f * sx, 16.4f * sy)
+            lineTo(4.8f * sx, 20.6f * sy)
+            lineTo(4.8f * sx, 5.0f * sy)
+            cubicTo(4.8f * sx, 4.2f * sy, 5.4f * sx, 3.6f * sy, 6.2f * sx, 3.6f * sy)
+            close()
+        }
+        if (filled) {
+            drawPath(bookmark, tint)
+            drawRoundRect(cutoutColor, Offset(8.5f * sx, 8.2f * sy), Size(7f * sx, 2f * sy), CornerRadius(1f * sx, 1f * sy))
+        } else {
+            drawPath(bookmark, tint, style = Stroke(width = 1.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawRoundRect(tint, Offset(8.5f * sx, 8.2f * sy), Size(7f * sx, 1.8f * sy), CornerRadius(0.9f * sx, 0.9f * sy))
+        }
+    }
+}
+
+@Composable
+private fun DraftProjectCard(
+    draft: DraftProject,
+    onResume: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val colors = LocalMinabColors.current
+    val strings = LocalAppStrings.current
+    val thumbnail = rememberVideoThumbnail(
+        primaryUri = draft.videoUriStrings.firstOrNull().orEmpty(),
+        fallbackUri = ""
+    )
+    val resLabel = draft.config.customResolutionShortSide?.let { "${it}p" }
+        ?: strings.resLabel[draft.config.resolution]
+        ?: draft.sourceResolutionBadge
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onResume)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfaceSubtle)
+                    .border(1.dp, colors.border, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (thumbnail != null) {
+                    Image(bitmap = thumbnail.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(Icons.Rounded.Movie, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = ltrIsolate(draft.title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = ltrIsolate("${strings.outputModeNames[draft.outputMode] ?: draft.outputMode.name} · $resLabel · RF ${draft.config.rf}"),
+                    style = MinabMono.bodySmall.copy(fontSize = 10.sp),
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = colors.accentSoft,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onResume)
+            ) {
+                Text(
+                    text = strings.v3.v38.resumeDraftBtn,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                    color = colors.accent,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.v3.deleteShortBtn, tint = colors.danger, modifier = Modifier.size(17.dp))
+            }
         }
     }
 }

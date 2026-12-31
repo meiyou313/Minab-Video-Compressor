@@ -53,9 +53,52 @@ import com.pocketbrake.app.model.AppAppearance
 import com.pocketbrake.app.model.AudioStudioTab
 import com.pocketbrake.app.model.CompressionState
 import com.pocketbrake.app.model.ImageStudioTab
+import com.pocketbrake.app.model.OutputMediaKind
 import com.pocketbrake.app.model.OutputMode
 import com.pocketbrake.app.model.QualityCompareKind
 import com.pocketbrake.app.model.SubtitleMode
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BrandingWatermark
+import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.GifBox
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.pocketbrake.app.ui.theme.LocalMinabColors
+import com.pocketbrake.app.ui.theme.MinabSpace
 import com.pocketbrake.app.ui.AppRoute
 import com.pocketbrake.app.ui.MainViewModel
 import com.pocketbrake.app.ui.components.DeviceMusicLibraryDialog
@@ -83,6 +126,7 @@ import com.pocketbrake.app.ui.theme.MinabTheme
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val pendingIncomingShareState = kotlinx.coroutines.flow.MutableStateFlow<IncomingSharePayload?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -100,6 +144,8 @@ class MainActivity : ComponentActivity() {
             val activeVideoIndex by viewModel.activeVideoIndex.collectAsStateWithLifecycle()
             val perVideoConfigs by viewModel.perVideoConfigs.collectAsStateWithLifecycle()
             val previewState by viewModel.previewState.collectAsStateWithLifecycle()
+            val audioExtractPreviewState by viewModel.audioExtractPreviewState.collectAsStateWithLifecycle()
+            val incomingShare by pendingIncomingShareState.collectAsStateWithLifecycle()
             val progress by viewModel.compressionProgress.collectAsStateWithLifecycle()
             val activeResult by viewModel.activeResult.collectAsStateWithLifecycle()
             val comparisonFrames by viewModel.comparisonFrames.collectAsStateWithLifecycle()
@@ -137,7 +183,10 @@ class MainActivity : ComponentActivity() {
             var pendingInstallApkFile by remember { mutableStateOf<java.io.File?>(null) }
             var pendingAudioToolTab by remember { mutableStateOf<AudioStudioTab?>(null) }
             var pendingImageToolTab by remember { mutableStateOf<ImageStudioTab?>(null) }
+            var pendingMediaInfoMime by remember { mutableStateOf<String?>(null) }
             var showToolsMusicLibraryDialog by remember { mutableStateOf(false) }
+            var showMediaInfoMusicLibraryDialog by remember { mutableStateOf(false) }
+            var askedMediaVideoPermOnce by remember { mutableStateOf(false) }
 
             val bugErrorCount = remember(bugLogs) {
                 bugLogs.count { it.level == BugLogLevel.ERROR || it.level == BugLogLevel.CRASH }
@@ -290,6 +339,32 @@ class MainActivity : ComponentActivity() {
                         Toast.LENGTH_SHORT
                     ).show()
                 }
+            }
+            val toolsMediaInfoGalleryPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.PickVisualMedia()
+            ) { uri ->
+                val mime = pendingMediaInfoMime ?: "*/*"
+                pendingMediaInfoMime = null
+                if (uri != null) viewModel.openMediaInfo(uri, mime)
+            }
+            val toolsMediaInfoFilePicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                val mime = pendingMediaInfoMime ?: "*/*"
+                pendingMediaInfoMime = null
+                if (uri != null) viewModel.openMediaInfo(uri, mime)
+            }
+            val toolsMediaInfoAudioPermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) showMediaInfoMusicLibraryDialog = true
+                else Toast.makeText(this@MainActivity, stringsFor(prefs.language).v3.permissionAudioNeeded, Toast.LENGTH_SHORT).show()
+            }
+            val videoFilenamePermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) {
+                // Non-blocking: always proceed directly into the video gallery picker
+                singleVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
             }
 
             fun relaunchLastPickerOrGoHome() {
@@ -547,9 +622,17 @@ class MainActivity : ComponentActivity() {
                                             lastProTab = null
                                             lastFocusedTool = false
                                             pendingToolMode = OutputMode.COMPRESS_VIDEO
-                                            singleVideoPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                            )
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                !askedMediaVideoPermOnce &&
+                                                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                askedMediaVideoPermOnce = true
+                                                videoFilenamePermLauncher.launch(Manifest.permission.READ_MEDIA_VIDEO)
+                                            } else {
+                                                singleVideoPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            }
                                         },
                                         onPickSingleFile = {
                                             lastPickerSource = PickerSource.SINGLE_FILE
@@ -656,6 +739,29 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onOpenQualityCompare = { kind -> viewModel.openQualityCompare(kind) },
                                         onOpenMediaInfo = { mime -> viewModel.openMediaInfo(null, mime) },
+                                        onLaunchMediaInfoFromGallery = { mime ->
+                                            pendingMediaInfoMime = mime
+                                            val mt = when {
+                                                mime.startsWith("video/") -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                                                mime.startsWith("image/") -> ActivityResultContracts.PickVisualMedia.ImageOnly
+                                                else -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                            }
+                                            toolsMediaInfoGalleryPicker.launch(PickVisualMediaRequest(mt))
+                                        },
+                                        onLaunchMediaInfoFromLibrary = {
+                                            if (ContextCompat.checkSelfPermission(this@MainActivity, toolsAudioPermName) == PackageManager.PERMISSION_GRANTED) {
+                                                showMediaInfoMusicLibraryDialog = true
+                                            } else {
+                                                toolsMediaInfoAudioPermLauncher.launch(toolsAudioPermName)
+                                            }
+                                        },
+                                        onLaunchMediaInfoFromFiles = { mime ->
+                                            pendingMediaInfoMime = mime
+                                            toolsMediaInfoFilePicker.launch(arrayOf(mime))
+                                        },
+                                        drafts = prefs.drafts,
+                                        onResumeDraft = { draft -> viewModel.resumeDraft(draft) },
+                                        onDeleteDraft = { id -> viewModel.deleteDraft(id) },
                                         onClearHistoryParts = { videos, stats ->
                                             viewModel.clearHistoryParts(videos, stats)
                                         }
@@ -700,6 +806,18 @@ class MainActivity : ComponentActivity() {
                                         nextVideoSeq = prefs.nextVideoSeq,
                                         nextAudioSeq = prefs.nextAudioSeq,
                                         nextImageSeq = prefs.nextImageSeq,
+                                        opSeqMap = prefs.opSeqMap,
+                                        onSaveDraft = {
+                                            viewModel.saveCurrentAsDraft()
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                stringsFor(prefs.language).v3.v38.draftSavedToast,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        },
+                                        audioExtractPreviewState = audioExtractPreviewState,
+                                        onRunAudioExtract10sPreview = { startSec -> viewModel.runAudioExtract10sPreview(startSec) },
+                                        onDismissAudioExtract10sPreview = { viewModel.dismissAudioExtract10sPreview() },
                                         onStartCompression = { customName ->
                                             when {
                                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -920,6 +1038,40 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
+
+                        if (showMediaInfoMusicLibraryDialog) {
+                            DeviceMusicLibraryDialog(
+                                allowMultiple = false,
+                                onDismiss = { showMediaInfoMusicLibraryDialog = false },
+                                onSelected = { uris ->
+                                    showMediaInfoMusicLibraryDialog = false
+                                    uris.firstOrNull()?.let { viewModel.openMediaInfo(it, "audio/*") }
+                                }
+                            )
+                        }
+
+                        incomingShare?.let { payload ->
+                            IncomingShareActionSheet(
+                                payload = payload,
+                                onDismiss = { pendingIncomingShareState.value = null },
+                                onSelectVideoMode = { mode ->
+                                    pendingIncomingShareState.value = null
+                                    viewModel.loadPickedVideos(payload.uris, initialMode = mode, focusedToolMode = mode != OutputMode.COMPRESS_VIDEO)
+                                },
+                                onSelectAudioTab = { tab ->
+                                    pendingIncomingShareState.value = null
+                                    viewModel.openAudioStudio(tab, payload.uris)
+                                },
+                                onSelectImageTab = { tab ->
+                                    pendingIncomingShareState.value = null
+                                    viewModel.openImageStudio(tab, payload.uris)
+                                },
+                                onSelectMediaInfo = { mime ->
+                                    pendingIncomingShareState.value = null
+                                    viewModel.openMediaInfo(payload.uris.first(), mime)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -934,15 +1086,130 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingShareIntent(intent: Intent?) {
         if (intent == null) return
-        when (intent.action) {
-            Intent.ACTION_SEND -> {
-                val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                if (uri != null) viewModel.loadPickedVideos(listOf(uri))
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> emptyList()
+        }
+        if (uris.isEmpty()) return
+        val mime = (intent.type ?: contentResolver.getType(uris.first()).orEmpty()).lowercase(java.util.Locale.US)
+        val ext = uris.first().lastPathSegment?.substringAfterLast('.', "").orEmpty().lowercase(java.util.Locale.US)
+        val kind = when {
+            mime.startsWith("audio/") || ext in setOf("mp3", "m4a", "wav", "ogg", "opus", "flac", "aac") -> OutputMediaKind.AUDIO
+            mime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "bmp", "gif") -> OutputMediaKind.IMAGE
+            else -> OutputMediaKind.VIDEO
+        }
+        pendingIncomingShareState.value = IncomingSharePayload(uris = uris, kind = kind)
+    }
+}
+
+private data class IncomingSharePayload(
+    val uris: List<Uri>,
+    val kind: OutputMediaKind
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@androidx.compose.runtime.Composable
+private fun IncomingShareActionSheet(
+    payload: IncomingSharePayload,
+    onDismiss: () -> Unit,
+    onSelectVideoMode: (OutputMode) -> Unit,
+    onSelectAudioTab: (AudioStudioTab) -> Unit,
+    onSelectImageTab: (ImageStudioTab) -> Unit,
+    onSelectMediaInfo: (String) -> Unit
+) {
+    val colors = LocalMinabColors.current
+    val strings = LocalAppStrings.current
+    val v38 = strings.v3.v38
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+        scrimColor = Color.Black.copy(alpha = 0.42f),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MinabSpace.Lg)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = v38.shareSheetTitle,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.ink
+            )
+            when (payload.kind) {
+                OutputMediaKind.VIDEO -> {
+                    ShareActionRow(v38.shareCompressVideo, Icons.Rounded.AutoAwesome, colors.accent) { onSelectVideoMode(OutputMode.COMPRESS_VIDEO) }
+                    ShareActionRow(strings.toolLosslessTrimTitle, Icons.Rounded.ContentCut, colors.accent) { onSelectVideoMode(OutputMode.LOSSLESS_TRIM) }
+                    ShareActionRow(strings.v3.toolFreeformCropTitle, Icons.Rounded.Crop, colors.accent) { onSelectVideoMode(OutputMode.FREEFORM_CROP) }
+                    ShareActionRow(strings.v3.toolRemuxTitle, Icons.Rounded.SwapHoriz, colors.accent) { onSelectVideoMode(OutputMode.LOSSLESS_REMUX) }
+                    ShareActionRow(v38.toolAudioTrackEditTitle, Icons.Rounded.RecordVoiceOver, colors.accent) { onSelectVideoMode(OutputMode.AUDIO_TRACK_EDIT) }
+                    ShareActionRow(strings.toolExtractAudioTitle, Icons.Rounded.AudioFile, colors.accent) { onSelectVideoMode(OutputMode.EXTRACT_AUDIO_MP3) }
+                    ShareActionRow(strings.toolGifTitle, Icons.Rounded.GifBox, colors.accent) { onSelectVideoMode(OutputMode.EXPORT_GIF) }
+                    if (payload.uris.size >= 2) {
+                        ShareActionRow(strings.toolMergeTitle, Icons.Rounded.Slideshow, colors.accent) { onSelectVideoMode(OutputMode.MERGE_VIDEOS) }
+                    }
+                    ShareActionRow(strings.v3.toolMediaInfoVideoTitle, Icons.Rounded.Info, colors.inkSecondary) { onSelectMediaInfo("video/*") }
+                }
+                OutputMediaKind.AUDIO -> {
+                    ShareActionRow(strings.v3.toolAudioCompressTitle, Icons.Rounded.GraphicEq, Color(0xFF2563EB)) { onSelectAudioTab(AudioStudioTab.COMPRESS) }
+                    ShareActionRow(strings.v3.toolAudioEditTitle, Icons.Rounded.MusicNote, Color(0xFF2563EB)) { onSelectAudioTab(AudioStudioTab.EDIT_MERGE) }
+                    ShareActionRow(strings.v3.toolAudioSplitTitle, Icons.Rounded.CallSplit, Color(0xFF2563EB)) { onSelectAudioTab(AudioStudioTab.AUTO_SPLIT) }
+                    ShareActionRow(strings.v3.toolMediaInfoAudioTitle, Icons.Rounded.Info, colors.inkSecondary) { onSelectMediaInfo("audio/*") }
+                }
+                OutputMediaKind.IMAGE -> {
+                    ShareActionRow(strings.v3.toolImageCompressTitle, Icons.Rounded.Image, Color(0xFFE11D48)) { onSelectImageTab(ImageStudioTab.COMPRESS) }
+                    ShareActionRow(strings.v3.help.toolImageConvertTitle, Icons.Rounded.SwapHoriz, Color(0xFFE11D48)) { onSelectImageTab(ImageStudioTab.CONVERT) }
+                    ShareActionRow(strings.v3.toolImageResizeTitle, Icons.Rounded.Crop, Color(0xFFE11D48)) { onSelectImageTab(ImageStudioTab.RESIZE_CROP) }
+                    ShareActionRow(strings.v3.toolImageWatermarkTitle, Icons.Rounded.BrandingWatermark, Color(0xFFE11D48)) { onSelectImageTab(ImageStudioTab.WATERMARK) }
+                    ShareActionRow(v38.toolMakeSlideshowTitle, Icons.Rounded.Slideshow, Color(0xFF0D9468)) { onSelectImageTab(ImageStudioTab.SLIDESHOW) }
+                    ShareActionRow(strings.v3.toolMediaInfoImageTitle, Icons.Rounded.Info, colors.inkSecondary) { onSelectMediaInfo("image/*") }
+                }
             }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val uris = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                if (!uris.isNullOrEmpty()) viewModel.loadPickedVideos(uris)
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun ShareActionRow(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val colors = LocalMinabColors.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colors.canvas,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = tint.copy(alpha = 0.13f),
+                modifier = Modifier.size(32.dp)
+            ) {
+                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+                }
             }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.ink,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.inkMuted)
         }
     }
 }

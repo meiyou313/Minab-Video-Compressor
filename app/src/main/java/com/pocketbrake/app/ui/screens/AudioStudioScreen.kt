@@ -143,7 +143,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AudioStudioScreen(
     initialTab: AudioStudioTab,
-    initialUris: List<Uri> = emptyList(),
+    initialUris: List<Uri>,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -216,27 +216,28 @@ fun AudioStudioScreen(
     var showDeleteOutputDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
-    fun loadAudioUris(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        errorMsg = null
-        jobResult = null
-        val shouldAppend = appendOnPick && clips.isNotEmpty() && allowMultiple
-        appendOnPick = false
-        scope.launch {
-            val probed = uris.mapNotNull { u -> runCatching { engine.probeAudio(u) }.getOrNull() }
-            if (probed.isNotEmpty()) {
-                if (shouldAppend) {
-                    val existing = clips.map { it.uri.toString() }.toSet()
-                    val added = probed.filterNot { it.uri.toString() in existing }
-                    clips = clips + added
-                } else {
-                    clips = probed
-                    trimStartSec = 0f
-                    trimEndSec = null
-                    val first = probed.first()
-                    bitrateKbps = AudioStudioEngine.smartDefaultAudioBitrateKbps(first.bitrateKbps)
-                    sampleRateHz = null
-                    showDisabledSrHint = false
+    val loadAudioUris: (List<Uri>) -> Unit = { uris ->
+        if (uris.isNotEmpty()) {
+            errorMsg = null
+            jobResult = null
+            val shouldAppend = appendOnPick && clips.isNotEmpty() && allowMultiple
+            appendOnPick = false
+            scope.launch {
+                val probed = uris.mapNotNull { u -> runCatching { engine.probeAudio(u) }.getOrNull() }
+                if (probed.isNotEmpty()) {
+                    if (shouldAppend) {
+                        val existing = clips.map { it.uri.toString() }.toSet()
+                        val added = probed.filterNot { it.uri.toString() in existing }
+                        clips = clips + added
+                    } else {
+                        clips = probed
+                        trimStartSec = 0f
+                        trimEndSec = null
+                        val first = probed.first()
+                        bitrateKbps = AudioStudioEngine.smartDefaultAudioBitrateKbps(first.bitrateKbps)
+                        sampleRateHz = null
+                        showDisabledSrHint = false
+                    }
                 }
             }
         }

@@ -144,6 +144,7 @@ import com.pocketbrake.app.model.AudioSampleRate
 import com.pocketbrake.app.model.CompressionConfig
 import com.pocketbrake.app.model.CompressionEngine
 import com.pocketbrake.app.model.CompressionPreset
+import com.pocketbrake.app.model.CustomAudioTrackMode
 import com.pocketbrake.app.model.CutRange
 import com.pocketbrake.app.model.EncoderSpeed
 import com.pocketbrake.app.model.FreeformCropRect
@@ -157,6 +158,7 @@ import com.pocketbrake.app.model.SavedUserPreset
 import com.pocketbrake.app.model.TargetResolution
 import com.pocketbrake.app.model.VideoCodec
 import com.pocketbrake.app.model.VideoInfo
+import com.pocketbrake.app.ui.MainViewModel
 import com.pocketbrake.app.ui.components.ConfirmResetDialog
 import com.pocketbrake.app.ui.components.EditorialPrimaryButton
 import com.pocketbrake.app.ui.components.EditorialSegmentedControl
@@ -221,7 +223,12 @@ fun StudioScreen(
     focusedToolMode: Boolean = false,
     nextVideoSeq: Int = 1,
     nextAudioSeq: Int = 1,
-    nextImageSeq: Int = 1
+    nextImageSeq: Int = 1,
+    opSeqMap: Map<String, Int> = emptyMap(),
+    onSaveDraft: () -> Unit = {},
+    audioExtractPreviewState: MainViewModel.AudioExtractPreviewState = MainViewModel.AudioExtractPreviewState.Hidden,
+    onRunAudioExtract10sPreview: (Float) -> Unit = {},
+    onDismissAudioExtract10sPreview: () -> Unit = {}
 ) {
     val colors = LocalMinabColors.current
     val strings = LocalAppStrings.current
@@ -1489,6 +1496,155 @@ fun StudioScreen(
                                             }
                                         }
                                     }
+
+                                    // Item 10: Real 10s Audio Quality Preview (Original vs Output A/B player)
+                                    val previewStartSec = (config.trimStartMs / 1000f).coerceAtLeast(0f)
+                                    EditorialSecondaryButton(
+                                        text = if (audioExtractPreviewState is MainViewModel.AudioExtractPreviewState.Loading) {
+                                            strings.v3.v38.preview10sRendering
+                                        } else {
+                                            strings.v3.v38.preview10sAudioBtn
+                                        },
+                                        icon = Icons.Rounded.PlayArrow,
+                                        enabled = audioExtractPreviewState !is MainViewModel.AudioExtractPreviewState.Loading,
+                                        onClick = {
+                                            isInlinePlaying = false
+                                            onRunAudioExtract10sPreview(previewStartSec)
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        height = 40.dp
+                                    )
+                                    when (val ap = audioExtractPreviewState) {
+                                        MainViewModel.AudioExtractPreviewState.Hidden -> Unit
+                                        MainViewModel.AudioExtractPreviewState.Loading -> {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(strings.v3.v38.preview10sRendering, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                            }
+                                        }
+                                        is MainViewModel.AudioExtractPreviewState.Error -> {
+                                            Text(ap.message, style = MaterialTheme.typography.labelSmall, color = colors.danger)
+                                        }
+                                        is MainViewModel.AudioExtractPreviewState.Ready -> {
+                                            AudioExtract10sABPlayer(
+                                                sample = ap.sample,
+                                                specLabel = ap.specLabel,
+                                                onDismiss = onDismissAudioExtract10sPreview
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Item 9: Dedicated Focused Audio Track & Dubbing Tool Card
+                        if (config.outputMode == OutputMode.AUDIO_TRACK_EDIT) {
+                            Surface(
+                                shape = RoundedCornerShape(MinabRadius.Card),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.success.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(strings.v3.v38.toolAudioTrackEditTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = colors.ink)
+                                    Text(strings.v3.v38.dualTrackLosslessNote, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), color = colors.success)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TactileChip(
+                                            text = strings.v3.v38.audioTrackModeMute,
+                                            selected = config.audioMode == AudioMode.MUTE,
+                                            onClick = { onUpdateConfig(config.copy(audioMode = AudioMode.MUTE)) },
+                                            modifier = Modifier.weight(1f),
+                                            height = 32.dp
+                                        )
+                                        TactileChip(
+                                            text = strings.v3.v38.audioTrackModeReplace,
+                                            selected = config.audioMode != AudioMode.MUTE && config.customAudioMode == CustomAudioTrackMode.REPLACE,
+                                            onClick = {
+                                                onUpdateConfig(config.copy(audioMode = AudioMode.COPY, customAudioMode = CustomAudioTrackMode.REPLACE, customAudioReplace = true))
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            height = 32.dp
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TactileChip(
+                                            text = strings.v3.v38.audioTrackModeMix,
+                                            selected = config.audioMode != AudioMode.MUTE && config.customAudioMode == CustomAudioTrackMode.MIX,
+                                            onClick = {
+                                                onUpdateConfig(config.copy(audioMode = AudioMode.COPY, customAudioMode = CustomAudioTrackMode.MIX, customAudioReplace = false))
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            height = 32.dp
+                                        )
+                                        TactileChip(
+                                            text = strings.v3.v38.audioTrackModeDual,
+                                            selected = config.audioMode != AudioMode.MUTE && config.customAudioMode == CustomAudioTrackMode.DUAL_TRACK,
+                                            onClick = {
+                                                onUpdateConfig(config.copy(audioMode = AudioMode.COPY, customAudioMode = CustomAudioTrackMode.DUAL_TRACK, customAudioReplace = false))
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            height = 32.dp
+                                        )
+                                    }
+                                    if (config.audioMode != AudioMode.MUTE) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            TactileChip(
+                                                text = if (config.customAudioUriString.isNullOrBlank()) strings.v3.pickMusicBtn else config.customAudioName.ifBlank { "Audio Selected" },
+                                                selected = !config.customAudioUriString.isNullOrBlank(),
+                                                onClick = onPickCustomAudio,
+                                                modifier = Modifier.weight(1f),
+                                                height = 34.dp
+                                            )
+                                            if (!config.customAudioUriString.isNullOrBlank()) {
+                                                TactileChip(strings.watermarkClear, false, { onUpdateConfig(config.copy(customAudioUriString = null, customAudioName = "")) }, height = 34.dp)
+                                            }
+                                        }
+                                        if (config.customAudioMode == CustomAudioTrackMode.MIX && !config.customAudioUriString.isNullOrBlank()) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(strings.v3.origVolLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                                Text(ltrIsolate("${(config.originalAudioVolume * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
+                                            }
+                                            Slider(
+                                                value = config.originalAudioVolume,
+                                                valueRange = 0f..1.5f,
+                                                onValueChange = { onUpdateConfig(config.copy(originalAudioVolume = it)) },
+                                                colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent)
+                                            )
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(strings.v3.musicVolLabel, style = MaterialTheme.typography.labelSmall, color = colors.inkSecondary)
+                                                Text(ltrIsolate("${(config.musicAudioVolume * 100).roundToInt()}%"), style = MinabMono.bodySmall, color = colors.accent)
+                                            }
+                                            Slider(
+                                                value = config.musicAudioVolume,
+                                                valueRange = 0.1f..1.5f,
+                                                onValueChange = { onUpdateConfig(config.copy(musicAudioVolume = it)) },
+                                                colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent)
+                                            )
+                                        }
+                                        if (config.customAudioMode == CustomAudioTrackMode.DUAL_TRACK && !config.customAudioUriString.isNullOrBlank()) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                OutlinedTextField(
+                                                    value = config.customAudioOriginalTitle,
+                                                    onValueChange = { onUpdateConfig(config.copy(customAudioOriginalTitle = it.take(24))) },
+                                                    label = { Text(strings.v3.v38.dualTrackOrigTagLabel) },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = config.customAudioAddedTitle,
+                                                    onValueChange = { onUpdateConfig(config.copy(customAudioAddedTitle = it.take(24))) },
+                                                    label = { Text(strings.v3.v38.dualTrackAddedTagLabel) },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1694,7 +1850,8 @@ fun StudioScreen(
                         // 2. Target Exact Size (MB) + Item #7: Playback Speed directly underneath
                         val showFullCompressControls = (!focusedToolMode || showOptionalCompression) &&
                             config.outputMode != OutputMode.LOSSLESS_REMUX &&
-                            config.outputMode != OutputMode.EXTRACT_SUBTITLES
+                            config.outputMode != OutputMode.EXTRACT_SUBTITLES &&
+                            config.outputMode != OutputMode.AUDIO_TRACK_EDIT
                         if (showFullCompressControls) {
                         val isTargetSize = config.preset == CompressionPreset.TARGET_SIZE
                         Surface(
@@ -1850,17 +2007,26 @@ fun StudioScreen(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
                                     rowChoices.forEach { choice ->
+                                        val pillLabel = if (choice.resolution == TargetResolution.ORIGINAL) {
+                                            ltrIsolate("${primaryVideo.resolutionBadge} · ${strings.v3.v38.origMergedBadge}")
+                                        } else {
+                                            ltrIsolate(strings.resLabel[choice.resolution] ?: choice.resolution.name)
+                                        }
                                         ResolutionGridPill(
                                             choice = choice,
-                                            label = ltrIsolate(strings.resLabel[choice.resolution] ?: choice.resolution.name),
+                                            label = pillLabel,
                                             optimalTag = strings.optimalBadge,
-                                            selected = config.resolution == choice.resolution,
+                                            selected = config.customResolutionShortSide == null && config.resolution == choice.resolution,
                                             onClick = {
                                                 if (choice.state == ResolutionTierState.UPSCALE_WARN) {
                                                     pendingUpscaleResolution = choice.resolution
                                                 } else {
                                                     onUpdateConfig(
-                                                        config.copy(resolution = choice.resolution, allowUpscale = false)
+                                                        config.copy(
+                                                            resolution = choice.resolution,
+                                                            customResolutionShortSide = null,
+                                                            allowUpscale = false
+                                                        )
                                                     )
                                                 }
                                             },
@@ -1869,6 +2035,41 @@ fun StudioScreen(
                                     }
                                     repeat(3 - rowChoices.size) { Spacer(modifier = Modifier.weight(1f)) }
                                 }
+                            }
+
+                            // Item 2: Slim Fine-Tune Resolution Slider (144p .. source shortSide)
+                            val maxResSlider = primaryVideo.shortSide.coerceAtLeast(240).toFloat()
+                            val curSliderShort = (HandBrakeCommandBuilder.effectiveTargetShortSide(config) ?: primaryVideo.shortSide)
+                                .coerceIn(144, primaryVideo.shortSide.coerceAtLeast(240))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = strings.v3.v38.customResSliderLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = colors.inkSecondary
+                                )
+                                Slider(
+                                    value = curSliderShort.toFloat(),
+                                    valueRange = 144f..maxResSlider,
+                                    onValueChange = { raw ->
+                                        val snapped = (((raw / 16f).roundToInt() * 16).coerceIn(144, maxResSlider.toInt()))
+                                        if (snapped >= maxResSlider.toInt() - 12) {
+                                            onUpdateConfig(config.copy(resolution = TargetResolution.ORIGINAL, customResolutionShortSide = null, allowUpscale = false))
+                                        } else {
+                                            onUpdateConfig(config.copy(customResolutionShortSide = snapped, allowUpscale = false))
+                                        }
+                                    },
+                                    colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
+                                    modifier = Modifier.weight(1f).height(22.dp)
+                                )
+                                Text(
+                                    text = ltrIsolate("${curSliderShort}p"),
+                                    style = MinabMono.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                    color = if (config.customResolutionShortSide != null) colors.accent else colors.inkSecondary
+                                )
                             }
 
                             // Item #6: Codec (H.264/HEVC/AV1) & Format (MP4/MOV/MKV/WebM) placed right under Resolution
@@ -2519,13 +2720,9 @@ fun StudioScreen(
     }
 
     if (showOutputNameDialog && primaryVideo != null) {
-        val kind = MediaStoreOutputManager.mediaKindFor(config.outputMode)
-        val nextSeq = when (kind) {
-            OutputMediaKind.AUDIO -> nextAudioSeq
-            OutputMediaKind.IMAGE -> nextImageSeq
-            OutputMediaKind.VIDEO -> nextVideoSeq
-        }
-        val defaultBase = MediaStoreOutputManager.formatSequentialName(primaryVideo.displayName, nextSeq)
+        val opTag = MediaStoreOutputManager.operationTagFor(config.outputMode)
+        val nextSeq = opSeqMap[opTag] ?: 1
+        val defaultBase = MediaStoreOutputManager.formatSequentialName(primaryVideo.displayName, nextSeq, opTag)
         OutputFileNameDialog(
             initialBaseName = defaultBase,
             extension = HandBrakeCommandBuilder.outputExtension(config),
@@ -2555,14 +2752,28 @@ fun StudioScreen(
             onDismissRequest = { showLeaveConfirmDialog = false },
             containerColor = colors.surface,
             title = { Text(strings.v3.help.leaveStudioTitle, color = colors.ink, fontWeight = FontWeight.Bold) },
-            text = { Text(strings.v3.help.leaveStudioBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.v3.help.leaveStudioBody, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary)
+                    EditorialPrimaryButton(
+                        text = strings.v3.v38.saveAsDraftBtn,
+                        onClick = {
+                            showLeaveConfirmDialog = false
+                            isInlinePlaying = false
+                            onSaveDraft()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 42.dp
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showLeaveConfirmDialog = false
                     isInlinePlaying = false
                     onBack()
                 }) {
-                    Text(strings.v3.help.leaveStudioConfirm, color = colors.danger, fontWeight = FontWeight.Bold)
+                    Text(strings.v3.v38.discardLeaveBtn, color = colors.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -3221,6 +3432,129 @@ private fun MergeSpeakerOverlay(
                 tint = Color.White,
                 modifier = Modifier.size(15.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun AudioExtract10sABPlayer(
+    sample: com.pocketbrake.app.engine.SoftwareFfmpegCompressor.AudioExtractSampleResult,
+    specLabel: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = LocalMinabColors.current
+    val v38 = LocalAppStrings.current.v3.v38
+
+    var listenOutput by remember(sample.encodedFile.absolutePath) { mutableStateOf(true) }
+    var isPlaying by remember(sample.encodedFile.absolutePath) { mutableStateOf(false) }
+    var posMs by remember(sample.encodedFile.absolutePath) { mutableLongStateOf(0L) }
+    var durMs by remember(sample.encodedFile.absolutePath) { mutableLongStateOf((sample.durationSec * 1000f).toLong().coerceAtLeast(1000L)) }
+
+    val origPlayer = remember(sample.originalFile.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(sample.originalFile)))
+            repeatMode = Player.REPEAT_MODE_ONE
+            volume = 0f
+            prepare()
+        }
+    }
+    val outPlayer = remember(sample.encodedFile.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(sample.encodedFile)))
+            repeatMode = Player.REPEAT_MODE_ONE
+            volume = 1f
+            prepare()
+        }
+    }
+
+    DisposableEffect(origPlayer, outPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+        }
+        outPlayer.addListener(listener)
+        onDispose {
+            outPlayer.removeListener(listener)
+            origPlayer.release()
+            outPlayer.release()
+        }
+    }
+
+    LaunchedEffect(listenOutput, origPlayer, outPlayer) {
+        origPlayer.volume = if (listenOutput) 0f else 1f
+        outPlayer.volume = if (listenOutput) 1f else 0f
+    }
+
+    LaunchedEffect(origPlayer, outPlayer) {
+        while (true) {
+            val d = outPlayer.duration.coerceAtLeast(durMs)
+            val p = outPlayer.currentPosition.coerceAtLeast(0L)
+            durMs = d
+            posMs = p
+            if (outPlayer.isPlaying && abs(origPlayer.currentPosition - p) > 140L) {
+                origPlayer.seekTo(p)
+            }
+            delay(100L)
+        }
+    }
+
+    val origKb = (sample.origBytes / 1024L).coerceAtLeast(1L)
+    val outKb = (sample.encodedBytes / 1024L).coerceAtLeast(1L)
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = colors.accentSoft.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.40f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ltrIsolate(specLabel), style = MinabMono.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, tint = colors.inkSecondary, modifier = Modifier.size(14.dp))
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth().clip(CircleShape).background(colors.surface).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                listOf(false to "Orig · ${origKb} KB", true to "Out · ${outKb} KB").forEach { (isOut, lbl) ->
+                    val sel = listenOutput == isOut
+                    Surface(
+                        shape = CircleShape,
+                        color = if (sel) (if (isOut) colors.success else colors.accent) else Color.Transparent,
+                        modifier = Modifier.weight(1f).height(30.dp).clip(CircleShape).clickable { listenOutput = isOut }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(ltrIsolate(lbl), style = MinabMono.bodySmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold), color = if (sel) Color.White else colors.inkSecondary)
+                        }
+                    }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (listenOutput) colors.success else colors.accent,
+                    modifier = Modifier.size(32.dp).clip(CircleShape).clickable {
+                        val next = !outPlayer.playWhenReady
+                        outPlayer.playWhenReady = next
+                        origPlayer.playWhenReady = next
+                        if (next) origPlayer.seekTo(outPlayer.currentPosition)
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Slider(
+                    value = posMs.toFloat().coerceIn(0f, durMs.toFloat()),
+                    valueRange = 0f..durMs.toFloat(),
+                    onValueChange = { t ->
+                        val ms = t.toLong()
+                        posMs = ms; outPlayer.seekTo(ms); origPlayer.seekTo(ms)
+                    },
+                    colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
+                    modifier = Modifier.weight(1f).height(24.dp)
+                )
+                Text(ltrIsolate("${formatClockMs(posMs)}/${formatClockMs(durMs)}"), style = MinabMono.bodySmall.copy(fontSize = 9.5.sp), color = colors.inkSecondary)
+            }
+            Text(v38.compareAudioSwitchHint, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = colors.inkMuted)
         }
     }
 }

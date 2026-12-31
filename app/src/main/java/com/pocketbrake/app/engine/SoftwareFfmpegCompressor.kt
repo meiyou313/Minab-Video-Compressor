@@ -1005,6 +1005,72 @@ class SoftwareFfmpegCompressor(private val context: Context) {
         return if (trimsEnough && saneSize) last.value else null
     }
 
+    data class AudioExtractSampleResult(
+        val originalFile: File,
+        val encodedFile: File,
+        val origBytes: Long,
+        val encodedBytes: Long,
+        val durationSec: Float
+    )
+
+    suspend fun renderAudioExtract10sSample(
+        video: VideoInfo,
+        config: CompressionConfig,
+        startSec: Float
+    ): AudioExtractSampleResult = withContext(Dispatchers.IO) {
+        val uri = requireNotNull(video.uri) { "Missing video Uri" }
+        val resolved = stageOrResolveInput(uri, video)
+        val tempCopy = (resolved as? ResolvedInput.DirectPath)?.tempFile
+        val totalSec = (video.durationMs / 1000f).coerceAtLeast(1f)
+        val safeStart = startSec.coerceIn(0f, (totalSec - 1.5f).coerceAtLeast(0f))
+        val sampleDur = minOf(10f, (totalSec - safeStart).coerceAtLeast(1f))
+        val origFile = File(context.cacheDir, "minab_aext_orig_10s.m4a")
+        val ext = config.extractAudioFormat.ext
+        val encFile = File(context.cacheDir, "minab_aext_out_10s.$ext")
+        runCatching { origFile.delete() }
+        runCatching { encFile.delete() }
+        try {
+            val in1 = openInputPath(resolved)
+            val origArgs = arrayOf(
+                "-y", "-ss", String.format(Locale.US, "%.2f", safeStart),
+                "-t", String.format(Locale.US, "%.2f", sampleDur),
+                "-i", in1, "-vn",
+                "-map", "0:a:${config.audioTrackIndex.coerceAtLeast(0)}",
+                "-c:a", "aac", "-b:a", "256k",
+                origFile.absolutePath
+            )
+            val s1 = FFmpegKit.executeWithArguments(origArgs)
+            if (!ReturnCode.isSuccess(s1?.returnCode) || !origFile.exists() || origFile.length() == 0L) {
+                error("Could not extract original audio sample")
+            }
+
+            val in2 = openInputPath(resolved)
+            val encArgs = HandBrakeCommandBuilder.buildAudioExtract10sPreviewArgs(
+                inputPath = in2,
+                outputPath = encFile.absolutePath,
+                startSec = safeStart,
+                durationSec = sampleDur,
+                video = video,
+                config = config
+            ).toTypedArray()
+            val s2 = FFmpegKit.executeWithArguments(encArgs)
+            if (!ReturnCode.isSuccess(s2?.returnCode) || !encFile.exists() || encFile.length() == 0L) {
+                val tail = summarizeFfmpegError(s2?.allLogsAsString)
+                error("Audio preview failed: $tail")
+            }
+
+            AudioExtractSampleResult(
+                originalFile = origFile,
+                encodedFile = encFile,
+                origBytes = origFile.length(),
+                encodedBytes = encFile.length(),
+                durationSec = sampleDur
+            )
+        } finally {
+            runCatching { tempCopy?.delete() }
+        }
+    }
+
     companion object {
         private const val MIN_CACHE_HEADROOM_BYTES = 160L * 1024L * 1024L
         private const val UNKNOWN_SIZE_HEADROOM_BYTES = 512L * 1024L * 1024L
